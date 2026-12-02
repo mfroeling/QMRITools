@@ -3918,6 +3918,58 @@ BidsGeometry[aff_, data_] := If[MatrixQ[aff] && ArrayQ[data],
 ]
 
 
+BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, over, warn, d, names},
+	(*scanner geometry and number of slices of each stack, no geometry gives the config path*)
+	geo = QMRITools`NiftiTools`Private`NiiFileGeometry /@ files;
+	If[!AllTrue[geo[[All, 1]], MatrixQ], Return[<||>, Block]];
+	affs = geo[[All, 1]];
+	nz = geo[[All, 2, 1]];
+	names = Lookup[PartitionBidsName[FileBaseName[ConvertExtension[#, ".nii"]]], "stk", FileBaseName[#]] & /@ files;
+
+	(*slice direction and step of the first stack*)
+	n = Normalize[affs[[1, 1 ;; 3, 1]]];
+	dz = Norm[affs[[1, 1 ;; 3, 1]]];
+
+	(*position of the first and last slice of each stack along the slice direction*)
+	first = n . (#[[1 ;; 3]] . {1, 1, 1, 1}) & /@ affs;
+	last = MapThread[n . (#1[[1 ;; 3]] . {#2, 1, 1, 1}) &, {affs, nz}];
+
+	(*order along the slice direction and the overlap in slices per pair*)
+	order = Ordering[first];
+	raw = (last[[Most[order]]] - first[[Rest[order]]])/dz + 1;
+	over = Round[raw];
+
+	(*a gap or a stack inside another can not be joined*)
+	If[AnyTrue[over, Negative] || AnyTrue[Transpose[{over, nz[[Most[order]]], nz[[Rest[order]]]}], #[[1]] >= Min[#[[2 ;;]]] &],
+		Return[<|"Error" -> StringJoin["stacks ", ToString[names[[order]]], " overlap ", ToString[Round[raw, 0.1]], " slices: gap or stack inside another"]|>, Block]
+	];
+
+	(*largest in-plane shift of a stack origin to the first stack*)
+	d = Max[Norm[# - (# . n) n] & /@ ((#[[1 ;; 3, 4]] - affs[[1, 1 ;; 3, 4]]) & /@ affs)];
+
+	(*warnings for what the joining can not correct*)
+	warn = {
+		If[Max[Abs[raw - over], 0] > 0.1, StringJoin["overlap ", ToString[Round[raw, 0.01]], " slices is not a whole number, rounded to ", ToString[over]], Nothing],
+		If[Max[Abs[#[[1 ;; 3, 1 ;; 3]] - affs[[1, 1 ;; 3, 1 ;; 3]]] & /@ affs] > 0.01, "stacks differ in orientation or voxel size", Nothing],
+		If[d > 0.5, StringJoin["stacks are shifted in plane by up to ", ToString[Round[d, 0.1]], " mm"], Nothing]
+	};
+
+	<|
+		"Order" -> order,
+		"Overlap" -> over,
+		"Slices" -> nz[[order]],
+		"Affine" -> affs[[First[order]]],
+		"Warnings" -> warn,
+		"Table" -> Table[<|
+			"Stack" -> names[[order[[i]]]],
+			"Slices" -> nz[[order[[i]]]],
+			"Position [mm]" -> Round[{first[[order[[i]]]], last[[order[[i]]]]}, 0.1],
+			If[i < Length[order], "Overlap next" -> over[[i]], Nothing]
+		|>, {i, Length[order]}]
+	|>
+]
+
+
 (* ::Subsection:: *)
 (*3. MuscleBidsProcess*)
 
@@ -4831,8 +4883,9 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		process, processMD, processAll, nSet, processStacks,
 		overT, overM, pad, motion, reverse, split, metReg, settings,
 		target, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
-		posAll, posNat, posScale, voxTarR, voxF, json, 
-		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov
+		posAll, posNat, posScale, voxTarR, voxF, json,
+		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
+		geoT, geoM, geo, cfg, same, affT, affN, affF
 	},
 
 	(*get the input settings*)
@@ -4919,7 +4972,70 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		(*-----*)AddToLog[{"Padding overlap with: ", pad}, 5]];
 
 	{overT, overM} = If[IntegerQ[overT], {overT, overT}, overT];
-	If[overT === 0, pad = 0; motion = False];
+
+	(*------------------ stack order and overlap from the scanner position ------------------*)
+
+	(*the target is the moving data or made from its own stacks, a merged target of another dataset keeps the config*)
+	sameType = tarStack === movStack;
+	geoM = BidsStackOrder[movStack];
+	geoT = Which[
+		sameType, geoM,
+		NiiFileExistQ[tarFile], <||>,
+		True, BidsStackOrder[tarStack]
+	];
+	debugBids["stack geometry: ", {geoM, geoT}];
+
+	(*stacks with a gap can not be merged*)
+	If[KeyExistsQ[geoM, "Error"] || KeyExistsQ[geoT, "Error"],
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING -", Lookup[geoM, "Error", geoT["Error"]], "!!!!!!!!!!!!!!!!!!!"}, 4];
+		Return[]
+	];
+
+	(*the scanner position wins over the config, the config is kept when it differs*)
+	geo = KeyExistsQ[geoM, "Order"] && KeyExistsQ[geoT, "Order"] && Length[geoT["Order"]] === nStack;
+	cfg = <|
+		"Order" -> (Lookup[PartitionBidsName[FileBaseName[#]], "stk", FileBaseName[#]] & /@ movStack),
+		"Overlap" -> {overT, overM},
+		"Reverse" -> reverse
+	|>;
+	If[geo,
+		tarStack = tarStack[[geoT["Order"]]];
+		movStack = movStack[[geoM["Order"]]];
+		processStacks = #[[geoM["Order"]]] & /@ processStacks;
+		{overT, overM, reverse} = {geoT["Overlap"], geoM["Overlap"], True};
+
+		(*the config means the same when its order and reverse give the same sequence and all overlaps match*)
+		same = Or[
+			nStack === 1,
+			And[
+				(geoM["Order"] === Range[nStack] && cfg["Reverse"]) || (geoM["Order"] === Reverse[Range[nStack]] && !cfg["Reverse"]),
+				AllTrue[overT, # === cfg["Overlap", 1] &],
+				AllTrue[overM, # === cfg["Overlap", 2] &]
+			]
+		];
+		(*-----*)AddToLog[{"Stacks from the scanner position:", geoM["Table"][[All, "Stack"]], "overlap", overM, If[sameType, "", {"target overlap", overT}]}, 4];
+		If[!same,
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! The config differs, using the scanner position. Config order", cfg["Order"],
+				"overlap", cfg["Overlap"], "reverse", cfg["Reverse"], "!!!!!!!!!!!!!!!!!!!"}, 4]
+		];
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[geoM["Warnings"], If[sameType, {}, geoT["Warnings"]]]];
+		,
+		(*-----*)AddToLog[{"Stacks from the config,", If[NiiFileExistQ[tarFile] && !sameType,
+			"the target is a merged file of another dataset", "no scanner position in the files"]}, 4]
+	];
+
+	(*scanner position of the merged data, not with padding*)
+	affT = Which[
+		pad > 0, None,
+		NiiFileExistQ[tarFile] && !sameType, BidsAffine[tarFile],
+		geo, geoT["Affine"],
+		True, None
+	];
+	If[pad > 0 && geo,
+		(*-----*)AddToLog[{"No scanner position in the merged files with Padding"}, 4]
+	];
+
+	If[MatchQ[overT, 0 | {0 ..}], pad = 0; motion = False];
 
 	(*registration settings*)
 	metReg = Switch[datType["InFolder"], 
@@ -4937,7 +5053,10 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		"Merge Motion" -> motion,
 		"Merge Reverse" -> reverse,
 		"Merge Split" -> split,
-		"Merge Method" -> metReg
+		"Merge Method" -> metReg,
+		"Merge Source" -> If[geo, "Geometry", "Config"],
+		If[geo, "MergeStacks" -> geoM["Table"], Nothing],
+		If[geo && !same, "Merge Config" -> cfg, Nothing]
 	|>;
 
 	debugBids["overlap and split: ", {overT, pad, split}];
@@ -4948,7 +5067,6 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*-----*)AddToLog[{"Importing and processing the target data"}, 4];
 
 	(*if target is same as moving never load target from disk*)
-	sameType = tarStack === movStack;
 	If[NiiFileExistQ[tarFile] && !sameType,
 		{target, voxTar} = ImportNii[tarFile];
 		(*-----*)AddToLog[{"Splitting the primary datatype that already existed"}, 4];
@@ -4969,7 +5087,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 			target = JoinSets[target, overT, voxTar, ReverseSets->reverse, MotionCorrectSets->motion, 
 				NormalizeSets->True, NormalizeOverlap->True, MonitorCalc->False];
 			debugBids["target dimensions: ", Dimensions@target];
-			target = SplitSets[target, nStack, overT, ReverseSets->reverse, PadOverlap->pad];
+			target = SplitSets[target, If[geo, geoT["Slices"], nStack], overT, ReverseSets->reverse, PadOverlap->pad];
 		];
 	];
 	debugBids["target dimensions: ", Dimensions/@target];
@@ -5010,6 +5128,10 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	posScale = Complement[posAll, posNat];
 	voxTarR = First@voxMov;
 	voxF = If[MemberQ[native, names[[#]]], voxTarR, voxTar]&;
+
+	(*scanner position of the merged types, native types on the target rescaled to their voxel size*)
+	affN = If[MatrixQ[affT], QMRITools`NiftiTools`Private`GeometryRescale[affT, voxTar, voxTarR], None];
+	affF = If[MemberQ[native, names[[#]]], affN, affT]&;
 
 	debugBids["moving before registr: ", Column[Dimensions /@ # & /@ moving]];
 	debugBids["positions: ", {posScale, posNat}];
@@ -5129,8 +5251,8 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*-----*)AddToLog[outFile, 5];
 	(
 		debugBids["Exporting: ", {processAll[[#]], voxF[#]}];
-		ExportNii[moving[[#]], voxF[#], outFile<>"_"<>processAll[[#]]<>".nii", CompressNii -> compress];
-		Export[outFile<>"_"<>processAll[[#]]<>".json", MergeJSON[{json[[#]], JSONSafe@settings}]];
+		ExportNii[moving[[#]], voxF[#], outFile<>"_"<>processAll[[#]]<>".nii", CompressNii -> compress, NiiOffset -> affF[#]];
+		Export[outFile<>"_"<>processAll[[#]]<>".json", MergeJSON[{KeyDrop[json[[#]], "Geometry"], JSONSafe@settings, BidsGeometry[affF[#], moving[[#]]]}]];
 	)&/@ Range[nSet];
 
 	(*make the check file*)
@@ -5226,7 +5348,7 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 		segType, checkFile, fol, segment, met, tag, res, info,
 		parts, outFile, segFile, out, vox, seg, status,
 		voxS, tar, mov, voxTar, voxMov, voxSeg, mask,
-		procInfo, regOpts, srcFiles, inputs
+		procInfo, regOpts, srcFiles, inputs, aff
 	},
 
 	debugBids["Starting MuscleBidsSegmentI"];
@@ -5291,7 +5413,8 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 				(*-----*)AddToLog[{"The registration files do not exist:", StringRiffle[Select[{tar, mov, seg}, !NiiFileExistQ[#]&], ", "]}, 4];
 				status = "error"
 				,
-				(*Import and prepare the data*)
+				(*Import and prepare the data, the segmentation gets the scanner position of the target*)
+				aff = BidsAffine[tar];
 				{tar, voxTar} = ImportNii[tar];
 				tar = NormalizeData[Clip[tar, {0, Infinity}]];
 				{mov, voxMov} = ImportNii[mov];
@@ -5311,11 +5434,11 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 					PrintTempDirectory -> False, DeleteTempDirectory -> True, TransformMethod -> "Segmentation"];
 
 				(*export the segmentation with a json of its sources and settings*)
-				ExportNii[seg, voxTar, outFile, CompressNii -> compress];
+				ExportNii[seg, voxTar, outFile, CompressNii -> compress, NiiOffset -> aff];
 				Export[ConvertExtension[outFile, ".json"], MergeJSON[{procInfo, <|
 					"SegmentationMethod" -> met, "SegmentationSource" -> srcFiles,
 					"Registration" -> OptionsToJSON[regOpts], "VoxSize" -> voxMov
-				|>}]];
+				|>, BidsGeometry[aff, seg]}]];
 			],
 
 			(*network segmentations, loop over the targets if more are specified*)
@@ -5342,7 +5465,7 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 						status = "error"
 						,
 						(*export the segmentation with a json of its source, settings and method*)
-						ExportNii[seg, vox, outFile, CompressNii -> compress];
+						ExportNii[seg, vox, outFile, CompressNii -> compress, NiiOffset -> BidsAffine[segFile]];
 						Export[ConvertExtension[outFile, ".json"], MergeJSON[{SourceJSON[segFile], procInfo, <|
 							"SegmentationMethod" -> met, "SegmentationSource" -> FileNameTake[ConvertExtension[segFile, ".nii"]]
 						|>, info}]];
@@ -5559,7 +5682,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 				context = Context[context];
 				tensH = Transpose@tensH;
 				(
-					ExportNii[ToExpression[context<>#], vox, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress];
+					ExportNii[ToExpression[context<>#], vox, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> BidsAffine[datfile]];
 					Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]]
 				)& /@ {"con", "amp", "tensH"};
 				ExportTracts[outFile<>"_har.trk", tracts, vox, dim, seeds];
@@ -5631,7 +5754,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 			(*export stuff*)
 			context = Context[context];
 			(
-				ExportNii[ToExpression[context<>#], voxSeg, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress];
+				ExportNii[ToExpression[context<>#], voxSeg, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> BidsAffine[segFile]];
 				Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]]
 			)& /@ {"dens", "leng", "ang", "seed","curv"};
 			ExportTracts[outFile<>"_seg.trk", tracts, voxSeg, dims, seeds];

@@ -69,7 +69,10 @@ options.
   NiftiTools: `GeometryShift[aff, {dk, dj, di}]` (crop with a positive shift, pad with a negative one),
   `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
   summary for json), `NiiFileAffine[file]` (the same `aff` from the header only, any extension, `.gz` fallback,
-  `None` on a failed read; used by the BIDS pipeline, MuscleBidsTools.md §6.2). An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
+  `None` on a failed read; used by the BIDS pipeline, MuscleBidsTools.md §6.2), `NiiFileGeometry[file]` (`{aff, {z, y,
+  x} size}` from the same header read). `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
+  `ReverseSets -> True` and stacks sorted along their slice direction, index 1 of the joined volume is slice 1 of the
+  lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §6.4). An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
   x-mirrored, but with an `aff` that still describes it correctly.
 - **Default header** (no `NiiOffset`): identity rotation, translation +n/2·vox mm in both forms. That's not centred:
   voxel 0 sits at +n/2·vox. From 4.10.2 to 5.5.0 the sform translation was written in voxels (n/2) while the qform

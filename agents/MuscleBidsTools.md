@@ -467,8 +467,7 @@ output: declare the variable in the `Block` list, give it exactly the suffix nam
 **Scanner geometry.** Every Process output is on the grid of its input, so each export passes on the position read
 from the input header with `BidsAffine` (`dixAff`, reset per set; `recAff` for the `*scan` maps; `diffAff` for prep
 from the raw file and for DTI from the `filt` file; `t2Aff`). The json `"Geometry"` block comes along with the source
-json. Merge, Segment and Analysis still write the default header (Phase 3 of the geometry plan), so a merged json
-holds a list of the per-stack `"Geometry"` blocks.
+json. Merge writes the merged position and one merged `"Geometry"` block (§6.4).
 
 **Output json = source json + what was run.** Every output json is `MergeJSON[{json, procInfo, setting}]`. That is
 the source json, then `procInfo` (built once per call: the config `Process` block resolved against `defaultConfig`, so
@@ -552,6 +551,28 @@ rerun with 5.4).
 6. `JoinSets` per type (`overM` for native types). `nonQuant` types (`inph outph wat fat s0 mean`) are `Ramp`ed and
    normalised. The multi-dim types are unflattened again.
 7. Export `outFile_<type>.nii` + json (source json + `Merge *` settings) and write the check file.
+
+**Scanner position (from 5.6.0).** After the config is read, `BidsStackOrder[movStack]` (and `[tarStack]` when the
+target is another dataset that is not merged yet) reads the stack positions (`NiiFileGeometry`, header only). It returns
+the order along the slice direction, the overlap per pair in slices (rounded, with a warning when more than 0.1 slice
+off), the slice counts, the affine of the lowest stack and a table. A gap, or a stack inside another, is an error: the
+log says so and the dataset is skipped (no check file, so it reruns). When all stacks have a position, **the data wins
+over the config**:
+- the stacks (`movStack`, `tarStack`, `processStacks`) are reordered by position;
+- `overT`/`overM` become the per-pair overlaps and `reverse = True`. `JoinSets` has `ReverseData -> True`, so the lowest
+  stack is at index 1, and `SplitSets` gets the slice counts per stack;
+- the log shows the stacks and overlaps used, a `!!!` line when the config (Label order + `Reverse`, `Overlap`) means
+  something else, and one line per `BidsStackOrder` warning (orientation/voxel size, in-plane shift);
+- the merged header gets the affine of the lowest stack. Native types (`tens`, `fasc`) get it rescaled to their voxel
+  size (`GeometryRescale`). A target loaded from a merged file of another dataset gives `BidsAffine[tarFile]`;
+  `Padding > 0` gives the default header;
+- the merged json: `"Merge Source"` (`Geometry`/`Config`), `"MergeStacks"` (table in merged order), `"Merge Config"`
+  (the config values, only when they differ), `"Merge Overlap"`/`"Merge Reverse"` with the values used, and one
+  `"Geometry"` block instead of the per-stack list.
+
+Without positions (old data), and for a target loaded from a merged file of another dataset (a different stack count,
+Phase 3b of the geometry plan), the config path runs as before. Segment and Tractography outputs get the header of the
+file they were made on (`BidsAffine`).
 
 ### 6.5 MuscleBidsSegment → `MuscleBidsSegmentI` (L2865)
 
@@ -937,7 +958,7 @@ on the current names.
 | `CheckDataDescription` | L874, L904 | validate and complete dataset descriptions |
 | `BidsFolderLoop` | L986 | the shared driver |
 | `BidsDcmToNii` / `I` | L1100 / L1126 | step 1 |
-| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles`, `BidsAffine`, `BidsGeometry` | L1152 / L1178, L1768, L1778 | step 2; geometry helpers also used by step 3 |
+| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles`, `BidsAffine`, `BidsGeometry`, `BidsStackOrder` | L1152 / L1178, L1768, L1778 | step 2; geometry helpers also used by steps 3–6 (`BidsStackOrder` by Merge) |
 | `MuscleBidsProcess` / `I` | L1791 / L1817 | step 3 |
 | `MuscleBidsMerge` / `I` | L2497 / L2523 | step 4 |
 | `MuscleBidsSegment` / `I` | L2839 / L2865 | step 5 |
