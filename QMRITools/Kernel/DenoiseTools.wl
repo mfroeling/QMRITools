@@ -364,7 +364,7 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 		k, m, off, datao, weights, sigmat, sigmati, nmati, clip, comp, len,
 		output, j, sigi, zm, ym, xm, zp, yp, xp, fitdata, sigo, Nes, datn, 
 		weightFun, posV, length, nearPos, p, pi, pos, np, met, comps,
-		mid, pad, fun, par, dimv, coors, bias, x, y, z, mf, sel
+		mid, pad, fun, par, dimv, coors, bias, x, y, z, mf, sel, ns, sz, cnt, slabs
 	},
 
 	(*tollerane if>0 more noise components are kept*)
@@ -501,8 +501,9 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 		(*--------------use patch---------------*)
 
 		_,
-		(*vectorize problem*)
-		{dimv, coors} = DataToVector[data, mask][[2]];
+		(*voxel coordinates from the mask only, DataToVector would also copy the whole data*)
+		dimv = Dimensions[mask];
+		coors = SparseArray[Round@mask]["ExplicitPositions"];
 
 		(*define runtime parameters and data*)
 		pad = off + 1;
@@ -553,18 +554,41 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 
 			,
 
-			fun = If[par, DistributeDefinitions[data, sigma, tol, par, k, dDim, mid, off, pad, PCADeNoiseRows];ParallelMap, Map];
-			{datao, sigmat, sigmati, nmati} = Transpose@fun[(If[!par, j++];
-				{z, y, x} = #;
-				{{zm, ym, xm}, {zp, yp, xp}} = {{z, y, x} - off, {z, y, x} + off};
-				fitdata = ArrayReshape[data[[zm ;; zp, ym ;; yp, xm ;; xp]], {k, dDim}];
-				{sigo, Nes, datn} = PCADeNoiseRows[fitdata, sigma[[z, y, x]], tol];
-				{datn[[mid]], sigo, sigo, Nes}
-			)&, coors];
-			
+			(*z-slabs, each kernel gets only its slab plus the kernel margin, never the whole data*)
+			If[par && $KernelCount === 0, LaunchKernels[]];
+			ns = If[par, 2 $KernelCount, 1];
+			{zm, zp} = MinMax[coors[[All, 1]]];
+			sz = Ceiling[(zp - zm + 1)/ns];
+			(*coors are sorted on z, so each slab is a contiguous range of coors*)
+			cnt = Accumulate@Prepend[BinCounts[Quotient[coors[[All, 1]] - zm, sz] + 1, {1, ns + 1, 1}], 0];
+			slabs = Table[If[cnt[[i]] === cnt[[i + 1]], Nothing,
+				z = zm + (i - 1) sz;
+				y = Min[zp, z + sz - 1];
+				{data[[z - off ;; y + off]], sigma[[z - off ;; y + off]],
+					Transpose[Transpose[coors[[cnt[[i]] + 1 ;; cnt[[i + 1]]]]] - {z - off - 1, 0, 0}]}
+			], {i, ns}];
+
+			(*denoise one slab, returns packed {center rows, sigma, number of components}*)
+			fun = With[{k = k, dDim = dDim, mid = mid, off = off, tol = tol, par = par}, Function[{dat, sig, crs}, Block[{zi, yi, xi, so, ne, dn},
+				ToPackedArray /@ Transpose@Map[(
+					If[!par, j++];
+					{zi, yi, xi} = #;
+					{so, ne, dn} = PCADeNoiseRows[ArrayReshape[dat[[zi - off ;; zi + off, yi - off ;; yi + off, xi - off ;; xi + off]], {k, dDim}], sig[[zi, yi, xi]], tol];
+					{dn[[mid]], so, ne}
+				) &, crs]
+			]]];
+
+			output = If[par,
+				DistributeDefinitions[PCADeNoiseRows];
+				ParallelMap[Apply[fun], slabs, Method -> "FinestGrained"],
+				fun @@@ slabs
+			];
+			slabs = {};
+			{datao, sigmat, nmati} = Join @@@ Transpose[output];
+
 			datao = VectorToData[datao, {dimv, coors}];
 			sigmat = VectorToData[sigmat, {dimv, coors}];
-			output = {VectorToData[sigmati, {dimv, coors}], VectorToData[nmati, {dimv, coors}]};
+			output = {sigmat, VectorToData[nmati, {dimv, coors}]};
 		];
 	];
 

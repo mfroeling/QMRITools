@@ -671,8 +671,9 @@ Version plays no part in this. The helpers are in the `BidsCheckInputs` cell (Bi
   height so checkbox rows match, `LightDarkV` colours) and scrolls (Pane, about 15 rows high) when there are more than
   15 rows; change the look there.
   `ManageCheckFiles` shows the check file name without its `sub-x_ses-y_` prefix, the Subject column has it.
-- Scanning: `BidsJsonFiles[folder, labels]` is the `*<StringStrip[label]>*.json` glob used by the Convert view,
-  `BidsCheckFiles` and `MuscleBidsProcessI`. `MuscleBidsConvertI` keeps its own glob (spaces become `_`, no strip).
+- Scanning: `BidsJsonFiles[folder, labels]` is the `*-<StringStrip[label]>_*.json` glob used by the Convert view,
+  `BidsCheckFiles` and `MuscleBidsProcessI`. The `-…_` delimiters make the label a whole name entity; before
+  5.6 it was `*<label>*`, so label `DIXON-4` also picked up `vol-DIXON4b` as an extra stack. `MuscleBidsConvertI` keeps its own glob (spaces become `_`, no strip).
   `BidsProtocolNames[folder]` caches `GetProtocolNames` in `$BidsScan`, so Protocol names and Config labels read
   the raw json once. The cache has no expiry: a new Protocol names scan (`BidsCheckRows[.., "Protocol"]`) and every Reload clear it, so `MuscleBidsCheck` shares it between its tabs, while a stand-alone `CheckConfigLabels` after a change in the raw data shows the old names until Reload.
   Measured on a 29 subject study: Protocol names 9.5 s to 0.7 s, Config labels 9.7 s to 0.06 s, Convert output and

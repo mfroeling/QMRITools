@@ -1081,7 +1081,8 @@ $BidsScan = <||>;
 (*a lazy view has no scan result until Reload, set by the GUI for its tabs*)
 $BidsLazy = False;
 
-BidsJsonFiles[fol_, labels_] := Flatten[FileNames["*"<>StringStrip[#]<>"*.json", fol]& /@ Flatten[{labels}]]
+(*the label must be a whole name entity, -DIXON4_ so it does not also match -DIXON4b_*)
+BidsJsonFiles[fol_, labels_] := Flatten[FileNames["*-"<>StringStrip[#]<>"_*.json", fol]& /@ Flatten[{labels}]]
 
 BidsProtocolNames[fol_] := Block[{names},
 	(*scan the folder only if it is not in the cache, is cleared by Reload and by a new view*)
@@ -4099,7 +4100,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 									B0mask = Mask[magM, 15, MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2, MaskDilation->1];
 									{real, imag} = MaskData[#, B0mask] &/@ {real, imag};
 
-									(*-----*)AddToLog["Starting denoising and SNR calculation", 4];
+									(*-----*)AddToLog["Starting denoising and SNR calculation", 4, True];
 									denOpts = {PCAKernel -> 5, Method -> "Patch", PCAComplex -> True};
 									{{real, imag}, sig} = PCADeNoise[{real, imag}, Sequence @@ denOpts];
 									{mag, ph} = Through[{Abs, Arg}[real + I imag]];
@@ -4115,7 +4116,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 										(*-----*)If[pos=!={}, AddToLog[{"Found complex flips in volumes: ", pos}, 4]];*)
 
 										(*calculated field maps*)
-										(*-----*)AddToLog[{"Starting field map calculation"}, 4];
+										(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
 										phaseOpts = {DixonFieldStrength -> field, DixonPrecessions -> prec,
 											DixonGraphCut -> ConfigLookup[datType, "Process", "DixonGraphCut"]};
 										{{b0i, t2stari, phii, phbpi}, {e1, e2, n}} = DixonPhase[{real, imag}, echos, Sequence @@ phaseOpts];
@@ -4123,7 +4124,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 										(*-----*)AddToLog[{"used echo ", ToString[e1], "(", 1000 echos[[e1]],"ms ) and", ToString[e2], "(", 1000 echos[[e2]], "ms )"}, 5];
 
 										(*perform the IDEAL dixon fit, with double bond fat model if enough echos*)
-										(*-----*)AddToLog["Starting Dixon reconstruction", 4];
+										(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
 										fixT2 = ConfigLookup[datType, "Process", "DixonFixT2"];
 										dixOpts = {
 											DixonPrecessions -> prec, DixonPhases -> {True, True, True, True, True},
@@ -4185,7 +4186,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 										"Dixon-B",
 
 										(*uwrap and convert B0 to hz*)
-										(*-----*)AddToLog[{"Starting field map calculation"}, 4];
+										(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
 										(*split unwrap assumes two legs, switch off for single limb data*)
 										b0i = ph[[All, -1]] - ph[[All, 1]];
 										b0i = If[ConfigLookup[datType, "Process", "DixonUnwrapSplit"] =!= False,
@@ -4202,7 +4203,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 										debugBids[echos];
 
 										(*perform the IDEAL dixon fit*)
-										(*-----*)AddToLog["Starting Dixon reconstruction", 4];
+										(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
 										dixOpts = {DixonClipFraction -> True, DixonFieldStrength -> field, DixonPrecessions -> prec};
 										{{watfr, fatfr}, {wat, fat}, {inph, outph},
 											{{b0}, {t2star, r2star}}, itt, res} = DixonReconstruct[
