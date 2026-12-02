@@ -53,6 +53,31 @@ Orientation: don't flip axes by hand after `ImportNii`. Use the header-aware imp
 orientation with `FlipGradientOrientation` / `FlipTensorOrientation`, or the `TensorFlips` / `TensorPermutations`
 options.
 
+### 3.1 Orientation and geometry
+
+- **Import flips** (`NiiFlips`, shared by the import and the geometry): y is always reversed, x is reversed when
+  `srow_x[1] > 0` (always with `NiiFlip -> False`), z never. This is not a full reorientation: z is not normalised and
+  for sagittal/coronal data the x test looks at a near-zero element. **Do not change it**: existing arrays and trained
+  networks depend on it. dcm2niix can store the same orientation differently (TUD 2026: 3D Dixon srow_x +1.5, 2D DTI
+  −3, same `ImageOrientationPatient`). The x test brings both to the same internal orientation, checked on real data.
+- **Export** (`ArrangeData`) reverses x and y and writes positive srows, so import → export → import gives the same
+  array.
+- **Geometry**: `ImportNii[f, NiiMethod -> "geometry"]` gives `{data, vox, aff}`. `aff` is the 4×4 affine from the
+  internal index `{k, j, i}` (1-based, `{z, y, x}`, time excluded for 4D) to scanner mm (RAS). It's taken from the sform,
+  falling back to the qform. `None` for a file without geometry, which includes the default QMRITools header.
+  `ExportNii[..., NiiOffset -> aff]` writes it back: sform, qform, qfac from the determinant. Private helpers in
+  NiftiTools: `GeometryShift[aff, {dk, dj, di}]` (crop with a positive shift, pad with a negative one),
+  `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
+  summary for json). An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
+  x-mirrored, but with an `aff` that still describes it correctly.
+- **Default header** (no `NiiOffset`): identity rotation, translation +n/2·vox mm in both forms. That's not centred:
+  voxel 0 sits at +n/2·vox. From 4.10.2 to 5.5.0 the sform translation was written in voxels (n/2) while the qform
+  had mm, so viewers misplace those files when vox ≠ 1. Fixed after 5.5.0. No QMRITools reader uses the default
+  offsets, so the arrays never depended on them.
+- Known, left as is: `NiiVersion` is ignored by `ExportNiiDefault` (`OptionsPattern` instead of `OptionValue`), and
+  NIfTI-2 export would fail on its header keys; the user-header check in `MakeNiiHeader`
+  (`Length[header] === 44 | ...`) is not a valid test. NIfTI-2 *import* works (fixed after 5.5.0).
+
 ## 4. Diffusion
 
 - **Gradients** `grad`: a list of unit vectors `{{x, y, z}, ..}`, one per volume. The unweighted volume is

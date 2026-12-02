@@ -125,7 +125,8 @@ CompressNiiFiles[folder] compresses all nii files to .nii.gz files in folder."
 
 
 NiiMethod::usage = 
-"NiiMethod is an option for ImportNIi. Values can be \"data\", \"dataTR\", \"header\", \"scaling\", \"headerMat\", \"rotation\", \"all\"."
+"NiiMethod is an option for ImportNIi. Values can be \"data\", \"dataTR\", \"header\", \"scaling\", \"headerMat\", \"rotation\", \"geometry\", \"all\".
+\"geometry\" gives {data, vox, aff} where aff is the 4x4 affine from the array index {z, y, x} (1-based) of the imported data to the scanner position in mm, or None if the file has no geometry."
 
 NiiScaling::usage =
 "NiiScaling is an option for ImportNii. It scales the nii values with scale slope and offset for quantitative data."
@@ -149,7 +150,7 @@ NiiDataType::usage =
 "NiiDataType is an option of ExportNii. The number type of Nii file can be \"Integer\", \"Real\", \"Complex\", or \"Automatic\"."
 
 NiiOffset::usage = 
-"NiiOffset is an option of ExportNii. Is {xOff, yOff, zOff}."
+"NiiOffset is an option of ExportNii. Is {xOff, yOff, zOff} in voxels or the 4x4 affine aff given by ImportNii with NiiMethod \"geometry\"."
 
 RotateGradients::usage = 
 "RotateGradients is an option for ImportNiiDiff."
@@ -182,7 +183,7 @@ DcmToNii::notFound = "dcm2nii.exe not found in $UserBaseDirectory or $BaseDirect
 
 DcmToNii::type = "Input should be \"file\" or \"folder\"."
 
-ImportNii::wht = "should be \"data\", \"dataTR\", \"header\", \"scaling\", \"headerMat\", \"rotation\", \"all\"."
+ImportNii::wht = "should be \"data\", \"dataTR\", \"header\", \"scaling\", \"headerMat\", \"rotation\", \"geometry\", \"all\"."
 
 ImportNii::notFound = "the file `1` does not exist."
 
@@ -512,7 +513,7 @@ GetNiiHeaderValues[verNii_,file_] := Switch[verNii,
 		{"scaleInteger", "Real64", 1},
 		{"calMax", "Real64", 1},
 		{"calMin", "Real64", 1},
-		{"sliceDuration", 1},
+		{"sliceDuration", "Real64", 1},
 		{"tOffset", "Real64", 1},
 		{"sliceStart", "Integer64", 1},
 		{"sliceEnd", "Integer64", 1},
@@ -526,9 +527,9 @@ GetNiiHeaderValues[verNii_,file_] := Switch[verNii,
 		{"qOffsetX", "Real64", 1},
 		{"qOffsetY", "Real64", 1},
 		{"qOffsetZ", "Real64", 1},
-		{"sRowX", "Real64", 4},
-		{"sRowY", "Real64", 4},
-		{"sRowZ", "Real64", 4},
+		{"sRowx", "Real64", 4},
+		{"sRowy", "Real64", 4},
+		{"sRowz", "Real64", 4},
 		{"sliceCode", "Integer32", 1},
 		{"xyztUnits", "Integer32", 1},
 		{"intentCode", "Integer32", 1},
@@ -616,12 +617,13 @@ ImportExport`RegisterImport["Nii",
 		"VoxelSize" -> ImportNiiInfo,
 		"tr" -> ImportNiiInfo,
 		"RotationMatrix" -> ImportNiiInfo,
+		"Affine" -> ImportNiiInfo,
 		"Units" -> ImportNiiInfo,
 		"Scaling" -> ImportNiiInfo,
 		ImportNiiDefault
 	},
 	{},
-	"AvailableElements" -> {"Data", "Header", "VoxelSize", "tr", "RotationMatrix", "Units", "Scaling"},
+	"AvailableElements" -> {"Data", "Header", "VoxelSize", "tr", "RotationMatrix", "Affine", "Units", "Scaling"},
 	"OriginalChannel" -> True,
 	"Options" -> {NiiScaling}
 ];
@@ -641,7 +643,7 @@ ImportNii[fil_String: "", OptionsPattern[]] := Block[{file,what, out,output,opt}
 
 	what = OptionValue[NiiMethod];
 
-	If[! MemberQ[{"default", "data", "dataTR", "header", "scaling", "headerMat", "rotation", "all"}, what], 
+	If[! MemberQ[{"default", "data", "dataTR", "header", "scaling", "headerMat", "rotation", "geometry", "all"}, what],
 		Return[Message[ImportNii::wht];$Failed, Block]
 		];
 
@@ -667,6 +669,7 @@ ImportNii[fil_String: "", OptionsPattern[]] := Block[{file,what, out,output,opt}
 		"headerMat", Import[file, {"nii", {"Data", "VoxelSize", "Header", "RotationMatrix"}}, opt],
 		"dataTR", Import[file, {"nii", {"Data", "VoxelSize", "tr"}}, opt], 
 		"rotation", Import[file, {"nii", {"Data", "VoxelSize", "RotationMatrix"}}, opt],
+		"geometry", Import[file, {"nii", {"Data", "VoxelSize", "Affine"}}, opt],
 		"scaling", Import[file, {"nii", {"Data", "VoxelSize", "Scaling"}}, opt],
 		"all", out = Import[file, {"nii", {"Data", "VoxelSize", "Header", "tr", "Scaling", "RotationMatrix", "Units"}}, opt];
 		{out[[1]], out[[2]], out[[3 ;;]]},
@@ -712,7 +715,7 @@ GetNiiInformation[hdr_] := Block[{type, size, dim, dDim, offSet, vox, voxU, tr, 
 
 Options[ImportNiiDefault] = {"Channel" -> Null, "ExtensionParsing" -> False, NiiScaling -> False, NiiInfo -> False, NiiFlip->True};
 
-ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder, dataInfo, info, scaling},
+ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder, dataInfo, info, scaling, flips},
 	hdr = ImportNiiHeader[file, opts];
 
 	byteOrder = "ByteOrder" /. hdr;
@@ -725,16 +728,11 @@ ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder,
 
 	data = ImportNiiData[file, dataInfo, byteOrder, opts];
 
-	(*flip dimensions*)
+	(*flip dimensions, y always and x depending on the header*)
+	flips = NiiFlips[hdr, OptionValue[NiiFlip]];
 	If[info[[8]] === 4, data = Transpose[data, {2, 1, 3, 4}]];
 	data = Map[Reverse[#] &, data, {info[[8]] - 2}];
-	If[OptionValue[NiiFlip],
-		If[Positive[("sRowx" /. hdr)[[1]]+10^-10], 
-			data = Map[Reverse[#] &, data, {info[[8]] - 1}]
-		];
-		,
-		data = Map[Reverse[#] &, data, {info[[8]] - 1}];
-	];
+	If[First@flips, data = Map[Reverse[#] &, data, {info[[8]] - 1}]];
 
 	(*scale data*)
 	scaling = If[info[[1]] =!= {"Byte", "Byte", "Byte"}, info[[6]] + info[[5]] # &, Identity];
@@ -746,6 +744,7 @@ ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder,
 			"VoxelSize" -> info[[1]],
 			"tr" -> info[[3]],
 			"RotationMatrix" -> info[[7]],
+			"Affine" -> NiiAffine[hdr, flips],
 			"Units" -> info[[{2, 4}]],
 			"Scaling" -> info[[5 ;; 6]]
 		}
@@ -1165,7 +1164,7 @@ ExportNiiDefault[file_, rule_, opts : OptionsPattern[]] := Block[{ver, data, hea
 
 MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 		vox, dim, nDim, type, range, data, header, headerInp, voxInp, headerDef, off, sl, 
-		rotS, rot, rotQ, code, sCode, qCode, qb, qc, qd, sx, sy, sz, offs, xOffQ, yOffQ, zOffQ
+		rotS, rot, rotQ, code, sCode, qCode, qb, qc, qd, sx, sy, sz, offs, xOffQ, yOffQ, zOffQ, smat, qfac
 	},
 
 	type = OptionValue[NiiDataType];
@@ -1208,7 +1207,22 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 
 	(*check if a offset is given*)
 	off = "Offset" /. rule;
-	If[ListQ[off] && !VectorQ[off],
+	qfac = If[sl===2, -1., 1.];
+	Which[
+		(*geometry is given as the affine of the array index*)
+		MatrixQ[off, NumericQ] && Dimensions[off] === {4, 4},
+		(*nii affine of the exported voxel order, ArrangeData reverses x and y*)
+		smat = off . Inverse[NiiIndexMatrix[{dim[[-1]], dim[[-2]]}, {True, True}]];
+		{sx, sy, sz} = smat[[1 ;; 3]];
+		{xOffQ, yOffQ, zOffQ} = smat[[1 ;; 3, 4]];
+		(*q-form rotation, mirrored data gets qfac -1*)
+		rot = Transpose[Normalize /@ Transpose[smat[[1 ;; 3, 1 ;; 3]]]];
+		qfac = If[Det[rot] < 0, -1., 1.];
+		rot[[All, 3]] = qfac rot[[All, 3]];
+		{qb, qc, qd} = MakeNiiOrientationQ[rot];
+		sCode = qCode = "Scanner Position" /. Reverse[coordinateNii, 2];
+		,
+		ListQ[off] && !VectorQ[off],
 		(*offsets are given*)
 		If[Length[off]===3,
 			(*one off for s and q form*)
@@ -1227,10 +1241,11 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 			{sx, sy, sz} = MakeNiiOrientationS[offs, vox, rotS]
 		],
 		(*no offsets are given use default values*)
+		True,
 		offs = If[VectorQ[off] && Length[off]===3, off, {dim[[-1]], dim[[-2]], dim[[1]]}/2];
 		{xOffQ ,yOffQ, zOffQ} = N[Reverse[vox] offs];
 		{qb, qc, qd} = {0., 0., 0.};
-		{sx, sy, sz} = MakeNiiOrientationS[offs, vox];
+		{sx, sy, sz} = MakeNiiOrientationS[{xOffQ ,yOffQ, zOffQ}, vox];
 
 		If[OptionValue[NiiLegacy],
 			qCode = "Scanner Position" /. Reverse[coordinateNii, 2];
@@ -1257,7 +1272,7 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 		"dataType" -> type /. Reverse[dataTypeNii, 2],(*input*)
 		"bitPix" -> type /. Reverse[dataTypeNii, 2] /. typeSizeNii,(*input*)
 		"sliceStart" -> 0,
-		"pixDim" -> PadRight[Flatten[{If[sl===2,-1.,1.], Reverse[vox]}], 8, 0],(*input*)
+		"pixDim" -> PadRight[Flatten[{qfac, Reverse[vox]}], 8, 0],(*input*)
 		"voxOffset" -> Switch[ver, 1, 352, 2, 544],
 		"scaleSlope" -> 1.,
 		"scaleInteger" -> 0.,
@@ -1397,6 +1412,108 @@ MakeNiiOrientationS[sOff_, vox_, rq_] := Block[{t, s},
 ]
 
 MakeNiiOrientationQ[qRot_] := RotationMatrixToQuaternionVector[qRot[[1 ;; 3, 1 ;; 3]]]
+
+
+(* ::Subsection:: *)
+(*Nii geometry*)
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiFlips*)
+
+
+NiiFlips[hdr_, flip_] := {If[flip, Positive[("sRowx" /. hdr)[[1]] + 10^-10], True], True}
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiIndexMatrix*)
+
+
+NiiIndexMatrix[{nx_, ny_}, {fx_, fy_}] := N@{
+	If[fx, {0, 0, -1, nx}, {0, 0, 1, -1}],
+	If[fy, {0, -1, 0, ny}, {0, 1, 0, -1}],
+	{1, 0, 0, -1},
+	{0, 0, 0, 1}
+}
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiAffine*)
+
+
+NiiAffine[hdr_, flips_] := Block[{dim, pix, mat, rot, quat, qfac, old},
+	dim = ("dim" /. hdr)[[2 ;; 4]];
+	pix = ("pixDim" /. hdr)[[2 ;; 4]];
+
+	(*voxel to world matrix from the s-form, else the q-form*)
+	mat = Which[
+		("sFormCode" /. hdr) =!= "None",
+		Append[{"sRowx", "sRowy", "sRowz"} /. hdr, {0, 0, 0, 1}],
+		("qFormCode" /. hdr) =!= "None",
+		quat = {"quaternB", "quaternC", "quaternD"} /. hdr;
+		qfac = If[("pixDim" /. hdr)[[1]] < 0, -1, 1];
+		rot = QuaternionToRotationMatrix[Prepend[quat, Sqrt[Max[0, 1 - quat . quat]]]] . DiagonalMatrix[{1, 1, qfac} pix];
+		Append[MapThread[Append, {rot, {"qOffsetX", "qOffsetY", "qOffsetZ"} /. hdr}], {0, 0, 0, 1}],
+		True,
+		Return[None, Block]
+	];
+
+	(*default header of QMRITools exports has no real geometry*)
+	old = StringContainsQ["description" /. hdr, "Created with QMRITools"] &&
+		Max[Abs[mat[[1 ;; 3, 1 ;; 3]] - DiagonalMatrix[pix]]] < 10^-4 &&
+		AnyTrue[{dim/2, pix dim/2}, Max[Abs[mat[[1 ;; 3, 4]] - #]] < 10^-3 &];
+	If[old, Return[None, Block]];
+
+	(*from the array index of the imported data to the world*)
+	N[mat . NiiIndexMatrix[dim[[1 ;; 2]], flips]]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*GeometryShift*)
+
+
+GeometryShift[aff_, shift_] := Block[{mat},
+	(*new index 1 is old index 1 + shift, negative shift for padding*)
+	mat = IdentityMatrix[4];
+	mat[[1 ;; 3, 4]] = shift;
+	N[aff . mat]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*GeometryRescale*)
+
+
+GeometryRescale[aff_, voxOld_, voxNew_] := Block[{sc, mat},
+	(*edge aligned as RescaleData*)
+	sc = voxNew/voxOld;
+	mat = DiagonalMatrix[Append[sc, 1]];
+	mat[[1 ;; 3, 4]] = (1 - sc)/2;
+	N[aff . mat]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*GeometryInfo*)
+
+
+GeometryInfo[aff_, dims_] := Block[{dim, cols, corners, rnd},
+	(*spatial size {z, y, x}, also for 4D data*)
+	dim = If[Length[dims] === 4, dims[[{1, 3, 4}]], dims];
+	cols = Transpose[aff[[1 ;; 3, 1 ;; 3]]];
+	rnd = N[Round[#1 #2]/#2] &;
+
+	(*world position of the corner voxel centers*)
+	corners = (aff . Append[#, 1])[[1 ;; 3]] & /@ Tuples[Transpose[{{1, 1, 1}, dim}]];
+
+	<|
+		"VoxelSize" -> rnd[Norm /@ cols, 1000],
+		"Origin" -> rnd[aff[[1 ;; 3, 4]] + Total[cols], 10],
+		"AxisDirections" -> AssociationThread[{"z", "y", "x"}, rnd[Normalize /@ cols, 1000]],
+		"Extent" -> AssociationThread[{"x", "y", "z"}, rnd[MinMax /@ Transpose[corners], 10]]
+	|>
+]
 
 
 (* ::Subsection:: *)
