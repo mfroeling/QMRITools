@@ -3088,8 +3088,8 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 		];
 		debugBids[{customConfig, datDis}];
 
-		(* Merge global/local and inject Keys/Duplicate logic*)
-		datDis = CheckDataDescription[If[met === "MuscleBidsAnalysis", datDis, MergeConfig[datDisIn, datDis]], met];
+		(* Merge global/local, local only changes datasets that are in the global config*)
+		datDis = CheckDataDescription[If[met === "MuscleBidsAnalysis", datDis, MergeConfig[datDisIn, KeyTake[datDis, Keys[datDisIn]]]], met];
 
 		(*-------------- Logging --------------*)
 		debugBids[{"starting logging: ", met}];
@@ -4944,7 +4944,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		target, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
 		posAll, posNat, posScale, voxTarR, voxF, json,
 		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
-		geoT, geoM, geo, cfg, same, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz
+		geoT, geoM, geo, cfg, same, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz, nWhole, whole
 	},
 
 	(*get the input settings*)
@@ -5276,9 +5276,12 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 				debugBids["no registration: ", i];
 				moving[[All, i]]
 				,
+				(*the top stacks are registered whole, the rest left and right separately*)
+				nWhole = Which[split === False, nStack, IntegerQ[split], split, True, 1];
+				whole = If[reverse, i > nStack - nWhole, i <= nWhole];
+
 				(*move the target from anatomical to native space*)
-				func = If[i===If[reverse, nStack, 1] || split===False, 
-					RegisterData, RegisterDataSplit];
+				func = If[whole, RegisterData, RegisterDataSplit];
 				reg = ToPackedArray@N@Chop@func[
 					{moving[[im, i]], mskm, voxMov[[i]]}, {target[[i]], voxTar},
 					PrintTempDirectory -> False, Sequence @@ regTar];
@@ -5292,8 +5295,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 				debugBids["Dimension before registration: ", Dimensions@movp, Dimensions/@Transpose[movp]];
 
 				(*register back the target from native space to anatomy and transform the rest*)
-				func = If[i===If[reverse, nStack, 1] || split===False, 
-					RegisterDataTransform, RegisterDataTransformSplit];
+				func = If[whole, RegisterDataTransform, RegisterDataTransformSplit];
 				movp = Flatten[(
 					debugBids["registering: ", #[[1]]];
 					If[#[[1]]==={}, {},

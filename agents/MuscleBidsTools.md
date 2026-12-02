@@ -117,7 +117,7 @@ BidsFolderLoop (L986)                     one loop, all 7 steps
       ass  = SubNameToBids[fol, met]              (* <|sub, ses|> *)
       out  = GenerateBidsFolderName[outFol, ass]  (* outFol/sub-x/ses-y *)
       {custom, datDis} = CheckConfig[fol, out]    (* per-subject config patch, copied to out *)
-      datDis = CheckDataDescription[MergeConfig[datDisIn, datDis], met]  (* validate + add Key/HasDuplicate/InFolder/OutFolder/Class/Suffix *)
+      datDis = CheckDataDescription[MergeConfig[datDisIn, KeyTake[datDis, Keys[datDisIn]]], met]  (* validate + add Key/HasDuplicate/InFolder/OutFolder/Class/Suffix *)
       SetLogFile/ImportLog/ShowLog
       Switch[met,
         "BidsDcmToNii"       -> BidsDcmToNiiI[fol, out, datDisIn]
@@ -306,7 +306,7 @@ associations merge.
 | `Padding` | 0 | pad the overlap |
 | `Motion` | True | `JoinSets[MotionCorrectSets->]`, and whether to register when target is same dataset |
 | `Reverse` | False | stack order reversed (Body Chunks in the motor/twitch configs) |
-| `SplitRegistration` | **True** | `RegisterDataSplit` for stacks ≠ first. Example configs used `"Split"` (never read); fixed 2026-10-29 (Q3) |
+| `SplitRegistration` | **True** | `RegisterDataSplit` for all but the top stacks: True = top 1 whole, integer n = top n whole, False = none split. Top = last with Reverse (always with geometry). Example configs used `"Split"` (never read); fixed 2026-10-29 (Q3) |
 
 ### `Segment`
 
@@ -361,7 +361,9 @@ Put `config.json` (or `<sub-x_ses-y>_config.json`) in a subject folder. Its cont
 section** (not a full config). `CheckConfig` finds it in the stage input folder, merges it, and **copies it to the
 stage output folder**, so it propagates dicom → raw → derivatives → merged. The log then shows
 `***** Using custom config *****`. `CheckConfigLabels[dir, subs]` shows per subject and session which Labels are
-missing, including the custom patches. Analysis does not use custom configs.
+missing, including the custom patches. Analysis does not use custom configs. Only patch entries whose dataset key is
+in the main `datasets` are merged, so a patch never adds a dataset (a reduced main config, e.g. Dixon only, simply
+ignores the DTI/EPGT2 patches).
 
 ---
 

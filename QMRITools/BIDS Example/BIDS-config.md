@@ -1612,7 +1612,7 @@ Change these only when the defaults do not fit your data.
 | `Padding` | Pads the overlap region with this many slices. Has no effect when `Overlap` is `0`. | `0` |
 | `Motion` | Set to `false` to skip the motion correction between the chunks, and the alignment of the chunks when the `Target` is the same map as `Moving`. | `true` |
 | `Reverse` | Use when the chunks were acquired in the reverse order, so that they are stacked from the other end. | `false` |
-| `SplitRegistration` | Registers all chunks after the first one separately for the left and right side. | `true` |
+| `SplitRegistration` | Registers the chunks separately for the left and right side, except the top chunks. `true` keeps the top chunk whole, a number `n` keeps the top `n` chunks whole (for example `2` when the pelvis is in the second chunk), `false` keeps all chunks whole. | `true` (= `1`) |
 
 ### Segment options
 
