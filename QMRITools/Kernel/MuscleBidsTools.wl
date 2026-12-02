@@ -3242,7 +3242,7 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 		grad, val, suffix, outFile, echo, nEch, fit, labels, class, types,
 		vx, vy, vz, dx, dy, dz, sx, sy, sz, off, diffFile, hasBval, hdr, nSl, len,
 		labs, noFiles, sel, roles, found, siemens, consistent, e, s, phase1, phase2,
-		nameIn, stkName, stacks, nths, series, bad
+		nameIn, stkName, stacks, nths, series, bad, aff
 	},
 
 	debugBids["Starting MuscleBidsConvertI"];
@@ -3281,6 +3281,8 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 	Table[
 		nameIn = labels[[i]];
 		stkName = stacks[[i]];
+		(*no scanner geometry unless the path sets it*)
+		aff = None;
 
 		(*import the json belonging to name*)
 		(*-----*)AddToLog[{"Converting", nameIn, "as", type,":"}, True, 3];
@@ -3354,15 +3356,16 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 							(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
 							info = json[[pos]];
 							{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+							aff = BidsAffine[files[[pos]]];
 							(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
 
 							(*loop over types and export them*)
 							Table[(*export to the correct folder*)
-								outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+								outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
 									"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
 								(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-								ExportNii[data[[All, i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+								ExportNii[data[[All, i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data[[All, i]]]}]];
 							,{i, 1, Length[suffix]}];
 
 							(*export used files*)
@@ -3394,9 +3397,10 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 								(*-----*)AddToLog[{"Importing:", files[[pos]]}, 4];
 								info = json[[pos]];
 								{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+								aff = BidsAffine[files[[pos]]];
 								(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-								ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+								ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 								(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
 							]
 						, {i, 1, Length[suffix]}];
@@ -3422,14 +3426,15 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 							pos = CheckPos[pos];
 							info = json[[pos]];
 							{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+							aff = BidsAffine[files[[pos]]];
 
 							(*export to the correct folder*)
-							outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+							outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
 								"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
 							debugBids[{outFile, GetClassName[class, stkName]}];
 							(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 							
 							(*export used files*)
 							DelFiles[files[[posIn]], del];
@@ -3539,14 +3544,15 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 							];
 							data = DixonSourceScale[Transpose[data], role, siemens]
 						];
+						aff = BidsAffine[files[[pos]]];
 						(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
 
 						(*export to the correct folder*)
 						outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
 							"suf"->Flatten@{datType["Suffix"], role}|>];
 						(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-						ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-						Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+						ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+						Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 						(*delete used files*)
 						DelFiles[files[[pos]], del];
@@ -3567,6 +3573,7 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 							(*if json files found import them*)
 							info = MergeJSON[json[[pos]]];
 							{data, vox} = Transpose[ImportNii[#]&/@ConvertExtension[files[[pos]], ".nii"]];
+							aff = None;
 
 							If[ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
 								(*philips release 12*)
@@ -3598,7 +3605,8 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 								];
 								, 
 								(*philips older release*)
-								data = Transpose[data]
+								data = Transpose[data];
+								aff = BidsAffine[files[[pos]]];
 							];
 
 							vox = First@vox;
@@ -3622,8 +3630,8 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 							outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 								"suf"->Flatten@{datType["Suffix"], suffix}|>];
 							(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 							(*Delete used files*)
 							DelFiles[files[[pos]], del];
@@ -3704,6 +3712,7 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 					{sz, sy, sx} = vox Dimensions@data[[All, 1]];
 					{dz, dy, dx} = {"qOffsetZ", "qOffsetY", "qOffsetX"} /. hdr;
 					off = -{(sz - vz)/2, (dy + sy) - vy, dx};
+					aff = BidsAffine[diffFile];
 
 					(*make the additional mandatory bids json values*)
 					infoExtra = Join[infoExtra, <|
@@ -3727,8 +3736,8 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 						ExportBval[val, ConvertExtension[outFile, ".bval"]];
 						ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
 					];
-					ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+					ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 					(*Delete used files*)
 					DelFiles[files[[posIn]], del];
@@ -3820,6 +3829,7 @@ echo time is in the json. and then spit out warnings and skip when things are go
 						data = If[!consistent && ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
 							AssociateTo[info, "EchoTime" -> Sort[info["EchoTime"]]];
 							Partition[Flatten[data, 1], Length@data],(*philips release 12*)
+							aff = BidsAffine[files[[pos]]];
 							Transpose[data](*philips older release*)];
 						vox = First@vox;
 						(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
@@ -3840,8 +3850,8 @@ echo time is in the json. and then spit out warnings and skip when things are go
 				outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 					"suf"->{datType["Suffix"]}|>];
 				(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
-				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 				(*Delete used files*)
 				DelFiles[files[[posIn]], del];
@@ -3878,9 +3888,34 @@ CheckPos[pos_] := Block[{posOut},
 ]
 
 
-DelFiles[files_, del_]:=Quiet@If[del, 
+DelFiles[files_, del_]:=Quiet@If[del,
 	DeleteFile[ConvertExtension[files,#]]&/@{".nii", ".nii.gz", ".json", ".bval", ".bvec"}
 ];
+
+
+BidsAffine[files_] := Block[{affs},
+	(*scanner geometry of each nii file*)
+	affs = QMRITools`NiftiTools`Private`NiiFileAffine /@ Flatten[{files}];
+
+	Which[
+		(*no geometry in one of the files*)
+		affs === {} || MemberQ[affs, None],
+		None,
+		(*files at different positions*)
+		Max[Abs[# - First[affs]] & /@ affs] > 0.01,
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Files are at different positions, no geometry in the header !!!!!!!!!!!!!!!!!!!"}, 4];
+		None,
+		(*common geometry*)
+		True,
+		First[affs]
+	]
+]
+
+
+BidsGeometry[aff_, data_] := If[MatrixQ[aff] && ArrayQ[data],
+	<|"Geometry" -> QMRITools`NiftiTools`Private`GeometryInfo[aff, Dimensions[data]]|>,
+	<||>
+]
 
 
 (* ::Subsection:: *)
@@ -3951,7 +3986,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 		denOpts, dixOpts, epgOpts, phaseEchoes, phaseOpts, procInfo, precRatio, precResult,
 		t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo, regOpts, ivimOpts, tensOpts, fascOpts,
 		prec, fixT2, aniso, calib, epgOut, mcomp, recOut, scanOut, recSet, recJson, recVox,
-		dixOut, sigs, corr, dbondw, phcal, auto, gof
+		dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff, recAff, diffAff, t2Aff
 	},
 
 	debugBids["Starting MuscleBidsProcessI"];
@@ -4021,6 +4056,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 					phaseOpts = {};
 					settingPro = <||>;
 					corr = <||>;
+					dixAff = None;
 
 					(*----------------------------------------------*)
 					(*-------- TSE/GE online recon scripts ---------*)
@@ -4050,6 +4086,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 							(*-----*)AddToLog["Importing the data", 4];
 							{data, dixVox} = Transpose[ImportNii/@nFiles];
 							dixVox = First@dixVox;
+							dixAff = BidsAffine[nFiles];
 							json = ImportJSON[ConvertExtension[First[nFiles], ".json"]];
 
 							pos = Flatten[Position[suffix, #] & /@ {"inph", "outph", "fat", "wat"}];
@@ -4095,7 +4132,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 					If[MemberQ[{"Dixon", "Dixon-B", "Dixon-A"}, datType["Process", "Method"]],
 						(*keep the scanner maps of branch 1, exported with the suffix scan when the fit below succeeds*)
 						recOut = Table[t -> ToExpression[con<>t], {t, outTypes}];
-						{recSet, recJson, recVox} = {settingPro, json, dixVox};
+						{recSet, recJson, recVox, recAff} = {settingPro, json, dixVox, dixAff};
 
 						(*input file names*)
 						dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]& /@ {"real", "imag"};
@@ -4136,6 +4173,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 									{mag, ph} = Through[{Abs, Arg}[real + I imag]];
 								];
 								dixVox = First@dixVox;
+								dixAff = BidsAffine[nFiles];
 								debugBids[{Length[echos], Dimensions[real]}];
 
 								(*check if number of echos matches number of volumes*)
@@ -4294,13 +4332,13 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 						(*-----*)AddToLog["Exporting the calculated data to:", 4];
 						(*-----*)AddToLog[outFile,5];
 						(
-							ExportNii[ToExpression[con<>#], dixVox, outFile<>"_"<>#<>".nii", CompressNii -> compress];
+							ExportNii[ToExpression[con<>#], dixVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> dixAff];
 							Export[ConvertExtension[outFile <> "_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]]
 						) & /@ outTypes;
 
 						(*scanner maps next to the fit*)
 						Table[
-							ExportNii[Last[out], recVox, outFile<>"_"<>First[out]<>"scan.nii", CompressNii -> compress];
+							ExportNii[Last[out], recVox, outFile<>"_"<>First[out]<>"scan.nii", CompressNii -> compress, NiiOffset -> recAff];
 							Export[ConvertExtension[outFile<>"_"<>First[out]<>"scan", ".json"], MergeJSON[{recJson, procInfo, recSet}]]
 						, {out, scanOut}];
 
@@ -4364,6 +4402,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 						(*import the data*)
 						json = ImportJSON[jsonFile];
 						{raw, grad, val, diffVox} = ImportNiiDiff[nfile, FlipBvec->False];
+						diffAff = BidsAffine[nfile];
 						{raw, grad, val} = SortDiffusionData[NormalizeData[raw], grad, val];
 						debugBids[{"Raw data dimensions", Dimensions[raw]}];
 
@@ -4420,7 +4459,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 						outTypes = {"raw", "den", "reg", "filt", "sig", "snr0", "snr"};
 
 						(
-							ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress];
+							ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
 							If[MemberQ[{"reg", "filt"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
 							Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPre}]];
 						) & /@ outTypes;
@@ -4474,6 +4513,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 							(*import the data*)
 							json = ImportJSON[jsonFileP];
 							{data, grad, val, diffVox} = ImportNiiDiff[niiFileP, FlipBvec->False];
+							diffAff = BidsAffine[niiFileP];
 							mask = Mask[NormalizeMeanData[data], ConfigLookup[datType, "Process", "Masking"], 
 								MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2];
 							data = MaskData[data, mask];
@@ -4557,7 +4597,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 								"l1", "l2", "l3", "md", "fa", "rd"}, outTypes];
 
 							(
-								ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress];
+								ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
 								If[MemberQ[{"data"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
 								Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
 							) & /@ outTypes;
@@ -4626,6 +4666,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 							echos = json["EchoTime"];
 							debugBids["importing: ", nfile];
 							{data, t2vox} = ImportNii[nfile];
+							t2Aff = BidsAffine[nfile];
 
 							If[ArrayDepth[data]=!=4,
 								(*-----*)AddToLog["!!!!!!!!!!!!!!! SKIPPING - WRONG DATA DIMENSIONS !!!!!!!!!!!!!!!!!!!", 4];	
@@ -4710,7 +4751,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 								(*-----*)AddToLog[outFile, 5];		
 
 								(
-									ExportNii[ToExpression[con<>#], t2vox, outFile<>"_"<>#<>".nii", CompressNii -> compress];
+									ExportNii[ToExpression[con<>#], t2vox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> t2Aff];
 									Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
 								) & /@ outTypes;
 

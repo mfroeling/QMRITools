@@ -434,6 +434,17 @@ dcm2niix).
 On non-Windows systems files are written uncompressed and `CompressNiiFiles` runs at the end (`compress` flag, L208).
 This applies to every stage.
 
+**Scanner geometry (from 5.6.0).** Convert is the only step that can capture the scanner position, because `DelFiles`
+can delete the dcm2niix files. It reads it from the dcm2niix header with `BidsAffine[files]` (next to `DelFiles`): the
+common affine of the source files via `NiiFileAffine` (NiftiTools, header only), or `None` when a file has no geometry
+or the files disagree by more than 0.01 mm (one log line). The output gets `NiiOffset -> aff`, and the json gets a
+readable `"Geometry"` block (`BidsGeometry`, from `GeometryInfo`). Geometry is written only where the output grid is the
+grid of the source files: Dixon-P, Dixon-S, Dixon-A, `Dixon` before release 12, dwi (also `Volumes`) and mese with one
+file per echo (consistent dcm2niix or before release 12). The paths that reshuffle slices (Dixon-B, the R12 reorders,
+old 4D mese) keep the default header. `aff` is reset to `None` for every label. The nii header is the only source of
+truth: no step reads positions from the json. Data from older versions (default header) gives `None` everywhere and
+today's output.
+
 ### 6.3 MuscleBidsProcess → `MuscleBidsProcessI` (L1817)
 
 Input files are `*<StringStrip[label]>*.json` in the `InFolder`. **Sets** are the distinct `PartitionBidsName` results.
@@ -452,6 +463,12 @@ output: declare the variable in the `Block` list, give it exactly the suffix nam
 | | `DTI` (reruns when prep ran this call) | `outFile` "done" | `data tens res out s0 l1 l2 l3 md fa rd` + IVIM `mean adci fri s0i` + `field` (grad corr) + `fasc fascm norm` |
 | mese | `EPGT2` | `outFile` "done" | `data t2w t2f b1 wat fat fatfr res` |
 | | `Exp` | same | `data t2 s0` |
+
+**Scanner geometry.** Every Process output is on the grid of its input, so each export passes on the position read
+from the input header with `BidsAffine` (`dixAff`, reset per set; `recAff` for the `*scan` maps; `diffAff` for prep
+from the raw file and for DTI from the `filt` file; `t2Aff`). The json `"Geometry"` block comes along with the source
+json. Merge, Segment and Analysis still write the default header (Phase 3 of the geometry plan), so a merged json
+holds a list of the per-stack `"Geometry"` blocks.
 
 **Output json = source json + what was run.** Every output json is `MergeJSON[{json, procInfo, setting}]`. That is
 the source json, then `procInfo` (built once per call: the config `Process` block resolved against `defaultConfig`, so
@@ -920,7 +937,7 @@ on the current names.
 | `CheckDataDescription` | L874, L904 | validate and complete dataset descriptions |
 | `BidsFolderLoop` | L986 | the shared driver |
 | `BidsDcmToNii` / `I` | L1100 / L1126 | step 1 |
-| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles` | L1152 / L1178, L1768, L1778 | step 2 |
+| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles`, `BidsAffine`, `BidsGeometry` | L1152 / L1178, L1768, L1778 | step 2; geometry helpers also used by step 3 |
 | `MuscleBidsProcess` / `I` | L1791 / L1817 | step 3 |
 | `MuscleBidsMerge` / `I` | L2497 / L2523 | step 4 |
 | `MuscleBidsSegment` / `I` | L2839 / L2865 | step 5 |

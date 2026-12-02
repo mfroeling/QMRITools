@@ -1470,6 +1470,24 @@ NiiAffine[hdr_, flips_] := Block[{dim, pix, mat, rot, quat, qfac, old},
 
 
 (* ::Subsubsection::Closed:: *)
+(*NiiFileAffine*)
+
+
+NiiFileAffine[file_] := Block[{fil, hdr},
+	(*the nii file of any file name, or its gz version*)
+	fil = ConvertExtension[file, ".nii"];
+	fil = If[FileExistsQ[fil], fil, fil <> ".gz"];
+
+	(*read only the header*)
+	hdr = If[FileExistsQ[fil], Quiet@Import[fil, {"nii", "Header"}], $Failed];
+	If[!MatchQ[hdr, {_Rule ..}], Return[None, Block]];
+
+	(*affine of the imported array index*)
+	NiiAffine[hdr, NiiFlips[hdr, True]]
+]
+
+
+(* ::Subsubsection::Closed:: *)
 (*GeometryShift*)
 
 
