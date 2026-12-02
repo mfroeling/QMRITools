@@ -1273,8 +1273,8 @@ CheckCustomConfigs[dir]
 These two open several of the windows above as tabs, so you do not have to call each function (see the
 [overview figure](#overview-of-the-functions)).
 
-- `MuscleBidsConfig[dir]`, for writing and changing the config: **Full config** (`ViewConfig`), **Custom config**
-  (`CheckCustomConfigs`), **Config labels** (`CheckConfigLabels`) and **Protocol names** (`ViewProtocolNames`).
+- `MuscleBidsConfig[dir]`, for writing and changing the config: **Full config** (`ViewConfig`, Reload reads the file
+  again), **Custom config** (`CheckCustomConfigs`), **Config labels** (`CheckConfigLabels`) and **Protocol names** (`ViewProtocolNames`).
 - `MuscleBidsCheck[dir]`, for what has been processed: **Convert output** (`CheckBidsOutput`), **Check files**
   (`ManageCheckFiles`) and **Report** (see [MuscleBidsReport](#musclebidsreport)).
 

@@ -1103,16 +1103,25 @@ SyntaxInformation[SelectSubjects] = {"ArgumentsPattern" -> {_, _.}};
 
 SelectSubjects[dir_?StringQ] := DynamicModule[{sel = {}}, SelectSubjects[dir, Dynamic[sel]]]
 
-SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list},
+SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list, subFrom, subTo},
 	(*subject folders of the dicom folder*)
 	list = Sort[FileBaseName/@ Select[FileNames["*", BidsFolder[dir, "dicomData"]], DirectoryQ]];
-	(*checkbox list with buttons to select all, none or copy*)
+	(*first and last subject of the range*)
+	subFrom = First[list, ""];
+	subTo = Last[list, ""];
+	(*checkbox list with buttons to select all, none, a range or copy*)
 	Column[{
 		CheckboxBar[Dynamic[sel], list, Appearance -> "Vertical" -> {Min[{15, Length@list}], Automatic}, Method -> "Active"],
 		Row[{
 			Button["Select All", sel = list],
 			Button["Deselect All", sel = {}],
 			Button["Copy selected list to clipboard", CopyToClipboard[sel]]
+		}],
+		Row[{
+			"From ", PopupMenu[Dynamic[subFrom], list],
+			" to ", PopupMenu[Dynamic[subTo], list], " ",
+			(*add the subjects between from and to, in either order*)
+			Button["Select range", If[list =!= {}, sel = Union[sel, Take[list, MinMax[Flatten[Position[list, subFrom | subTo]]]]]]]
 		}]
 	}]
 ]
@@ -1426,12 +1435,32 @@ MuscleBidsConfig[dir_?StringQ, OptionsPattern[]] := Block[{subs},
 	subs = OptionValue[ProcessSubjects];
 	(*one tab per config tool, each scans its data now unless the views are lazy*)
 	TabView[{
-		"Full config" -> If[BidsConfigQ[dir], ViewConfig[dir], "No valid config file found in the folder"],
+		"Full config" -> BidsFullConfigView[dir],
 		"Custom config" -> CheckCustomConfigs[dir, ProcessSubjects -> subs],
 		"Config labels" -> CheckConfigLabels[dir, subs],
 		"Protocol names" -> ViewProtocolNames[dir, ProcessSubjects -> subs]
 	}, ControlPlacement -> Top]
 ]
+
+
+BidsFullConfigView[dir_] := DynamicModule[{cfgView, cfgTime},
+	(*the config is cheap to read, so also a lazy view loads it now*)
+	cfgView = BidsFullConfig[dir];
+	cfgTime = DateString["Time"];
+	Column[{
+		Row[{
+			Button["Reload",
+				cfgView = BidsFullConfig[dir];
+				cfgTime = DateString["Time"]
+			, Method -> "Queued"], "  ",
+			Dynamic["loaded at "<>cfgTime]
+		}],
+		Dynamic[cfgView]
+	}]
+]
+
+
+BidsFullConfig[dir_] := If[BidsConfigQ[dir], ViewConfig[dir], "No valid config file found in the folder"]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -1470,7 +1499,7 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 		scan0 = If[$BidsLazy, {None, <||>}, BidsScanChecks[dir, subs, imOut]],
 		t0 = If[$BidsLazy, "not scanned yet", DateString["Time"]]
 	},
-	DynamicModule[{checks, stat, time, sel, upd, ind, sub, verRef, verExact, scan, exist, row, delFiles, buttons, tab},
+	DynamicModule[{checks, stat, time, sel, upd, ind, sub, page, verRef, verExact, scan, exist, row, delFiles, buttons, tab},
 		(*scan result and time, a lazy view (GUI tab) has no scan result until Reload*)
 		{checks, stat} = scan0;
 		time = t0;
@@ -1479,6 +1508,7 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 		upd = 0;
 		ind = 1;
 		sub = <||>;
+		page = <||>;
 		(*the version to highlight, exact or this version and newer*)
 		verRef = QMRITools`$InstalledVersion;
 		verExact = True;
@@ -1531,7 +1561,7 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 		]];
 
 		(*buttons act on the check files of one tab*)
-		buttons = Function[{step, list}, Row[{
+		buttons = Function[{step, list}, Column[{Row[{
 			Button["Select all", sel = Union[sel, Select[list[[All, 2]], exist]]],
 			Button["Deselect all", sel = Complement[sel, list[[All, 2]]]],
 			Button["Delete selected", delFiles[step, list], Method -> "Queued"],
@@ -1541,21 +1571,32 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 				stat = BidsCheckStatus[checks];
 				time = DateString["Time"];
 				upd++
-			, Method -> "Queued"],
+			, Method -> "Queued"]
+		}], Row[{
 			(*the version to highlight, shared by all tabs*)
-			"  Version ",
+			"Version ",
 			InputField[Dynamic[verRef], String, FieldSize -> 6],
 			" ",
 			Checkbox[Dynamic[verExact]],
 			" exact (else this and newer)",
 			Dynamic["  "<>ToString[Length[Intersection[sel, list[[All, 2]]]]]<>" selected, scanned at "<>time]
-		}]];
+		}]}]];
 
-		(*buttons above the table of one tab*)
-		tab = Column[{
-			buttons[#1, #2],
-			Dynamic[upd; verRef; verExact; BidsTable[row @@@ #2, {"", "Subject", "Check file", "Status", "Version", "Date"}]]
-		}]&;
+		(*buttons above the table of one tab, 100 rows per page since every row has a Dynamic checkbox*)
+		tab = Function[{step, list}, With[{key = Hash[list], pages = Partition[list, UpTo[100]]}, Column[{
+			buttons[step, list],
+			If[Length[pages] > 1,
+				(*a dropdown when the bar gets too wide*)
+				Row[{"Page ", If[Length[pages] > 20, PopupMenu, SetterBar][Dynamic[Lookup[page, key, 1], (page = Append[page, key -> #])&], Range[Length[pages]]]}],
+				Nothing
+			],
+			Dynamic[
+				upd;
+				verRef;
+				verExact;
+				BidsTable[row @@@ pages[[Min[Lookup[page, key, 1], Length[pages]]]], {"", "Subject", "Check file", "Status", "Version", "Date"}]
+			]
+		}]]];
 
 		(*tabs per step and data type, with an All tab when there is more than one data type*)
 		Dynamic[
@@ -2520,10 +2561,10 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			BidsTractographyMethod -> {"Full", "Tractography", "Segmentation"},
 			BidsOutputImages -> {"All", "Quantitative", "Segmentation", "Tractography", "None"}
 		|>,
-		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>#<>".txt"}]&
+		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>ToString[$ProcessID]<>"_"<>#<>".txt"}]&
 	},
 	DynamicModule[{
-		link, t0, tick, state, step, root, now, total, touched, tail, msgs,
+		link, t0, tick, state, step, root, now, total, touched, tail, msgs, runSubs,
 		allSubs, selSubs, subjects, opt, ctrl, run, poll,
 		qTick, qRows, qHist, qNext, qStart, qLine, qMsgs
 	},
@@ -2572,7 +2613,9 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 		touched = 0;
 		msgs = {};
 		root = BidsFolder[dir, row[[2]]];
-		total = If[row[[1]] === BidsDcmToNii, 0,
+		(*subject names of this run, the log pane skips the logs of other GUIs*)
+		runSubs = If[allSubs, All, SubNameToBids[selSubs, "Sub"][[All, "sub"]]];
+		total =If[row[[1]] === BidsDcmToNii, 0,
 			Length@FilterBidsSubjects[SelectBids[BidsFolder[dir, "rawData"], "ses"], If[allSubs, All, selSubs]]];
 		link = BidsStartStep[dir, row[[1]], Join[{ProcessSubjects -> If[allSubs, All, selSubs]}, (# -> opt[{step, #}])& /@ row[[3]]], msgFile[step]];
 		(*no link means the kernel did not start, that ends the queue*)
@@ -2608,7 +2651,7 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 
 	(*read the state of the running step*)
 	poll = (If[link =!= None,
-		{state, now, touched, tail, msgs} = Lookup[BidsStepStatus[link, root, step, t0, msgFile[step]],
+		{state, now, touched, tail, msgs} = Lookup[BidsStepStatus[link, root, step, t0, msgFile[step], runSubs],
 			{"State", "Now", "Touched", "Tail", "Messages"}];
 		tick++;
 		If[state =!= "Running",
@@ -2764,7 +2807,7 @@ BidsQueueText[names_, run_, opt_, subs_] := Block[{pos, gaps, risk},
 ]
 
 
-BidsStepStatus[link_, root_, st_, t0_, msg_] := Block[{pkt, state, pat, logs, lines, msgs},
+BidsStepStatus[link_, root_, st_, t0_, msg_, subs_] := Block[{pkt, state, pat, logs, lines, msgs},
 	(*drain the link, a return packet means the step is finished*)
 	state = "Running";
 	While[state === "Running" && Quiet@LinkReadyQ[link],
@@ -2780,7 +2823,11 @@ BidsStepStatus[link_, root_, st_, t0_, msg_] := Block[{pkt, state, pat, logs, li
 
 	(*the logs of this run, newest last*)
 	pat = If[st === "BidsDcmToNii", "DcmToNii_*.log", "*_BIDS"<>StringReplace[st, "MuscleBids" -> ""]<>".log"];
-	logs = {#, AbsoluteTime[FileDate[#]]}& /@ Quiet@FileNames[pat, root, 3];
+	logs = Quiet@FileNames[pat, root, 3];
+	(*only the subjects of this run, the DcmToNii log has no subject name*)
+	logs = If[subs === All || st === "BidsDcmToNii", logs,
+		Select[logs, MemberQ[subs, SubNameToBids[FileBaseName[#], "Sub"]["sub"]]&]];
+	logs = {#, AbsoluteTime[FileDate[#]]}& /@ logs;
 	logs = First /@ SortBy[Select[logs, Last[#] > t0 - 2&], Last];
 	lines = If[logs === {}, {}, Quiet@Import[Last[logs], "Lines"]];
 	lines = If[ListQ[lines], Select[lines, StringTrim[#] =!= ""&], {}];

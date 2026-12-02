@@ -658,7 +658,7 @@ Version plays no part in this. The helpers are in the `BidsCheckInputs` cell (Bi
 - The log is written continuously: `AddToLog` exports the whole `$Log` on every call. `ShowLog[]` opens a live
   window. Levels 0–5 are indentation, and `True` adds a timestamp.
 - `Echo[DateString[], folIn <> " - " <> Key]` prints once per input folder per dataset.
-- Helpers: `ViewConfig[dir]`, `GetProtocolNames[dir, sub]`, and `MuscleBidsConfig[dir]`, a TabView of the config tools (Full config = `ViewConfig`, Custom config = `CheckCustomConfigs`, Config labels, Protocol names),
+- Helpers: `ViewConfig[dir]`, `GetProtocolNames[dir, sub]`, and `MuscleBidsConfig[dir]`, a TabView of the config tools (Full config = `ViewConfig` in `BidsFullConfigView` with a Reload button, loaded also in a lazy view, Custom config = `CheckCustomConfigs`, Config labels, Protocol names),
   and `MuscleBidsCheck[dir]`, a TabView of the processing checks (Convert output, Check files, Report). `ViewProtocolNames`, `CheckConfigLabels` and `CheckBidsOutput` share `BidsCheckView`: a MenuView per
   `sub-x_ses-y` (from `BidsSubjectList`, same names and order as `ManageCheckFiles`), bad rows with a light red background, the number
   of problems in red in the menu entry, a Reload button with the scan time and an "only problems" checkbox. The
@@ -732,7 +732,9 @@ Version plays no part in this. The helpers are in the `BidsCheckInputs` cell (Bi
   files with their status; existing ones can be selected and deleted per tab to force a rerun. Each step has a subtab
   per data type (`Type`); Analysis has `xls` and `img` subtabs (`<key> xls` when there are several analysis keys, so
   images can be redone without redoing the tables); with more than one data type a last **All** subtab lists all check
-  files of the step; the buttons act on one subtab. Reload rescans the
+  files of the step; the buttons act on one subtab (all its pages). A subtab shows 100 rows per page with a page bar,
+  since every row has its own `Dynamic` checkbox and thousands of them at once stall the front end ("Disable Dynamic
+  Evaluation" dialog). Reload rescans the
   expected check files (new subjects or datasets appear), shows the scan time and keeps the selected tabs. The delete
   confirmation lists the files. The expected names
   and the conditions under which a worker writes them (Process: method per type, Analysis `img`: not with
@@ -790,12 +792,13 @@ Version plays no part in this. The helpers are in the `BidsCheckInputs` cell (Bi
   notebook never resumes. The controls are disabled while a link is open; a failed launch shows "Crashed: Could not start the kernel". `BidsFolder[dir, key]` gives a
   config folder as a full path (default when the config is missing); `BidsFolder[config, dir, key]` only does the join
   and is also used by `BidsSubjectList` and `BidsCheckFiles`. The pipeline entry points keep passing the relative folder
-  names to `BidsFolderLoop`. The message file name contains a hash of the study path
-  (two GUIs do not overwrite each other) and is deleted when the step ends.
+  names to `BidsFolderLoop`. The message file name contains a hash of the study path and the `$ProcessID` of the
+  notebook kernel (two GUIs, also on the same study, do not share it) and is deleted when the step ends.
 - `BidsStepStatus` is polled every 2 s, only while a step runs (a `Refresh[..., UpdateInterval -> 2]` inside a
   `Dynamic` that tracks `link`, outside the tabs; polling when idle made the cell bracket flash). It drains the link (a
   return packet = finished, a dead link = crashed) and reads the newest `*_BIDS<Step>.log` under the step's output folder
-  that is newer than the start time (`DcmToNii_*.log` for step 1): last line = "now", number of logs = subjects started
+  that is newer than the start time and belongs to a subject of the run (`runSubs`, `All` or the `sub` names of the
+  selection, so a second GUI on other subjects of the same study does not show up) (`DcmToNii_*.log` for step 1): last line = "now", number of logs = subjects started
   (against the sessions in rawData, approximate for Analysis). Stop asks for confirmation and closes the link (unless the step ended meanwhile); that
   also ends the child and its parallel subkernels. Unfinished subjects have no check file and are redone. Only one
   step runs at a time (a queue runs its steps one after the other, a new child per step) because steps depend on each
@@ -905,7 +908,7 @@ on the current names.
 | `BuildBidsNameFromConfig` | L607–668 | config target lists → file names |
 | `ImportJSON`, `GetJSONPosition`, `MergeJSON` | L679–709 | json selection/merge |
 | `ViewConfig`, `MakeTable`, `ProcessImage` | L720–757 | config viewer UI |
-| `ViewProtocolNames`, `GetProtocolNames`, `SelectSubjects`, `CheckConfigLabels` | L764–865 | inspection UI. `SelectSubjects[dir, Dynamic[sel]]` stores the selection in the caller's variable |
+| `ViewProtocolNames`, `GetProtocolNames`, `SelectSubjects`, `CheckConfigLabels` | L764–865 | inspection UI. `SelectSubjects[dir, Dynamic[sel]]` stores the selection in the caller's variable; From/To dropdowns + Select range add a block of the sorted folder names |
 | `BidsFolder` (two forms) | after `GetConfig` | full path of a config folder |
 | `BidsJsonFiles`, `$BidsScan` / `BidsProtocolNames` | after `GetProtocolNames` | json label glob, protocol-name cache (section 8) |
 | `BidsSubjectList`, `BidsTable`, `BidsCheckView` / `BidsCheckRows` / `BidsPresentRows`, `CheckBidsOutput`, `CheckCustomConfigs`, `MuscleBidsConfig`, `MuscleBidsCheck` | after `CheckConfigLabels` | check views and the shared table (section 8) |

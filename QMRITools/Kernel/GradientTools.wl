@@ -576,13 +576,54 @@ GradOptimize4C = Compile[{{points, _Real, 2}, {vel, _Real, 3}, {half, _Integer, 
 	pointsmat = ConstantArray[pointsi, n2];
 	distmatxyz = pointsmat - Transpose[pointsmat];
 	diag = DiagonalMatrix[ConstantArray[10.^16, n2]];
-	distmat = Total[Transpose[distmatxyz, {2, 3, 1}]^2] + diag;
+	(*epsilon avoids 0/0 for identical fixed directions in different shells*)
+	distmat = Total[Transpose[distmatxyz, {2, 3, 1}]^2] + diag + 10.^-16;
 	velocity = Total[vel (distmatxyz/distmat)];
 	pointsnew = (Normalize[#] & /@ (pointsi + velocity));
 	If[half == 1, 
 		pointsnew = Sign[pointsnew[[All, 3]] + 10.^-16] pointsnew;];
 	pointsnew[[;; n]]]
 , RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+
+
+(* ::Subsubsection::Closed:: *)
+(*FlipSphere*)
+
+
+FlipSphere[shells_] := FlipSphere[shells, {}]
+
+FlipSphere[shells_, iso_] := Block[{all, n, lab, grp, mat, sign, gain, k, en, best, eBest, stall},
+	(*all directions, their shell label and group, isolated shells do not see the others*)
+	all = N@Flatten[shells, 1];
+	n = Length[all];
+	lab = Flatten[MapIndexed[ConstantArray[First@#2, Length@#1] &, shells]];
+	grp = Boole[MemberQ[iso, #]] & /@ lab;
+
+	(*energy change of a pair when one is flipped, pairs in the same shell count double, epsilon for identical fixed directions*)
+	mat = (1 + Outer[Boole[#1 == #2] &, lab, lab]) Outer[Boole[#1 == #2] &, grp, grp] (1 - IdentityMatrix[n]) (1/(DistanceMatrix[all] + 10.^-3) - 1/(DistanceMatrix[all, -all] + 10.^-3));
+
+	(*bootstrap random half flips, stop after 50 restarts without a lower energy*)
+	eBest = Infinity;
+	stall = 0;
+	While[stall < 50,
+		sign = RandomSample[PadRight[ConstantArray[-1, Floor[n/2]], n, 1]];
+		(*flip single directions until no flip lowers the energy*)
+		While[Max[gain = sign mat . sign] > 0,
+			k = First@Ordering[gain, -1];
+			sign[[k]] = -sign[[k]]
+		];
+		en = sign . mat . sign;
+		If[en < eBest - 10.^-10,
+			best = sign;
+			eBest = en;
+			stall = 0
+			,
+			stall++
+		]
+	];
+
+	TakeList[best all, Length /@ shells]
+]
 
 
 (* ::Subsection:: *)
@@ -604,8 +645,8 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 		dirs1 = Clip[dirs1, {3, 128}];
 
 		(*Constrain, multi shel to 60 per shell*)
-		{dirs21, dirs22, dirs23, dirs24, dirs25, dirs26} = Clip[{dirs21, dirs22, dirs23, dirs24, dirs25, dirs26}, {3, 128}];
-		dirs2 = {dirs21, dirs22, dirs23, dirs24, dirs25, dirs26}[[1 ;; nshels]];
+		{dirs21, dirs22, dirs23, dirs24, dirs25, dirs26, dirs27, dirs28} = Clip[{dirs21, dirs22, dirs23, dirs24, dirs25, dirs26, dirs27, dirs28}, {3, 128}];
+		dirs2 = {dirs21, dirs22, dirs23, dirs24, dirs25, dirs26, dirs27, dirs28}[[1 ;; nshels]];
 		(*convert gradients to readable format*)
 		out = names[[mult]] <> Switch[mult,
 			(*DWI*)
@@ -654,7 +695,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 							(*show all gradients multi shell*)
 							Show[
 								(*Multi shells positive z*)
-								MapThread[{SpherePlot[#3, opacity], ListSpherePloti[#1 #3, #2, 0.05]} &, {Reverse@ppointspl, Reverse@{Red, Green, Blue, Yellow, Pink, Purple}[[1 ;; len]], Range[1, .5, -.5/(len - 1)]}] // Flatten,
+								MapThread[{SpherePlot[#3, opacity], ListSpherePloti[#1 #3, #2, 0.05]} &, {Reverse@ppointspl, Reverse@{Red, Green, Blue, Yellow, Pink, Purple, Orange, Cyan}[[1 ;; len]], Range[1, .5, -.5/(len - 1)]}] // Flatten,
 								(*multi shells negative z*)
 								If[mirror, MapThread[ListSpherePloti[-#1 #2, Gray, 0.05] &, {ppointspl, Range[1, .5, -.5/(len - 1)]}], Graphics3D[{}]],
 							ImageSize -> size, Background -> app],
@@ -662,7 +703,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 							Show[
 								SpherePlot[1, opacity],
 								(*Multi shells positive z*)
-								MapThread[ListSpherePloti[#1, #2, 0.05] &, {ppointspl, {Red, Green, Blue, Yellow, Pink, Purple}[[1 ;; len]]}][[Clip[show, {1, len}]]],
+								MapThread[ListSpherePloti[#1, #2, 0.05] &, {ppointspl, {Red, Green, Blue, Yellow, Pink, Purple, Orange, Cyan}[[1 ;; len]]}][[Clip[show, {1, len}]]],
 								(*multi shells negative z*)
 								If[mirror, (ListSpherePloti[-#, Gray, 0.05] & /@ ppointspl)[[Clip[show, {1, len}]]], Graphics3D[{}]],
 								(*sticks*)
@@ -713,7 +754,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 							ppointspl = If[proj, Map[Sign[#[[3]] + 10.^-16]*Normalize[#] &, ppoints, {2}], ppoints];
 							len = Length[ppoints];
 							rlenc = Range[len];
-							PlotChartPoints[ppointspl[[showc]], {mirror, {Red, Green, Blue, Yellow, Pink, Purple}[[showc]]}]
+							PlotChartPoints[ppointspl[[showc]], {mirror, {Red, Green, Blue, Yellow, Pink, Purple, Orange, Cyan}[[showc]]}]
 						],
 						_, Graphics[]
 					]
@@ -762,7 +803,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 			(*Multi shell pannel*)
 			2 -> Column[{
 				Row[{
-					Control[{{nshels, 2, "number of shells"}, {2, 3, 4, 5, 6}}],
+					Control[{{nshels, 2, "number of shells"}, Range[2, 8]}],
 					Control[{{shel, 1, " shell"}, Dynamic[Range[nshels]], ControlType -> SetterBar}]
 				}],
 				PaneSelector[{
@@ -771,9 +812,12 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 					Control[{{dirs23, 15, "number of gradients shell 3"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
 					Control[{{dirs24, 15, "number of gradients shell 4"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
 					Control[{{dirs25, 15, "number of gradients shell 5"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
-					Control[{{dirs26, 15, "number of gradients shell 6"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}]
+					Control[{{dirs26, 15, "number of gradients shell 6"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
+					Control[{{dirs27, 15, "number of gradients shell 7"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
+					Control[{{dirs28, 15, "number of gradients shell 8"}, 3, 128, 1, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}]
 				}, Dynamic[shel]],
-				Control[{{weight, .5, "shell weighting"}, 0, 1, .05, ControlType -> Slider, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}]
+				Control[{{weight, .5, "shell weighting"}, 0, 1, .05, ControlType -> Slider, Appearance -> "Labeled", ImageSize -> Tiny, AppearanceElements -> {"InputField"}}],
+				Row[{" force orthogonal (shells with 3 directions): ", Checkbox[Dynamic[orth]], "  isolate from other shells: ", Checkbox[Dynamic[orthiso]]}]
 			}]
 			,
 			(*cartesian grid*)
@@ -789,7 +833,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 		(*input bvals*)
 		PaneSelector[{
 			1 -> Row[{" b-value:  ", InputField[Dynamic[bvall], Expression, Background -> Dynamic[If[((AllTrue[bvall, NumberQ] && ListQ[bvall]) || NumberQ[bvall]), None, Lighter[Lighter[Red]]]]]}],
-			2 -> Dynamic[Grid[Partition[PadRight[Row[{"b-val" <> ToString[#] <> ":", InputField[Dynamic[bvals[[#]]], Number, FieldSize -> 5]}] & /@ Range[1, nshels], 6, ""], 3]]],
+			2 -> Dynamic[Grid[Partition[PadRight[Row[{"b-val" <> ToString[#] <> ":", InputField[Dynamic[bvals[[#]]], Number, FieldSize -> 5]}] & /@ Range[1, nshels], 9, ""], 3]]],
 			3 -> Row[{"max b (corner):  ", InputField[Dynamic[bvalc], Number]}],
 			4 -> Row[{"   b-value:  ", InputField[Dynamic[bvald], Expression, Background ->Dynamic[If[((AllTrue[bvald, NumberQ] && ListQ[bvald]) || NumberQ[bvald]), None, Lighter[Lighter[Red]]]]]}]
 		}, Dynamic[mult]],
@@ -801,7 +845,8 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 			If[inter,
 				{" interleave b-value: ",InputField[Dynamic[bi], Number, FieldSize->3], "interleave b every: ", PopupMenu[Dynamic[int],Range[3,20]]},
 				{}
-			]
+			],
+			{" flip to full sphere: ", Checkbox[Dynamic[fullflip]], "", ""}
 		}, Alignment->Left]],
 		Delimiter,
 
@@ -825,8 +870,23 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 					3, gradc = pointsc = GradGrid[grid, gridf];,
 					(*multi shell*)
 					2, {mpoints, vel, part} = Prepare[dirs2, half, {}, weight];
+					(*shells with 3 directions fixed to x, y and z in random order*)
+					isos = If[orth, Flatten@Position[Length /@ part, 3], {}];
+					fixpos = Flatten[part[[isos]]];
+					fixpts = Flatten[Table[RandomSample[N@IdentityMatrix[3]], Length[isos]], 1];
+					mpoints[[fixpos]] = fixpts;
+					(*no interaction between the fixed and the other shells*)
+					If[orthiso,
+						fixall = If[half == 1, Join[fixpos, fixpos + Length[mpoints]], fixpos];
+						vel[[fixall, All, All]] = 0.;
+						vel[[All, fixall, All]] = 0.
+					];
 					Pause[.5];
-					Do[mpoints = GradOptimize4C[mpoints, vel, half];ppoints = Chop[mpoints[[#]]] & /@ part;, {steps}];
+					Do[
+						mpoints = GradOptimize4C[mpoints, vel, half];
+						mpoints[[fixpos]] = fixpts;
+						ppoints = Chop[mpoints[[#]]] & /@ part;
+					, {steps}];
 					gradm = Chop[mpoints[[#]]] & /@ part;, 
 					(*single shell, normal or overplus*)
 					1,
@@ -887,6 +947,15 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 						points = Chop[Drop[points, 3]]
 					];(*end single shel options*)
 				];(*end generate grads*)
+
+				(*flip half sphere directions to a full sphere, single and multi shell only*)
+				If[fullflip && half == 1,
+					Switch[mult,
+						1, grads = points = First@FlipSphere[{grads}],
+						2, gradm = ppoints = FlipSphere[gradm, If[orth && orthiso, isos, {}]]
+					];
+					mirror = False
+				];
 
 				(*covert gradients to txt and find optimal order dutycycle*)
 				(*mult:1-single shell; 2-multi shell; 3-cartesian;4-DWI*)
@@ -1013,6 +1082,7 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 		{{size, 430}, ControlType -> None},
 		{{inter, True}, ControlType -> None},
 		{{bi, 0}, ControlType -> None},
+		{{fullflip, False}, ControlType -> None},
 		{{random, True}, ControlType -> None},
 		{{sticks, False}, ControlType -> None},
 		{{mirror, True}, ControlType -> None},
@@ -1028,10 +1098,18 @@ GenerateGradientsGUI[popup_] := Block[{pan},
 		{{dirs24, 15}, ControlType -> None},
 		{{dirs25, 15}, ControlType -> None},
 		{{dirs26, 15}, ControlType -> None},
+		{{dirs27, 15}, ControlType -> None},
+		{{dirs28, 15}, ControlType -> None},
+		{{orth, False}, ControlType -> None},
+		{{orthiso, True}, ControlType -> None},
+		{{isos, {}}, ControlType -> None},
+		{{fixall, {}}, ControlType -> None},
+		{{fixpos, {}}, ControlType -> None},
+		{{fixpts, {}}, ControlType -> None},
 
 		{{bvald, {10, 20, 30, 40, 60, 80, 100, 200, 300, 500, 700, 1000}}, ControlType -> None},
 		{{bvall, {1000}}, ControlType -> None},
-		{{bvals, Range[1000, 6000, 1000]}, ControlType -> None},
+		{{bvals, Range[1000, 8000, 1000]}, ControlType -> None},
 		{{bvalc, 9000}, ControlType -> None},
 
 		{dirs2, ControlType -> None},
