@@ -47,12 +47,14 @@ The phase maps are only those selected with DixonPhases, if R2 is fitted the T2 
 If a fat model is used the signals are followed by the fitted fat model parameters (e.g. double bonds).
 With DixonPhaseCorrection or DixonFixBonds a seventh element is added, an association with the correction maps
 (\"PhaseCorrection\" in rad as {z, echo, y, x}, \"BondFit\" the double bond map with a free double bond) and their settings.
+\"PhaseCorrectionInfo\" is always given with DixonPhaseCorrection, \"Corrected\" tells if the correction was done.
 
 The fractions are between 0 and 1 (see DixonClipFraction), the B0 field map is in Hz, the T2star 
 map in s and R2star in 1/s.
 
 DixonReconstruct[] is based on DOI: 10.1002/mrm.20624 and 10.1002/mrm.21737 (10.1002/nbm.3766).
-DixonPhaseCorrection is based on DOI: 10.1002/mrm.23044, 10.1002/mrm.26485 and 10.1002/jmri.22111.
+DixonPhaseCorrection is based on DOI: 10.1002/mrm.23044, 10.1002/mrm.26485, 10.1002/jmri.22111, 10.1002/mrm.24657,
+10.3389/fphy.2023.1124980 and 10.1002/mrm.27557.
 DixonFixBonds is based on DOI: 10.1016/j.mri.2011.07.004, 10.1002/mrm.24196 and 10.1002/nbm.5217."
 
 GenerateAmps::usage = 
@@ -204,13 +206,19 @@ DixonFixT2::usage =
 This is done by fixing the T2 of water and each fat peak to the DixonRelaxivity values."
 
 DixonPhaseCorrection::usage =
-"DixonPhaseCorrection is an option for DixonReconstruct. Can be False, True, \"Linear\" or \"Quadratic\".
-If not False the echo phase that the model does not describe (e.g. eddy currents) is estimated from the low fat voxels
-after a first fit, per echo and per object of the mask as a linear (True) or quadratic spatial function, removed from
-the data and the data is fitted again starting from the first fit. 
-The echo phase terms that are not fitted (DixonPhases) are part of the map. Objects with too few low fat voxels are not 
-corrected (map 0), see \"Objects\" and \"Voxels\" in the output. A fat fraction that follows the position in the image 
-(\"FatPositionCorrelation\") is partly taken up by the spatial terms. Needs at least 2 echoes more than the fitted phases."
+"DixonPhaseCorrection is an option for DixonReconstruct. Can be False or True.
+If True the echo phase that the model does not describe (e.g. eddy currents of the bipolar readout) is fitted as one smooth
+quadratic field over the whole mask, with its own coefficients per echo. After a short fit the field is estimated from the
+low fat voxels, weighted by their signal power, removed from the data and the fit is continued.
+The echo phase terms that are not fitted (DixonPhases) are part of the field. The coordinates are set by DixonGeometry.
+Needs at least 2 echoes more than the fitted phases and 240 low fat voxels, else it is skipped (\"Corrected\" is False)."
+
+DixonGeometry::usage =
+"DixonGeometry is an option for DixonReconstruct. Sets the coordinates of the DixonPhaseCorrection field.
+None uses the voxel index and the voxel size {z, y, x} uses mm, both from the image centre. The 4x4 affine aff given by
+ImportNii with NiiMethod \"geometry\" uses the scanner position in mm, left-right and anterior-posterior from the isocentre
+and feet-head from the stack centre (the table moves the stack to the isocentre). The field and the fit are the same for
+all three, only the coefficients in \"PhaseCorrectionInfo\" differ."
 
 DixonFixBonds::usage =
 "DixonFixBonds is an option for DixonReconstruct. Can be False, True or {refFraction, {low, high}}.
@@ -796,6 +804,7 @@ Options[DixonReconstruct] = {
 	DixonCorrectT1-> False,
 	DixonFixT2 ->False,
 	DixonPhaseCorrection -> False,
+	DixonGeometry -> None,
 	DixonFixBonds -> False,
 	DixonConstrainPhase -> False,
 	MonitorCalc -> False,
@@ -819,7 +828,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		mon, freqs, amps, eta, maxItt, thresh, filti, filto, filtFunc, n, mout, con, sig,
 		t1c, tr, fa, t1f, t1m, sf, sw, ne, vp, v1, sel, fitSel, r2, phi, par,
 		matA, matAc, matAi, vec, matC, complex, mask, max, scale, zero, ipi, masks, ph,
-		result, itt, res, fraction, signal, iop, fitphase, pcor, fixb, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo
+		result, itt, res, fraction, signal, iop, fitphase, pcor, fixb, nt, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo
 	},
 
 
@@ -933,28 +942,36 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		phi = RotateDimensionsLeft[phi];
 	];
 
-	(*the actual fit*)
-	result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, maxItt}, par];
-
-	(*optional echo phase correction, estimated on the first fit and refitted from its maps*)
+	(*the echo phase correction needs 2 echoes more than the fitted echo time terms, else it is skipped*)
 	{pcor, fixb} = OptionValue[{DixonPhaseCorrection, DixonFixBonds}];
+	pcor = pcor === True;
+	nt = Length[Union[{4}, Intersection[sel, {2, 3, 5}]]] + 2;
 	extra = <||>;
-	If[pcor =!= False,
+	If[pcor && ne < nt,
+		Message[DixonReconstruct::pcor, ne, nt];
+		pcor = False;
+		extra = <|"PhaseCorrectionInfo" -> <|"Corrected" -> False, "Reason" -> "too few echoes"|>|>;
+	];
+
+	(*the actual fit, a short fit first with the echo phase correction*)
+	result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, If[pcor, 3, maxItt]}, par];
+
+	(*optional echo phase correction, estimated on the short fit, then the fit is continued on the corrected data*)
+	If[pcor,
 		If[mon, PrintTemporary["Estimating and removing the unmodelled echo phase"]];
 		ff = DixonFatFraction[DixonSignalPD[DixonComplexSignal[result[[1 ;; n]], con], amps, mout]];
 		b0 = If[MemberQ[fitSel, 2], result[[n + 2 + Position[fitSel, 2][[1, 1]]]], zero];
 		fat = If[StringQ[OptionValue[DixonAmplitudes]], GenerateAmps["Fixed"][[1, 2]], amps[[2]]];
-		{pmap, pinfo} = DixonPhaseMap[complex, {echo, vec, sel}, {fat, sig}, {ff, b0, mask}, If[pcor === True, "Linear", pcor]];
+		{pmap, pinfo} = DixonPhaseMap[complex, {echo, vec, sel}, {fat, sig}, {ff, b0, mask}, OptionValue[DixonGeometry]];
 
-		(*correct the data and refit from the first fit*)
-		If[pinfo =!= <||>,
-			complex = complex Exp[-I pmap];
-			phi = RotateDimensionsRight[phi];
-			phi[[fitSel]] = result[[n + 3 ;;]];
-			phi = RotateDimensionsLeft[phi];
-			result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, maxItt}, par];
-			extra = <|"PhaseCorrection" -> Transpose[RotateDimensionsRight[pmap]], "PhaseCorrectionInfo" -> pinfo|>;
-		];
+		(*correct the data and continue the fit from the short fit maps*)
+		complex = complex Exp[-I pmap];
+		phi = RotateDimensionsRight[phi];
+		phi[[fitSel]] = result[[n + 3 ;;]];
+		phi = RotateDimensionsLeft[phi];
+		result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, maxItt}, par];
+		extra = <|"PhaseCorrectionInfo" -> pinfo|>;
+		If[pinfo["Corrected"], extra = <|"PhaseCorrection" -> Transpose[RotateDimensionsRight[pmap]], extra|>];
 	];
 
 	(*get the residuals and iterations and phases*)
@@ -1069,25 +1086,23 @@ DixonSignalPD[signal_, amps_, mout_] := Block[{sigo, ls, fF},
 (*DixonPhaseMap*)
 
 
-DixonPhaseMap[complex_, {echo_, vec_, sel_}, {fat_, sig_}, {ff_, b0_, mask_}, order_] := Block[{
-		ne, xm, proj, pos, fp, mod, dat, res, nb, lab, obj, cnt, dim, all, labs, pmap, coef, nfat, fcor,
-		p, cen, sd, des, c, v
+DixonPhaseMap[complex_, {echo_, vec_, sel_}, {fat_, sig_}, {ff_, b0_, mask_}, geo_] := Block[{
+		ne, xm, proj, pos, fp, mod, dat, res, wgt, dim, typ, coef, all, pmap
 	},
-	(*unmodelled echo phase errors 10.1002/mrm.23044, 10.1002/mrm.26485 and 10.1002/jmri.22111*)
+	(*unmodelled echo phase errors 10.1002/mrm.23044, 10.1002/mrm.26485, 10.1002/jmri.22111 and 10.1002/mrm.24657*)
+	(*smooth eddy current fields of the gradient system 10.3389/fphy.2023.1124980 and 10.1002/mrm.27557*)
 	(*echo time model of the fitted phases and the offset*)
 	ne = Length[echo];
 	xm = Transpose[vec[[Union[{4}, Intersection[sel, {2, 3, 5}]]]]];
-	If[ne < Length[First@xm] + 2,
-		Message[DixonReconstruct::pcor, ne, Length[First@xm] + 2];
-		Return[{0., <||>}, Block]
-	];
 	proj = IdentityMatrix[ne] - xm . PseudoInverse[xm];
 
-	(*low fat voxels with enough signal*)
+	(*low fat voxels with enough signal, at least 20 per parameter*)
 	pos = Position[DixonSignalMask[Abs[complex[[All, All, All, 1]]], mask] UnitStep[0.3 - ff] UnitStep[ff + 0.1], 1];
-	If[pos === {}, Return[{0., <||>}, Block]];
+	If[Length[pos] < 240,
+		Return[{0., <|"Corrected" -> False, "Reason" -> "too few low fat voxels", "Voxels" -> Length[pos]|>}, Block]
+	];
 
-	(*water fat signal of the first fit fat fraction*)
+	(*water fat signal of the fat fraction*)
 	fp = Extract[ff, pos];
 	mod = DixonAmpComplex[{{1.}, fat / Total[fat]}, sig[[1 ;; 2]], echo];
 	mod = Outer[Times, 1. - fp, mod[[All, 1]]] + Outer[Times, fp, mod[[All, 2]]];
@@ -1097,76 +1112,58 @@ DixonPhaseMap[complex_, {echo_, vec_, sel_}, {fat_, sig_}, {ff_, b0_, mask_}, or
 	res = Accumulate /@ (Prepend[#, 0.] & /@ Arg[Rest /@ dat Conjugate[Most /@ dat]]);
 	res = res . proj;
 
-	(*objects of the mask with enough low fat voxels*)
-	nb = If[order === "Quadratic", 10, 4];
-	lab = DixonObjects[mask];
-	obj = Extract[lab, pos];
-	cnt = Select[KeySort[Counts[obj]], # >= 20 (nb + 2) &];
-	If[Length[cnt] === 0, Return[{0., <||>}, Block]];
+	(*voxel weights from the mean signal power*)
+	wgt = Mean /@ (Abs[dat]^2);
+	wgt = Sqrt[wgt / Mean[wgt]];
 
-	(*all voxels of the objects, the map is filled by linear index*)
+	(*one quadratic field over the mask, a weighted least squares fit per echo*)
 	dim = Dimensions[mask];
-	all = SparseArray[lab]["NonzeroPositions"];
-	labs = Extract[lab, all];
+	typ = DixonGeometryType[geo];
+	coef = LeastSquares[wgt DixonSpatialBasis[pos, dim, geo, typ], wgt res];
+
+	(*the field on all mask voxels, filled by linear index*)
+	all = SparseArray[Unitize[mask]]["NonzeroPositions"];
 	pmap = ConstantArray[0., {Times @@ dim, ne}];
-
-	(*per object a least squares fit per echo, a remaining fat part is regressed out if the fat fraction varies enough*)
-	nfat = fcor = {};
-	coef = Table[
-		p = Pick[Range[Length[obj]], obj, k];
-		cen = N[Mean[pos[[p]]]];
-		sd = StandardDeviation[fp[[p]]];
-		des = Join[
-			DixonSpatialBasis[pos[[p]], cen, nb],
-			Which[sd < 0.02, {}, sd < 0.05, {fp[[p]]}, True, {fp[[p]], fp[[p]]^2}]
-		];
-		AppendTo[nfat, Length[des] - nb];
-		AppendTo[fcor, If[sd > 0, Round[Max[Abs[Correlation[fp[[p]], #] & /@ Transpose[N[pos[[p]]]]]], 0.01], 0.]];
-		c = LeastSquares[Transpose[des], res[[p]]][[1 ;; nb]];
-
-		(*the map is the spatial part only, on all voxels of the object*)
-		v = Pick[all, labs, k];
-		pmap[[(v - 1) . {dim[[2]] dim[[3]], dim[[3]], 1} + 1]] = Transpose[DixonSpatialBasis[v, cen, nb]] . c;
-		c
-	, {k, Keys[cnt]}];
+	pmap[[(all - 1) . {dim[[2]] dim[[3]], dim[[3]], 1} + 1]] = DixonSpatialBasis[all, dim, geo, typ] . coef;
 
 	(*map as {z, y, x, echo} and the fit settings*)
 	{ArrayReshape[pmap, Append[dim, ne]], <|
-		"Order" -> order,
-		"Objects" -> Length[cnt],
-		"Voxels" -> Values[cnt],
-		"FatTerms" -> nfat,
-		"FatPositionCorrelation" -> fcor,
+		"Corrected" -> True,
+		"Voxels" -> Length[pos],
+		"Weights" -> "mean signal power",
+		"Coordinates" -> typ,
+		"Basis" -> {"1", "x", "y", "z", "x2", "y2", "z2", "xy", "xz", "yz"},
 		"Coefficients" -> coef,
-		"Units" -> "rad, coordinates in 100 voxels from the object centre"
+		"Units" -> "rad per echo, coordinates in " <> Switch[typ,
+			"Scanner", "100 mm, left-right and anterior-posterior from the isocentre, feet-head from the stack centre",
+			"Millimeter", "100 mm from the image centre",
+			"Voxel", "100 voxels from the image centre"
+		]
 	|>}
 ]
 
 
-(*connected objects of the mask, an object with two parts in most of its slices (e.g. touching legs) is split at the middle*)
-DixonObjects[mask_] := Block[{lab, out, ok, sl, cut},
-	lab = MorphologicalComponents[Unitize[mask]];
-	out = lab;
-	Do[
-		ok = 1 - Unitize[lab - k];
-		sl = Select[MorphologicalComponents /@ ok, Max[#] > 0 &];
-		If[Count[Max /@ sl, _?(# >= 2 &)] > Length[sl]/2,
-			cut = Quiet@FindMiddle[ok];
-			out += Max[lab] ok ConstantArray[UnitStep[Range[Last@Dimensions[ok]] - cut - 1], Most@Dimensions[ok]];
-		];
-	, {k, Max[lab]}];
-	out
+(*coordinate type of the DixonGeometry value*)
+DixonGeometryType[geo_] := Which[
+	MatrixQ[geo, NumericQ] && Dimensions[geo] === {4, 4}, "Scanner",
+	VectorQ[geo, NumericQ] && Length[geo] === 3, "Millimeter",
+	True, "Voxel"
 ]
 
 
-(*spatial basis {nb, n}: offset, coordinates and for nb = 10 also their squares and products*)
-DixonSpatialBasis[pts_, cen_, nb_] := Block[{g},
-	g = (Transpose[N[pts]] - cen)/100.;
-	Join[
-		{1. + 0. g[[1]]},
-		g,
-		If[nb === 10, Join[g^2, {g[[1]] g[[2]], g[[1]] g[[3]], g[[2]] g[[3]]}], {}]
-	]
+(*quadratic basis {n, 10} of the voxel positions {z, y, x}: 1, x, y, z, x^2, y^2, z^2, xy, xz, yz*)
+DixonSpatialBasis[pts_, dim_, geo_, typ_] := Block[{cen, g, x, y, z},
+	(*positions from the image centre as {z, y, x} rows*)
+	cen = (dim + 1) / 2.;
+	g = Transpose[N[pts]] - cen;
+
+	(*scanner {x, y, z} with feet-head from the stack centre, else image {x, y, z} in mm or voxels, in units of 100*)
+	{x, y, z} = Switch[typ,
+		"Scanner", geo[[1 ;; 3, 1 ;; 3]] . g + Append[geo[[1 ;; 2]] . Append[cen, 1.], 0.],
+		"Millimeter", Reverse[geo g],
+		"Voxel", Reverse[g]
+	] / 100.;
+	Transpose[{1. + 0. x, x, y, z, x^2, y^2, z^2, x y, x z, y z}]
 ]
 
 

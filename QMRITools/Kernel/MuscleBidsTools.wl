@@ -4086,7 +4086,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 		denOpts, dixOpts, epgOpts, phaseEchoes, phaseOpts, procInfo, precRatio, precResult,
 		t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo, regOpts, ivimOpts, tensOpts, fascOpts,
 		prec, fixT2, aniso, calib, epgOut, mcomp, recOut, scanOut, recSet, recJson, recVox,
-		dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff, recAff, diffAff, t2Aff
+		dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff, recAff, diffAff, t2Aff, bp, bpt, phs
 	},
 
 	debugBids["Starting MuscleBidsProcessI"];
@@ -4311,28 +4311,39 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 										(*perform the IDEAL dixon fit, with double bond fat model if enough echos*)
 										(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
 										fixT2 = ConfigLookup[datType, "Process", "DixonFixT2"];
+										(*with few echoes the bipolar phase terms are not fitted*)
+										{bp, bpt} = {Length[echos] > 3, Length[echos] > 4};
+										(*-----*)If[!bpt, AddToLog[{"!! Only", Length[echos], "echoes:", If[bp, "the bipolar phase time term is", "the bipolar phases are"],
+											"not fitted (no", If[bp, "phbpt", "phbp and phbpt"], "output)"}, 5]];
 										dixOpts = {
-											DixonPrecessions -> prec, DixonPhases -> {True, True, True, True, True},
+											DixonPrecessions -> prec, DixonPhases -> {True, True, bp, True, bpt},
 											DixonFixT2 -> fixT2, DixonFieldStrength -> field,
 											DixonAmplitudes -> If[Length[echos] > 6, "CallDB", "Fixed"], DixonTolerance -> 1,
 											DixonPhaseCorrection -> ConfigLookup[datType, "Process", "DixonPhaseCorrection"],
 											DixonFixBonds -> If[Length[echos] > 6, ConfigLookup[datType, "Process", "DixonFixBonds"], False]
 										};
 
-										dixOut = DixonReconstruct[{real, imag}, echos, {b0i, t2stari, phii, phbpi}, Sequence @@ dixOpts];
-										{{watfr, fatfr}, sigs, {inph, outph}, {{b0, phbp, phi, phbpt}, {t2star, r2star}}, itt, res} = dixOut[[1 ;; 6]];
+										dixOut = DixonReconstruct[{real, imag}, echos, {b0i, t2stari, phii, phbpi}, Sequence @@ dixOpts,
+											DixonGeometry -> If[dixAff === None, dixVox, dixAff]];
+										{{watfr, fatfr}, sigs, {inph, outph}, {phs, {t2star, r2star}}, itt, res} = dixOut[[1 ;; 6]];
+										b0 = First[phs];
+										phbp = If[bp, phs[[2]], 0. b0];
+										phi = phs[[If[bp, 3, 2]]];
+										If[bpt, phbpt = phs[[4]]];
 										{wat, fat} = sigs[[1 ;; 2]];
 										corr = If[Length[dixOut] > 6, dixOut[[7]], <||>];
 										If[KeyExistsQ[corr, "PhaseCorrectionInfo"],
-											(*-----*)AddToLog[{"Echo phase correction:", corr["PhaseCorrectionInfo", "Objects"], "objects, low fat voxels",
-												corr["PhaseCorrectionInfo", "Voxels"]}, 5],
-											(*-----*)If[(DixonPhaseCorrection /. dixOpts) =!= False, AddToLog["Echo phase correction skipped (too few echoes or low fat voxels)", 5]]
+											(*-----*)AddToLog[If[corr["PhaseCorrectionInfo", "Corrected"],
+												{"Echo phase correction:", corr["PhaseCorrectionInfo", "Voxels"], "low fat voxels,",
+													corr["PhaseCorrectionInfo", "Coordinates"], "coordinates"},
+												{"Echo phase correction skipped:", corr["PhaseCorrectionInfo", "Reason"]}
+											], 5]
 										];
 										If[KeyExistsQ[corr, "BondFitInfo"],
 											(*-----*)AddToLog[{"Fixed double bond:", Round[corr["BondFitInfo", "ReferenceDB"], 0.01], "from",
 												corr["BondFitInfo", "ReferenceVoxels"], "voxels (", corr["BondFitInfo", "ReferenceSource"], ")"}, 5]
 										];
-										outTypes = {"phbp", "phi", "phbpt", "phii", "phbpi"};
+										outTypes = {If[bp, "phbp", Nothing], "phi", If[bpt, "phbpt", Nothing], "phii", "phbpi"};
 
 										(*double bond map, with fixed bonds dbond is the fitted map and dbondw the one used*)
 										If[Length[sigs] > 2,
