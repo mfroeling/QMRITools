@@ -570,8 +570,21 @@ over the config**:
   (the config values, only when they differ), `"Merge Overlap"`/`"Merge Reverse"` with the values used, and one
   `"Geometry"` block instead of the per-stack list.
 
-Without positions (old data), and for a target loaded from a merged file of another dataset (a different stack count,
-Phase 3b of the geometry plan), the config path runs as before. Segment and Tractography outputs get the header of the
+**Target by scanner z.** When the target is another contrast or dataset (not `sameType`), the moving stacks have
+positions and the target has a header (`affT`, so not with `Padding > 0`), the target is not split per target stack:
+
+- the full target is the merged `tarFile`, or the target dataset's own stacks joined with their own positions. The
+  number of target stacks may differ from `nStack` (TUD: 7 DTI on 6 Dixon);
+- the full target is also rescaled once to the native voxel size. Its header is `GeometryRescale` with the voxel size of
+  the resized grid, because `RescaleData` rounds the slice count; for non-whole ratios it stays up to ~0.1 slice off;
+- `BidsTargetPieces` gives per moving stack the target slices at its scanner z on both grids (only z, the in-plane
+  FOV stays whole). A stack partly outside the target is cut with a warning; fully outside or out of order is an error
+  that skips the dataset;
+- registration is unchanged, on those pieces. `BidsJoinPieces` joins the pieces with the overlaps from their ranges
+  and places them on the full target grid, zero outside the moving coverage and in gaps;
+- the json gets `"Merge Pieces"` (stack, target and native slices). Dixon wat→outph gives exactly the 3a pieces.
+
+Without positions (old data) the config path runs as before. Segment and Tractography outputs get the header of the
 file they were made on (`BidsAffine`).
 
 ### 6.5 MuscleBidsSegment → `MuscleBidsSegmentI` (L2865)
@@ -958,7 +971,7 @@ on the current names.
 | `CheckDataDescription` | L874, L904 | validate and complete dataset descriptions |
 | `BidsFolderLoop` | L986 | the shared driver |
 | `BidsDcmToNii` / `I` | L1100 / L1126 | step 1 |
-| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles`, `BidsAffine`, `BidsGeometry`, `BidsStackOrder` | L1152 / L1178, L1768, L1778 | step 2; geometry helpers also used by steps 3–6 (`BidsStackOrder` by Merge) |
+| `MuscleBidsConvert` / `I`, `CheckPos`, `DelFiles`, `BidsAffine`, `BidsGeometry`, `BidsStackOrder`, `BidsTargetPieces`, `BidsJoinPieces` | L1152 / L1178, L1768, L1778 | step 2; geometry helpers also used by steps 3–6 (`BidsStackOrder`, `BidsTargetPieces`, `BidsJoinPieces` by Merge) |
 | `MuscleBidsProcess` / `I` | L1791 / L1817 | step 3 |
 | `MuscleBidsMerge` / `I` | L2497 / L2523 | step 4 |
 | `MuscleBidsSegment` / `I` | L2839 / L2865 | step 5 |

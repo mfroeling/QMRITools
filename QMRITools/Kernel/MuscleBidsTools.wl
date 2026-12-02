@@ -3959,6 +3959,7 @@ BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, 
 		"Overlap" -> over,
 		"Slices" -> nz[[order]],
 		"Affine" -> affs[[First[order]]],
+		"Affines" -> affs[[order]],
 		"Warnings" -> warn,
 		"Table" -> Table[<|
 			"Stack" -> names[[order[[i]]]],
@@ -3967,6 +3968,53 @@ BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, 
 			If[i < Length[order], "Overlap next" -> over[[i]], Nothing]
 		|>, {i, Length[order]}]
 	|>
+]
+
+
+BidsTargetPieces[aff_, nz_, movAffs_, movNz_] := Block[{n, dz, o, k, ran, cut, over, warn},
+	(*slice direction, step and first slice of the target grid*)
+	n = Normalize[aff[[1 ;; 3, 1]]];
+	dz = Norm[aff[[1 ;; 3, 1]]];
+	o = aff[[1 ;; 3]] . {1, 1, 1, 1};
+
+	(*target slice of the first and last slice of each moving stack*)
+	k = MapThread[{n . (#1[[1 ;; 3]] . {1, 1, 1, 1} - o), n . (#1[[1 ;; 3]] . {#2, 1, 1, 1} - o)}/dz + 1 &, {movAffs, movNz}];
+
+	(*whole target slices that cover each stack, cut to the target*)
+	ran = {Floor[Min[#] + 0.01], Ceiling[Max[#] - 0.01]} & /@ k;
+	cut = {Max[#[[1]], 1], Min[#[[2]], nz]} & /@ ran;
+	over = If[Length[cut] > 1, cut[[;; -2, 2]] - cut[[2 ;;, 1]] + 1, {}];
+
+	(*a stack outside the target, or stacks that do not follow the target slice direction can not be merged*)
+	Which[
+		AnyTrue[cut, #[[1]] > #[[2]] &],
+		Return[<|"Error" -> StringJoin["stack outside the target, target slices ", ToString[ran]]|>, Block],
+		!OrderedQ[cut[[All, 1]], Less] || AnyTrue[Transpose[{over, Most[cut], Rest[cut]}], #[[1]] > Min[#[[2, 2]] - #[[2, 1]], #[[3, 2]] - #[[3, 1]]] &],
+		Return[<|"Error" -> StringJoin["stacks not in the target slice order or inside another, target slices ", ToString[ran]]|>, Block]
+	];
+
+	(*warnings for what the merging can not correct*)
+	warn = {
+		If[ran =!= cut, StringJoin["stacks partly outside the target, target slices ", ToString[ran], " cut to ", ToString[cut]], Nothing],
+		If[Min[Abs[n . Normalize[#[[1 ;; 3, 1]]]] & /@ movAffs] < 0.999, "stacks are tilted to the target slices", Nothing]
+	};
+
+	<|"Ranges" -> cut, "Overlap" -> over, "Warnings" -> warn|>
+]
+
+
+BidsJoinPieces[dat_, ran_, nz_, join_] := Block[{runs, out, j, st},
+	(*runs of pieces without a gap between them*)
+	runs = Split[Range[Length[ran]], ran[[#1, 2]] >= ran[[#2, 1]] - 1 &];
+
+	(*join each run and place it on the full target grid, zero outside the pieces*)
+	out = ConstantArray[0., Prepend[Rest@Dimensions[First@dat], nz]];
+	Do[
+		j = If[Length[r] === 1, dat[[First@r]], join[dat[[r]], ran[[Most@r, 2]] - ran[[Rest@r, 1]] + 1]];
+		st = ran[[First@r, 1]];
+		out[[st ;; st + Length[j] - 1]] = j;
+	, {r, runs}];
+	out
 ]
 
 
@@ -4885,7 +4933,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		target, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
 		posAll, posNat, posScale, voxTarR, voxF, json,
 		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
-		geoT, geoM, geo, cfg, same, affT, affN, affF
+		geoT, geoM, geo, cfg, same, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz
 	},
 
 	(*get the input settings*)
@@ -4991,26 +5039,37 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		Return[]
 	];
 
+	(*scanner position of the merged data, not with padding*)
+	affT = Which[
+		pad > 0, None,
+		NiiFileExistQ[tarFile] && !sameType, BidsAffine[tarFile],
+		KeyExistsQ[geoT, "Affine"], geoT["Affine"],
+		True, None
+	];
+
+	(*another contrast or dataset as target is cut per moving stack at the same scanner position*)
+	world = !sameType && KeyExistsQ[geoM, "Order"] && MatrixQ[affT];
+
 	(*the scanner position wins over the config, the config is kept when it differs*)
-	geo = KeyExistsQ[geoM, "Order"] && KeyExistsQ[geoT, "Order"] && Length[geoT["Order"]] === nStack;
+	geo = KeyExistsQ[geoM, "Order"] && (world || KeyExistsQ[geoT, "Order"] && Length[geoT["Order"]] === nStack);
 	cfg = <|
 		"Order" -> (Lookup[PartitionBidsName[FileBaseName[#]], "stk", FileBaseName[#]] & /@ movStack),
 		"Overlap" -> {overT, overM},
 		"Reverse" -> reverse
 	|>;
 	If[geo,
-		tarStack = tarStack[[geoT["Order"]]];
+		tarStack = If[KeyExistsQ[geoT, "Order"], tarStack[[geoT["Order"]]], tarStack];
 		movStack = movStack[[geoM["Order"]]];
 		processStacks = #[[geoM["Order"]]] & /@ processStacks;
-		{overT, overM, reverse} = {geoT["Overlap"], geoM["Overlap"], True};
+		{overT, overM, reverse} = {Lookup[geoT, "Overlap", overT], geoM["Overlap"], True};
 
 		(*the config means the same when its order and reverse give the same sequence and all overlaps match*)
 		same = Or[
 			nStack === 1,
 			And[
 				(geoM["Order"] === Range[nStack] && cfg["Reverse"]) || (geoM["Order"] === Reverse[Range[nStack]] && !cfg["Reverse"]),
-				AllTrue[overT, # === cfg["Overlap", 1] &],
-				AllTrue[overM, # === cfg["Overlap", 2] &]
+				AllTrue[Flatten[{overT}], # === cfg[["Overlap", 1]] &],
+				AllTrue[overM, # === cfg[["Overlap", 2]] &]
 			]
 		];
 		(*-----*)AddToLog[{"Stacks from the scanner position:", geoM["Table"][[All, "Stack"]], "overlap", overM, If[sameType, "", {"target overlap", overT}]}, 4];
@@ -5018,18 +5077,13 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! The config differs, using the scanner position. Config order", cfg["Order"],
 				"overlap", cfg["Overlap"], "reverse", cfg["Reverse"], "!!!!!!!!!!!!!!!!!!!"}, 4]
 		];
-		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[geoM["Warnings"], If[sameType, {}, geoT["Warnings"]]]];
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[geoM["Warnings"], If[sameType, {}, Lookup[geoT, "Warnings", {}]]]];
 		,
 		(*-----*)AddToLog[{"Stacks from the config,", If[NiiFileExistQ[tarFile] && !sameType,
 			"the target is a merged file of another dataset", "no scanner position in the files"]}, 4]
 	];
-
-	(*scanner position of the merged data, not with padding*)
-	affT = Which[
-		pad > 0, None,
-		NiiFileExistQ[tarFile] && !sameType, BidsAffine[tarFile],
-		geo, geoT["Affine"],
-		True, None
+	If[world,
+		(*-----*)AddToLog[{"The target is cut per stack at the scanner position of the stack"}, 4]
 	];
 	If[pad > 0 && geo,
 		(*-----*)AddToLog[{"No scanner position in the merged files with Padding"}, 4]
@@ -5070,9 +5124,11 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	If[NiiFileExistQ[tarFile] && !sameType,
 		{target, voxTar} = ImportNii[tarFile];
 		(*-----*)AddToLog[{"Splitting the primary datatype that already existed"}, 4];
-		If[nStack=!=1, 
-			target = SplitSets[target, nStack, overT, ReverseSets->reverse, PadOverlap->pad], 
-			target = {target}
+		Which[
+			world, Null,
+			nStack=!=1,
+			target = SplitSets[target, nStack, overT, ReverseSets->reverse, PadOverlap->pad],
+			True, target = {target}
 		];
 		,
 		(*remake target*)
@@ -5083,12 +5139,16 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		target = If[RealValuedNumberQ[target[[1, 1, 1, 1]]], target, Abs[target]];
 
 		(*-----*)AddToLog[{"Joining the primary datatype", If[motion,"with","without"], "motion correction"}, 4];
-		If[nStack=!=1,
-			target = JoinSets[target, overT, voxTar, ReverseSets->reverse, MotionCorrectSets->motion, 
+		If[If[world, Length[tarStack], nStack]=!=1,
+			target = JoinSets[target, overT, voxTar, ReverseSets->reverse, MotionCorrectSets->motion,
 				NormalizeSets->True, NormalizeOverlap->True, MonitorCalc->False];
 			debugBids["target dimensions: ", Dimensions@target];
-			target = SplitSets[target, If[geo, geoT["Slices"], nStack], overT, ReverseSets->reverse, PadOverlap->pad];
+			If[!world,
+				target = SplitSets[target, If[geo, geoT["Slices"], nStack], overT, ReverseSets->reverse, PadOverlap->pad]
+			];
 		];
+		(*one target stack is the full target*)
+		If[world && Length[tarStack]===1, target = First@target];
 	];
 	debugBids["target dimensions: ", Dimensions/@target];
 
@@ -5133,6 +5193,34 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	affN = If[MatrixQ[affT], QMRITools`NiftiTools`Private`GeometryRescale[affT, voxTar, voxTarR], None];
 	affF = If[MemberQ[native, names[[#]]], affN, affT]&;
 
+	(*cut the full target per moving stack at its scanner position*)
+	If[world,
+		(*the native grid is the full target rescaled, the voxel size of the resized grid gives its position*)
+		tarR = RescaleData[target, {voxTar, voxTarR}];
+		voxTarR = voxTar Dimensions[target]/Dimensions[tarR];
+		affN = QMRITools`NiftiTools`Private`GeometryRescale[affT, voxTar, voxTarR];
+		{nzT, nzN} = Length /@ {target, tarR};
+
+		(*target slices of each moving stack on both grids*)
+		pcT = BidsTargetPieces[affT, nzT, geoM["Affines"], geoM["Slices"]];
+		pcN = BidsTargetPieces[affN, nzN, geoM["Affines"], geoM["Slices"]];
+		If[KeyExistsQ[pcT, "Error"] || KeyExistsQ[pcN, "Error"],
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING -", Lookup[pcT, "Error", pcN["Error"]], "!!!!!!!!!!!!!!!!!!!"}, 4];
+			Return[]
+		];
+		(*-----*)AddToLog[{"Target slices per stack:", Thread[geoM["Table"][[All, "Stack"]] -> pcT["Ranges"]]}, 4];
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[pcT["Warnings"], pcN["Warnings"]]];
+		settings["Merge Pieces"] = Table[<|
+			"Stack" -> geoM["Table"][[i, "Stack"]],
+			"Target slices" -> pcT["Ranges"][[i]],
+			"Native slices" -> pcN["Ranges"][[i]]
+		|>, {i, nStack}];
+
+		(*the target pieces*)
+		target = target[[#[[1]] ;; #[[2]]]] & /@ pcT["Ranges"];
+		tarR = tarR[[#[[1]] ;; #[[2]]]] & /@ pcN["Ranges"];
+	];
+
 	debugBids["moving before registr: ", Column[Dimensions /@ # & /@ moving]];
 	debugBids["positions: ", {posScale, posNat}];
 
@@ -5161,7 +5249,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 			debugBids["start registration: ", i];
 
 			(*make target in native space*)
-			targetR = RescaleData[target[[i]], {voxTar, voxTarR}];
+			targetR = If[world, tarR[[i]], RescaleData[target[[i]], {voxTar, voxTarR}]];
 			debugBids[Dimensions/@{moving[[im, i]], target[[i]], targetR}];
 
 			(*make masks*)
@@ -5221,8 +5309,23 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 
 	(*join the moving types*)
 	(*-----*)AddToLog[{"Joining the data"}, 4];
-	moving = If[nStack===1,
+	moving = Which[
+		(*join the pieces on the full target grid of each type*)
+		world,
+		Table[
+			{pc, nz} = If[MemberQ[posNat, p], {pcN, nzN}, {pcT, nzT}];
+			BidsJoinPieces[If[MemberQ[nonQuant, names[[p]]], Ramp[moving[[p]]], moving[[p]]], pc["Ranges"], nz,
+				JoinSets[#1, #2, voxF[p],
+					MonitorCalc->False, MotionCorrectSets->False,
+					PadOverlap->0, ReverseSets->True,
+					NormalizeSets->MemberQ[nonQuant, names[[p]]],
+					NormalizeOverlap->MemberQ[nonQuant, names[[p]]]
+				]&
+			]
+		, {p, posAll}],
+		nStack===1,
 		moving[[All, 1]],
+		True,
 		debugBids["joining: ", posAll];
 		JoinSets[
 			If[MemberQ[nonQuant, names[[#]]], Ramp[moving[[#]]], moving[[#]]], 
