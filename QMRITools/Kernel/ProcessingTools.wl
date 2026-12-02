@@ -80,14 +80,17 @@ JoinSets::usage =
 "JoinSets[{dat1, dat2, ...}, over] joins dat1, dat2, ... with over slices overlap.
 JoinSets[{dat1, dat2, ...},{over1, over2, ...}] joins dat1 and dat2 with over1 slices overlap, Joins dat2 and dat3 with over2 slices overlap and so on.
 JoinSets[{dat1, dat2, ...},{{over, drop1, drop2}, ...}] joins dat1, dat2 with over slices overlap and drops drop1 slices for dat1 and drop2 from drop 2.
+The dropped slices are taken from the side where the two sets overlap. Overlaps and {over, drop1, drop2} can be mixed, one per pair of sets.
 
 DOI: 10.1148/radiol.14140702."
 
 SplitSets::usage = 
-"SplitSets[data, Nsets, Nover] splits the data in Nsets with Nover slices overlap."
+"SplitSets[data, Nsets, Nover] splits the data in Nsets with Nover slices overlap.
+SplitSets[data, {n1, n2, ...}, {over1, over2, ...}] splits the data in sets of n1, n2, ... slices with over1 slices overlap between set 1 and 2 and so on.
+Nover can also be a list of overlaps with Nsets. It is the inverse of JoinSets with the same overlap and ReverseSets."
 
 CorrectJoinSetMotion::usage =
-"CorrectJoinSetMotion[[{dat1, dat2, ...}, vox, over] motion corrects multiple sets with overlap. Over is the number of slices overlap between stes. A Translation registration is performed."
+"CorrectJoinSetMotion[[{dat1, dat2, ...}, vox, over] motion corrects multiple sets with overlap. Over is the number of slices overlap between stes, or a list with one overlap per pair of sets. A Translation registration is performed."
 
 DataTransformation::usage = 
 "DataTransformation[data, vox, w] transforms a 3D dataset according to the affine transformation vector w."
@@ -1109,29 +1112,37 @@ JoinSets[data: {_?ArrayQ ..}, over_, opts:OptionsPattern[]] := JoinSets[data, ov
 
 JoinSets[data: {_?ArrayQ ..}, over_, vox_, OptionsPattern[]] := Block[{
 		dat, mon, overlap, motion, pad, normalize, depth, normover, ran,
-		reverseS, reverseD, split
+		reverseS, reverseD, split, overs
 	},
 
 	(*get the options*)
-	{motion, pad, normalize, normover, mon, reverseS, reverseD, split} = OptionValue[{MotionCorrectSets, PadOverlap, 
+	{motion, pad, normalize, normover, mon, reverseS, reverseD, split} = OptionValue[{MotionCorrectSets, PadOverlap,
 		NormalizeSets, NormalizeOverlap, MonitorCalc, ReverseSets, ReverseData, JoinSetSplit}];
 
 	normover = If[normalize, normover, False];
 	depth = ArrayDepth[data];
 	depth = 1 + ArrayDepth@First@data;
-	overlap = If[ListQ[over], First@over, over];
+
+	(*overlap and dropped slices per pair of sets as {over, drop1, drop2}*)
+	overs = JoinSetsOverlap[over, Length[data]];
+	If[overs === $Failed, Return[Message[JoinSets::over, over]; $Failed, Block]];
 
 	(*normalize the data*)
 	dat = ToPackedArray@N@data;
-	dat = If[normalize, 
-		If[mon, PrintTemporary["Normalizing data"]]; 
+	dat = If[normalize,
+		If[mon, PrintTemporary["Normalizing data"]];
 		NormalizeData/@dat, dat];
 	ran = MinMax[dat];
 
-	(*reverse the order of the sets if needed*)
+	(*reverse the order of the sets if needed, the second set of a pair becomes the first*)
 	dat = If[reverseS, Reverse[dat], dat];
+	overs = If[reverseS, Reverse[overs[[All, {1, 3, 2}]]], overs];
 
-	If[overlap===0,
+	(*drop the slices at the overlapping side of each set*)
+	dat = JoinSetsDrop[dat, overs, reverseD];
+	overlap = If[IntegerQ[over], over, overs[[All, 1]]];
+
+	If[MatchQ[overlap, 0 | {0 ..}],
 		(*reverse the order of the slices if needed*)
 		dat = If[reverseD, Reverse[dat, 2], dat];
 		dat = Flatten[dat, 1];
@@ -1142,7 +1153,7 @@ JoinSets[data: {_?ArrayQ ..}, over_, vox_, OptionsPattern[]] := Block[{
 			Message[JoinSets::motion],
 			4,
 			If[mon, PrintTemporary["Motion correcting data"]];
-			dat = CorrectJoinSetMotion[dat, vox, over, PadOverlap->pad, JoinSetSplit->split, MonitorCalc->mon];
+			dat = CorrectJoinSetMotion[dat, vox, overlap, PadOverlap->pad, JoinSetSplit->split, MonitorCalc->mon];
 		]];
 
 		(*reverse the order of the slices if needed*)
@@ -1159,48 +1170,90 @@ JoinSets[data: {_?ArrayQ ..}, over_, vox_, OptionsPattern[]] := Block[{
 
 	(*give output*)	
 	dat = ArrayPad[dat, Prepend[ConstantArray[{0, 0}, ArrayDepth[dat] - 1], {-pad, -pad}], 0.];
-	dat = Clip[dat, 1.1 ran, 1.1 ran];
+	(*allow 10% outside the input range*)
+	ran = ran + 0.1 {-1, 1} Abs[ran];
+	dat = Clip[dat, ran, ran];
 
 	Return[If[reverseD, Reverse[dat], dat]]
 ]
 
 
-JoinSetsi[data: {_?ArrayQ ..}, overlap_?IntegerQ, norm_:False] := Block[{
-		sets, set1, set2, step, set1over, set2over, joined, mn1, mn2
+JoinSetsi[data: {_?ArrayQ ..}, overlap_?IntegerQ, norm_:False] := JoinSetsi[data, ConstantArray[overlap, Length[data] - 1], norm]
+
+JoinSetsi[data: {_?ArrayQ ..}, overlaps_?VectorQ, norm_:False] := Block[{
+		sets, set1, set2, set1over, set2over, joined, mn1, mn2, overlap
 	},
 
 	sets = Length[data];
-	step = 1/(overlap+1);
 
 	(*perform the join*)
 	Table[
-		If[i==1,
-			set1 = Drop[data[[i]], {-overlap, -1}];
-			set1over = Take[data[[i]], {-overlap, -1}];
+		(*overlap of this pair*)
+		overlap = overlaps[[i]];
+		joined = If[i==1, data[[i]], joined];
+
+		If[overlap === 0,
+			(*no overlap, stack the slices*)
+			joined = Join[joined, data[[i+1]]];
 			,
 			set1 = Drop[joined, {-overlap, -1}];
 			set1over = Take[joined, {-overlap, -1}];
+
+			set2 = Drop[data[[i+1]], {1, overlap}];
+			set2over = Take[data[[i+1]], {1, overlap}];
+
+			If[norm,
+				mn1 = MeanNoZero[Flatten[#]] & /@ set1over;
+				mn2 = MeanNoZero[Flatten[#]] & /@ set2over;
+
+				mn1 = DivideNoZero[mn1[[1]], mn1];
+				mn2 = DivideNoZero[mn2[[-1]], mn2];
+
+				set1over = mn1 set1over;
+				set2over = mn2 set2over;
+			];
+
+			joined = Joini[{set1, set2}, {set1over, set2over}, overlap];
 		];
-
-		set2 = Drop[data[[i+1]], {1, overlap}];
-		set2over = Take[data[[i+1]], {1, overlap}];
-
-		If[norm,
-			mn1 = MeanNoZero[Flatten[#]] & /@ set1over;
-			mn2 = MeanNoZero[Flatten[#]] & /@ set2over;
-
-			mn1 = DivideNoZero[mn1[[1]], mn1];
-			mn2 = DivideNoZero[mn2[[-1]], mn2];
-
-			set1over = mn1 set1over;
-			set2over = mn2 set2over;
-		];
-
-		joined = Joini[{set1, set2}, {set1over, set2over}, overlap];
 	,{i, 1, sets-1}];
 
 	joined
 ];
+
+
+(* ::Subsubsection::Closed:: *)
+(*JoinSetsOverlap*)
+
+
+JoinSetsOverlap[over_, n_] := Block[{overs},
+	(*one overlap for all pairs, or one per pair as overlap or {overlap, drop1, drop2}*)
+	overs = Which[
+		IntegerQ[over], ConstantArray[{over, 0, 0}, n - 1],
+		ListQ[over] && Length[over] === n - 1, Replace[over, o_Integer :> {o, 0, 0}, {1}],
+		True, $Failed
+	];
+	If[MatchQ[overs, {{_Integer?NonNegative, _Integer?NonNegative, _Integer?NonNegative} ...}], overs, $Failed]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*JoinSetsDrop*)
+
+
+JoinSetsDrop[dat_, overs_, reverseD_] := Block[{d1, d2},
+	(*slices dropped from each set at the side of the previous and the next set*)
+	d1 = Prepend[overs[[All, 3]], 0];
+	d2 = Append[overs[[All, 2]], 0];
+
+	(*with reversed data the next set overlaps the first slices*)
+	If[Max[d1, d2] === 0,
+		dat,
+		MapThread[
+			If[reverseD, Take[#1, {1 + #3, -1 - #2}], Take[#1, {1 + #2, -1 - #3}]] &,
+			{dat, d1, d2}
+		]
+	]
+]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -1284,9 +1337,9 @@ CorrectJoinSetMotion[input_, vox_, over_, OptionsPattern[]] := Module[
 	(*add z padding to allow more overlap*)
 	sets = ArrayPad[#, Prepend[ConstantArray[{0, 0}, ArrayDepth[#] - 1], {pad, pad}]] & /@ sets;
 
-	(*set needed values*)
+	(*set needed values, one overlap per pair of sets*)
 	nmax = Length[sets];
-	overp = over + 2 pad;
+	overp = If[IntegerQ[over], ConstantArray[over, nmax - 1], over] + 2 pad;
 	dim = Dimensions[sets[[1,All,1]]];
 
 	(*define the registration function*)
@@ -1298,26 +1351,29 @@ CorrectJoinSetMotion[input_, vox_, over_, OptionsPattern[]] := Module[
 	(*perform the motion correction*)
 	Table[
 		i = n;
-		(*get the seconds overlap stac*)
-		d1 = sets[[n, ;; overp,1]];
-		maskd1 = Dilation[#, 3] &/@ Unitize[d1];
-		(*pad to allow motion*)
-		d1 = PadLeft[d1, dim];
-		maskd1 = PadLeft[maskd1, dim];
-		(*get the seconds overlap stac*)
-		d2 = sets[[n + 1, -overp ;;,1]];
-		maskd2 = Dilation[#, 3] &/@ Unitize[d2];
-		(*pad to allow motion*)
-		d2 = PadLeft[d2, dim];
-		maskd2 = PadLeft[maskd2, dim];
-		maskd1 = maskd2 = Dilation[maskd1 maskd2, 5];
-		(*get the number of samples for the registration*)
-		samp = Round[((Total@Flatten@maskd1)+(Total@Flatten@maskd2))/10];
-		(*perform the registration*)
-		sets[[n + 1]] = Last@regFunc[{d1, maskd1, vox}, {d2, maskd2, vox}, {sets[[n + 1]], vox},
-				MethodReg -> "translation", Iterations -> 300, NumberSamples -> samp, 
-				PrintTempDirectory -> False, InterpolationOrderReg -> 1];
-		sets[[n+1]] = MaskData[sets[[n+1]], Dilation[Mask[NormalizeMeanData[sets[[n+1]]], .5], 2]];
+		(*pairs without overlap are not registered*)
+		If[overp[[n]] > 2 pad,
+			(*get the seconds overlap stac*)
+			d1 = sets[[n, ;; overp[[n]],1]];
+			maskd1 = Dilation[#, 3] &/@ Unitize[d1];
+			(*pad to allow motion*)
+			d1 = PadLeft[d1, dim];
+			maskd1 = PadLeft[maskd1, dim];
+			(*get the seconds overlap stac*)
+			d2 = sets[[n + 1, -overp[[n]] ;;,1]];
+			maskd2 = Dilation[#, 3] &/@ Unitize[d2];
+			(*pad to allow motion*)
+			d2 = PadLeft[d2, dim];
+			maskd2 = PadLeft[maskd2, dim];
+			maskd1 = maskd2 = Dilation[maskd1 maskd2, 5];
+			(*get the number of samples for the registration*)
+			samp = Round[((Total@Flatten@maskd1)+(Total@Flatten@maskd2))/10];
+			(*perform the registration*)
+			sets[[n + 1]] = Last@regFunc[{d1, maskd1, vox}, {d2, maskd2, vox}, {sets[[n + 1]], vox},
+					MethodReg -> "translation", Iterations -> 300, NumberSamples -> samp, 
+					PrintTempDirectory -> False, InterpolationOrderReg -> 1];
+			sets[[n+1]] = MaskData[sets[[n+1]], Dilation[Mask[NormalizeMeanData[sets[[n+1]]], .5], 2]];
+		];
 	, {n, 1, nmax - 1}];
 
 	(*output the data, make the 3D data 3D again*)
@@ -1337,20 +1393,30 @@ Options[SplitSets] = {ReverseSets -> False, ReverseData -> True, PadOverlap -> 0
 
 SyntaxInformation[SplitSets] = {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
 
-SplitSets[data_, sets_, overlap_, OptionsPattern[]] := Module[{lengthSet, sels, start, end, dat, over, pad},
+SplitSets[data_, sets_, overlap_, OptionsPattern[]] := Module[{lengthSet, sels, start, end, dat, over, pad, n, lens, starts},
 
 	dat = If[OptionValue[ReverseData], Reverse[data], data];
 
-	pad = OptionValue[PadOverlap]; 
+	pad = OptionValue[PadOverlap];
 	dat = ArrayPad[dat, {{pad, pad}, {0,0}, {0,0}}];
-	over = overlap + 2 pad;
 
-	lengthSet = Round[(Length[dat] + (sets - 1)*over)/sets];
+	(*number of sets, the overlap per pair and the length per set, given in the data order*)
+	n = If[IntegerQ[sets], sets, Length[sets]];
+	over = If[IntegerQ[overlap], ConstantArray[overlap, n - 1], overlap] + 2 pad;
+	lens = If[IntegerQ[sets],
+		lengthSet = Round[(Length[dat] + Total[over])/sets];
+		ConstantArray[lengthSet, sets],
+		sets + 2 pad
+	];
+
+	(*walk the sets in the joined order*)
+	{over, lens} = If[OptionValue[ReverseSets], Reverse /@ {over, lens}, {over, lens}];
+	starts = FoldList[#1 + #2[[1]] - #2[[2]] &, 1, Transpose[{Most[lens], over}]];
 	sels = Table[
-		start = (i lengthSet + 1) - i over;
-		end = start + lengthSet - 1;
+		start = starts[[i]];
+		end = start + lens[[i]] - 1;
 		Range[start, end]
-	, {i, 0, sets - 1}];
+	, {i, 1, n}];
 
 	dat = (dat[[#]] & /@ sels);
 
