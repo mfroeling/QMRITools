@@ -4,7 +4,7 @@ These are the array layouts, axis orders and units that the ~950 public function
 errors; it gives **silently wrong numbers**. Check this page before passing data between functions, writing a new
 fit, or reading or writing NIfTI.
 
-- Index of all agent docs: [AGENTS.md](../QMRITools/AGENTS.md). Related: [ToolboxStructure.md](ToolboxStructure.md)
+- Index of all agent docs: [AGENTS.md](../AGENTS.md). Related: [ToolboxStructure.md](ToolboxStructure.md)
   (where functions live), [MuscleBidsTools.md](MuscleBidsTools.md) (the pipeline that chains these conventions).
 - Sources: the code and usage strings as of 2026-09-22. Where a usage string disagrees with the code, both are
   listed. Trust the code and ask the user before "fixing" either.
@@ -129,10 +129,7 @@ options.
   the amplitude phases already carry it. The `phi0` output is the phase of W+F at TE = 0. With real amplitudes
   (`DixonConstrainPhase -> True`) `DixonReconstruct` first fits complex amplitudes and uses that fit as the start.
 - `DixonPhase` measures B0 from a pair of in-phase echoes, so B0 is only known modulo 1/dt (500 Hz for the motion
-  protocol, echoes 2 and 4). `SelectAlias` aligns every connected object to the largest one and picks one global alias
-  from the water-fat model residual summed over all objects; a wrong alias is a water-fat swap. Local swaps inside an
-  object (e.g. the end slices of a calf stack) are handled by the graph cut (`DixonGraphCut`, default block size 3), see
-  DixonTools.md.
+  protocol); a wrong alias is a water-fat swap. Alias selection and the graph cut: DixonTools.md §3.
 - `DixonToPercent` uses magnitude discrimination (Liu, 10.1002/mrm.21301) in both modes: the minor component is
   `1 - major/|W+F|`, so noise can make it slightly negative. `clip` only sets the range (`{0,1}` or `{-0.1,1.1}`).
   For ROI means keep the negatives (`DixonClipFraction -> False`); clipping at 0 biases low fractions upward.
@@ -149,9 +146,9 @@ options.
   (`Mask[NormalizeData[data], 5 | 10 | 15, …]`), so thresholds like 10 refer to the normalised scale (§7).
 - **Segmentation**: 3D integer label array, **0 = background**, labels follow an ITK-SNAP label file
   (`ImportITKLabels`, `MuscleLabelToName`, `MuscleNameToLabel`).
-- In the muscle label sets, muscles use low numbers and bones sit above a cut-off: `BoneLabel` (default 100) in the
-  tractography config, `n` in `analysis.Segmentation.Labels` (for example 90). Bones are taken as the next 30
-  labels.
+- In the muscle label sets, muscles use low numbers and bones sit above a cut-off: `BoneLabel` in the tractography
+  config and `n` in `analysis.Segmentation.Labels` (`"Body"` = 799, bones 800+; legacy `"Legs"` = 90). Tractography
+  takes the next 33 labels as bone (MuscleBidsTools.md §5).
 - Networks: training targets are `ClassEncoder[seg, nClass]` with `nClass = max label + 1`. Network output goes
   through `ClassDecoder` back to labels 0..nClass−1. `ReplaceLabels` then maps training labels to output labels by
   muscle name (SegmentationTools.md §9).

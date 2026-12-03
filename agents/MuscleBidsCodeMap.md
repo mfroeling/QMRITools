@@ -1,7 +1,7 @@
 # MuscleBidsTools: code map (who calls what, and why)
 
 A picture of the code in [MuscleBidsTools.wl](../QMRITools/Kernel/MuscleBidsTools.wl), for developers. The text version,
-with line numbers, config keys and quirks, is [MuscleBidsTools.md](MuscleBidsTools.md). How to run the pipeline is in
+with config keys and quirks, is [MuscleBidsTools.md](MuscleBidsTools.md). How to run the pipeline is in
 the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 
 - Arrows mean "calls". Blue boxes are public functions, white boxes are private, grey boxes are other toolboxes.
@@ -13,7 +13,6 @@ the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 ## 1. The five layers
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     GUI["MuscleBidsGUI"] --> STEPS["1a Pipeline steps"]
     GUI --> VIEWS["1b Check views"]
@@ -50,7 +49,6 @@ Why it is built this way:
 Every step has the same three overloads. `MuscleBidsProcess` as the example:
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     A["MuscleBidsProcess[dir]"] -->|"GetConfig[dir]"| B["MuscleBidsProcess[dir, config]"]
     B -->|"SetDirectory[dir]<br/>ConfigLookup folders"| C["MuscleBidsProcess[rawData, derivedData, datasets]"]
@@ -68,7 +66,6 @@ flowchart LR
 ### Inside `BidsFolderLoop`
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     S[BidsFolderLoop] --> F1["SelectBids + FilterBidsSubjects<br/>which subject/session folders"]
     F1 --> F2["SubNameToBids<br/>folder → ⟨sub, ses⟩"]
@@ -100,7 +97,6 @@ flowchart TD
 ### Names: the link between steps
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     BV[BidsValue] --> BS[BidsString]
     BS --> GBN[GenerateBidsName]
@@ -130,7 +126,6 @@ flowchart LR
 ### Config
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     BCF[BidsConfigFile] --> GC[GetConfig]
     GC --> CL[ConfigLookup]
@@ -164,7 +159,6 @@ flowchart LR
 ### Step 1 and 2: conversion
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     W1[BidsDcmToNiiI] --> DN["DcmToNii<br/>NiftiTools (dcm2niix)"]
     W2["MuscleBidsConvertI<br/>BidsConvertDixon, BidsConvertDwi, BidsConvertMese"] --> GJP[GetJSONPosition] --> CP["CheckPos<br/>pick last match"]
@@ -180,7 +174,6 @@ flowchart LR
 ### Step 3: `MuscleBidsProcessI`, one worker per data type
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     P[MuscleBidsProcessI] --> DIX{"megre / tse<br/>BidsProcessDixon"}
     P --> DWI{"dwi<br/>BidsProcessDwiPrep, BidsProcessDti"}
@@ -218,7 +211,6 @@ flowchart TD
 ### Step 4: `MuscleBidsMergeI`
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     M[MuscleBidsMergeI] --> BBN["BuildBidsNameFromConfig<br/>target, moving, own stacks"]
     M --> TG["target: ImportNii →<br/>JoinSets → SplitSets, or the<br/>merged target of another dataset"]
@@ -243,7 +235,6 @@ flowchart LR
 ### Step 5 and 6: segmentation and tractography
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     S[MuscleBidsSegmentI] --> BSR["BidsSegmentRun<br/>one call per Method"]
     BSR --> SD["Automatic: SegmentData<br/>SegmentationTools (CNN)"]
@@ -267,7 +258,6 @@ flowchart LR
 ### Step 7: `MuscleBidsAnalysisI`
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     A[MuscleBidsAnalysisI] --> X["xlsx part (check _xls)"]
     A --> I["image part (check _img)"]
@@ -290,7 +280,6 @@ flowchart TD
 These read the config and the output folders and change nothing (except `ManageCheckFiles`, which deletes check files).
 
 ```mermaid
-%%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
     GUI[MuscleBidsGUI] --> BQT["BidsQueueText<br/>confirm text of the queue"]
     GUI --> BSS["BidsStartStep<br/>runs a step in a child kernel"]

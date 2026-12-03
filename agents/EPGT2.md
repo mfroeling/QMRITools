@@ -1,13 +1,11 @@
 # EPG T2: agent guide
 
 This is a map of the extended phase graph (EPG) T2 code: the EPG section of
-[QMRITools/Kernel/RelaxometryTools.wl](../QMRITools/Kernel/RelaxometryTools.wl) (`EPGSignal` to `EPGDictionary`,
-about L440–L1340) and the slice profile functions in [SimulationTools.wl](../QMRITools/Kernel/SimulationTools.wl)
+[QMRITools/Kernel/RelaxometryTools.wl](../QMRITools/Kernel/RelaxometryTools.wl) (`EPGSignal` to `EPGDictionary`) and the slice profile functions in [SimulationTools.wl](../QMRITools/Kernel/SimulationTools.wl)
 (`GetPulseProfile`, `SimulateSliceEPG`). It fits water T2, B1 and the water and fat signal of multi-echo spin-echo
 (MESE) data with a two-component EPG model. Read this before changing that code.
 
-- Code state as of 2026-11-11. Line numbers (`L123`) drift over time; grep for the function name if one no longer
-  matches.
+- Code state as of 2026-11-14. Find functions with a grep for `^Name\[`.
 - Index of all agent docs: [AGENTS.md](../AGENTS.md). House style: [CodeStyle.md](CodeStyle.md). Units:
   [DataConventions.md](DataConventions.md). The main consumer is the BIDS pipeline: [MuscleBidsTools.md](MuscleBidsTools.md)
   (`BidsProcessMese` in `MuscleBidsProcessI`, method `EPGT2`).
@@ -26,9 +24,8 @@ about L440–L1340) and the slice profile functions in [SimulationTools.wl](../Q
 
 ```
 mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStrength)
-  → background mask, PCADeNoise (Method "Patch", kernel 5, PCARicianCorrect) → NormalizeData   (2026-11-14; sig/snr exported,
-        settings in the json "Denoise"; real stack T22 at SNR ≈ 190: no change in FF/T2w/spread; simulation: unbiased at SNR ≥ 50,
-        Exact correction over-corrects near FF 0 below SNR ≈ 30)
+  → background mask, PCADeNoise (Method "Patch", kernel 5, PCARicianCorrect) → NormalizeData   (sig/snr exported, json "Denoise";
+        unbiased at SNR ≥ 50, Exact correction over-corrects near FF 0 below SNR ≈ 30)
   → GetPulseProfile[ex, ref, SliceRange -> 3 thk, SliceRangeSamples -> 6 thk, FatFieldStrength -> B0]
         half slice profiles of excitation and refocusing angles (0.25 mm steps) + fat shift in samples   (§3)
   → EPGT2Fit[data, 1000 echos, angle, DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> True, EPGFitPoints -> 100,
@@ -76,12 +73,12 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 ## 3. Fat model and chemical shift
 
 - **Adipose tissue** is 90% lipid and 10% water (Keene §2.2, method C). The constants and the mix live in one place:
-  `fatWatFr = 0.1`, `fatWatT2 = 20.` and `MixFatWater[fat, wat]` (L646). The water-in-fat component uses the muscle T1
+  `fatWatFr = 0.1`, `fatWatT2 = 20.` and `MixFatWater[fat, wat]`. The water-in-fat component uses the muscle T1
   and the **unshifted** (water) profile; the lipid uses `T1fat` and the shifted profile. The dictionary uses this model
   when `DictT2IncludeWater -> True`, the calibration methods `"2comp"` and `"2compF"` always use it.
 - **Lipid fraction.** With `DictT2IncludeWater -> True`, `EPGT2Fit` splits the fitted fat (adipose) amplitude:
   `wat = wat + 0.1 fat`, `fat = 0.9 fat`. So `fatMap` is the lipid fraction, the quantity Dixon reports, and
-  subcutaneous fat reads about 0.9. Before 2026-11 it was the adipose tissue fraction (about 10% higher).
+  subcutaneous fat reads about 0.9.
 - **Chemical shift in the slice direction.** Fat sees each pulse's slice shifted by ΔL = Δf·B0/(γ·G)
   (Keene §2.1). With different gradients for excitation and refocusing, the fat profiles are shifted relative to each
   other by ΔL_ex − ΔL_ref. `GetPulseProfile` computes it with `FatFieldStrength -> B0`:
@@ -97,15 +94,15 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 ## 4. Dictionary (`CreateT2Dictionaryi`, `EPGDictionary`)
 
 - Water signals: `T2Range` × `B1Range` (BIDS 251 × 56, T2 10–60 ms as in Keene, B1 down to 0.3 because thigh centres
-  at 3 T reach B1 ≈ 0.35–0.5), each with the full profile. This is
-  the expensive part (about 20–60 s for 151 × 46, proportionally longer for the BIDS grid) and is cached by `EPGDictionary` (a cached table of EPG signals for any T1 and profile, also used for the calibration lipid signals) on `{echo, T1, profile, t2 values, b1 values, phase}`, so it is
-  built once per study.
+  at 3 T reach B1 ≈ 0.35–0.5), each with the full profile. This is the expensive part, cached by `EPGDictionary` (EPG
+  signals for any T1 and profile, also the calibration lipid signals) on `{echo, T1, profile, t2 values, b1 values,
+  phase}`, so it is built once per kernel session.
 - Fat signals are rebuilt each call (about 1 s for one T2fat, a few s for a T2fat range). A new calibrated T2fat per
   subject therefore costs nothing extra.
 - Dimensions: fixed T2fat → `dict {t2m, b1, echo, 2}`, `vals {t2m, b1, {t2m, b1}}`; T2fat range →
   `dict {t2m, t2f, b1, echo, 2}`, `vals {t2m, t2f, b1, {t2m, t2f, b1}}`.
 
-## 5. `EPGT2Fit` (L857)
+## 5. `EPGT2Fit`
 
 1. Optional calibration (§6) sets the fixed T2fat (`t2fval`, the calibration median, not rounded).
 2. `EPGFitFat -> False` (BIDS): 2D dictionary with the fixed T2fat. `EPGFitFat -> True` (default): 3D dictionary; the
@@ -125,23 +122,19 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
      shrinks about 5× and a finer B1 or T2 grid stays affordable. Both water dictionaries are cached.
    - Fit quality weighting: each voxel's cost curve is divided by 1 + (r/r_median)², r its own best residual, so voxels
      the model fits badly (vessels, marrow edges, partial volume) count less in the pooling.
-   - Why not a median of voxelwise B1 (the method before 2026-11): with a slice profile, B1 above about 1.05 barely changes
-     the signal (the profile always keeps a ring near 180°, so the folded angle distribution hardly changes), so voxelwise
-     B1 > 1 is mostly noise and a median of noise does not help. Stack T22 of the motion study, slice 15: neighbour
-     |ΔB1| 90th percentile 0.18 voxelwise, 0.12 median filtered, 0.04 pooled 5×5 (2D test).
+   - Why not a median of voxelwise B1 (the old method): voxelwise B1 > 1 is mostly noise (§2), and a median of noise
+     does not help. Pooling cut neighbour |ΔB1| about 5× and voxels at a bound from 6% to 0.4% on real data (Q15).
 5. Lipid split (§3), then with `EPGRepetitionTime -> TR` (ms, BIDS passes the json TR) the water and fat amplitudes
    are divided by 1 − exp(−(TR − nEcho·ΔTE)/T1) with T1 from `EPGRelaxPars` (assumes Mz ≈ 0 after the echo train).
    Without it the fat fraction is biased up: at TR 2.5 s muscle recovers to about 0.82, fat fully. Then the fat fraction
    is clipped to {−0.1, 1.1}, the amplitudes to {−0.1, 1.5}·max.
 
-## 6. Calibration (`CalibrateEPGT2Fit` L1119)
+## 6. Calibration (`CalibrateEPGT2Fit`)
 
 - **Fat mask.** 4D: last echo > 50 after `NormalizeData` (median first echo = 100), times the outside of the eroded
   first-echo mask, the two largest components. Then at most `EPGFitPoints` (default 50, BIDS 100) voxels, every
-  step-th one. Measured on a real stack (2026-11-12, 3158 fat voxels): per-voxel T2fat sd 16 ms, median of 50 voxels
-  130.2 vs 132.0 for 452 voxels; the median moves about 2–3 ms with 50 voxels and 1.3–2 ms with 100. The fit takes
-  about 3.6 s per voxel on one kernel (parallel in the calibration). Stacks of one session differ by up to 15 ms
-  (130–145), more than this noise, so the calibration stays per stack.
+  step-th one (the median moves 1.3–2 ms with 100 voxels). Stacks of one session differ by up to 15 ms, more than this
+  noise, so the calibration stays per stack.
 - **Threshold depends on the protocol.** It relies on fat being bright at the last echo. A synthetic phantom with
   full T1 recovery finds no fat; real data with a finite TR (muscle saturated) does. Keene uses the mean of the last
   echo instead (Q13).
@@ -153,15 +146,15 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | `"2comp"` | B | 90% lipid + 10% water, one free amplitude | T2water-in-fat, T2fat, B1 |
 | `"2compF"` (default, BIDS) | C | 90% lipid + 10% water with T2 20 ms, one free amplitude | T2fat, B1 |
 
-- **Fit by dictionary search** (since 2026-11-13, replaces `FindMinimum`): lipid signals from `EPGDictionary` (cached per
+- **Fit by dictionary search** (replaced `FindMinimum`): lipid signals from `EPGDictionary` (cached per
   protocol, T2fat 100–300 ms or 20–300 for `"1comp"`, 1 ms step), mixed with the water-in-fat signal at the water signal
   fraction, one free amplitude per entry, best entry per fat voxel, median over voxels. Global, so no start-value
-  dependence; 0.6 s per calibration once cached instead of about 35 s.
+  dependence; under a second once cached.
 - **B1 limited to 0.5–1.1 in the calibration.** In subcutaneous fat the summed cost has a second, lower minimum at the
   upper B1 bound (residual about 20% lower at B1 ≈ 1.45 on stack T22). Most likely the model mimics something it lacks,
   such as fat J-coupling, with an unrealistic B1; the neighbouring muscle shows B1 ≈ 1. T2fat barely depends on it (142
   vs 143.5 ms), but the limited range keeps the logged calibration B1 physical (1.02 ± 0.07).
-- The water fraction is fixed on purpose (user decision 2026-11-11, and Keene): a fitted fraction is too variable.
+- The water fraction is fixed on purpose (user decision, and Keene): a fitted fraction is too variable.
 - Output `{median, sd}` per parameter. With fewer than 5 fat voxels: message `CalibrateEPGT2Fit::data`, no fit, and the
   defaults (`{150, 1}` for `"2compF"`). BIDS logs the calibrated values and writes them as `EPGCalibration` to the json,
   so a fallback shows as exactly `{150, 1}`.
@@ -208,12 +201,8 @@ applied in the data, muscle scaled 0.6 (TR saturation, §6). 4 slices with lipid
 - The muscle T2 offset (0.4–1.8 ms) comes from the B1 grid: 0.85 is not on the 0.02 grid, the fit lands on 0.86.
 - `"2comp"` recovers T2water-in-fat 20.0, T2fat 155.0, B1 0.850.
 - A negative shift gives results identical to the positive one.
-- Timing (phantom, `FindMinimum` calibration, before 2026-11-13): `"2compF"` ~100 s, `"2comp"` ~4.5 min. The dictionary calibration takes under a second once the lipid table is cached.
-
-**Real data, motion study stack T22 (slices 10–15, 2026-11-13).** Old median-filtered B1 vs pooled weighted B1 (range
-0.3–1.4): neighbour |ΔB1| 90/99% in-plane 0.10/0.40 → 0.02/0.04, through-slice 0.16/0.40 → 0.02/0.06, voxels at a bound
-6.3% → 0.4%, muscle T2 median 28.2 → 27.6 ms. Coarse (1 ms) vs fine (0.2 ms) T2 grid for the B1 pass: identical B1 in
-99.1% of voxels, T2 identical in ≥ 99%; the cost pass takes 8.2 s instead of 39.1 s for 3 slices (4 kernels).
+- Real data (motion study stack T22): coarse (1 ms) vs fine (0.2 ms) T2 grid for the B1 pass gave identical B1 in 99%
+  of voxels at a fifth of the cost.
 
 ## 9. Recipes
 
@@ -227,9 +216,8 @@ applied in the data, muscle scaled 0.6 (TR saturation, §6). 4 slices with lipid
   subkernels then return the unevaluated call with the whole dictionary inside, and the main kernel runs out of memory
   (30 GB for one slice) and does the work itself.
 - **Profiling.** `` QMRITools`$Debug = {"EPG"} `` prints a timestamped line (with memory) at each `EPGT2Fit` step, when
-  a water dictionary is built, and in the calibration. Full stack T22 (16 × 160 × 160, 13 echoes, 16 kernels,
-  2026-11-13): calibration 35 s, fine water dictionary 40 s and coarse 8 s (first stack only), B1 cost 12 s, pooling
-  4 s, refit 11 s; 111 s for the first stack, 70 s for later ones. Old code (10-2025): 45–85 s per stack.
+  a water dictionary is built, and in the calibration. A full stack (16 × 160 × 160, 13 echoes, 16 kernels) takes
+  ~110 s for the first stack (dictionaries) and ~70 s after.
 - **Keep tests small.** Each slice-profile fit takes minutes; launch 4 kernels, one case per run. The water dictionary
   cache only lives within one kernel session.
 - **Check a fit model change** against an independent EPG first (complex Weigel implementation, full states): the real
@@ -237,20 +225,15 @@ applied in the data, muscle scaled 0.6 (TR saturation, §6). 4 slices with lipid
 
 ## 10. Function index
 
-| Function | File, line | Role |
+| Function | File | Role |
 | --- | --- | --- |
-| `EPGSignal`, `EPGSignali` | Relaxometry L458, L464, L469 | EPG echo train, single angles or profile |
-| `MixMatrix`, `RotMatrixT(I)`, `MoveStates(I)`, `MakeDiagMat` | Relaxometry L531–L588 | EPG building blocks (compiled) |
-| `ShiftPulseProfile` | Relaxometry L603 | mirror profiles, shift the fat refocusing profile |
-| `ErrorFunc2M` | Relaxometry | cost function of the NLLS fit |
-| `fatWatFr`, `fatWatT2`, `MixFatWater` | Relaxometry L646–L650 | adipose tissue model |
-| `LeastSquaresC`, `PseudoInverseC`, `LeastSquaresErrorC`, ... | Relaxometry L658– | compiled linear amplitude fits |
-| `NonLinearEPGFit(i)` | Relaxometry L689 | NLLS fit of T2 and B1 |
-| `DictionaryMinSearch(i)` | Relaxometry L724–L812 | brute force and `NMinimize` dictionary search |
-| `DictionaryB1Cost` | Relaxometry, after the brute force search | per-voxel cost per B1 (minimum over T2), for pooled B1 smoothing |
-| `EPGT2Fit` | Relaxometry L857 | main fit |
-| `CalibrateEPGT2Fit` | Relaxometry L1119 | T2fat calibration on subcutaneous fat |
-| `CreateT2Dictionary(i)` | Relaxometry L1241, L1247 | dictionary (fat part uncached) |
-| `EPGDictionary` | Relaxometry, after `CreateT2Dictionaryi` | cached table of EPG signals `{b1, t2, echo}` (water, lipid), distributes its own definitions |
-| `GetPulseProfile`, `Pulses` | Simulation L548, L568, L390 | Bloch slice profiles, fat shift |
-| `SimulateSliceEPG` | Simulation L653 | profile and EPG plot, optional fit report |
+| `EPGSignal`, `EPGSignali` | Relaxometry | EPG echo train, single angles or profile |
+| `MixMatrix`, `RotMatrixT(I)`, `MoveStates(I)`, `MakeDiagMat` | Relaxometry | EPG building blocks (compiled) |
+| `ShiftPulseProfile` | Relaxometry | mirror profiles, shift the fat refocusing profile |
+| `ErrorFunc2M`, `NonLinearEPGFit(i)` | Relaxometry | NLLS fit of T2 and B1 |
+| `fatWatFr`, `fatWatT2`, `MixFatWater` | Relaxometry | adipose tissue model |
+| `LeastSquaresC`, `PseudoInverseC`, `LeastSquaresErrorC`, ... | Relaxometry | compiled linear amplitude fits |
+| `DictionaryMinSearch(i)`, `DictionaryB1Cost` | Relaxometry | dictionary search; per-voxel cost per B1 for pooling |
+| `EPGT2Fit`, `CalibrateEPGT2Fit` | Relaxometry | main fit, T2fat calibration |
+| `CreateT2Dictionary(i)`, `EPGDictionary` | Relaxometry | dictionary (fat part uncached); cached signal table, distributes its own definitions |
+| `GetPulseProfile`, `Pulses`, `SimulateSliceEPG` | Simulation | Bloch slice profiles and fat shift; profile and EPG plot |

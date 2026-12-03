@@ -5,7 +5,7 @@ and for how to work with the author (Martijn Froeling). They come from repeated 
 from a survey of the whole Kernel folder. **Match the surrounding code, and follow these rules even when your own
 default differs.**
 
-Index of all agent docs: [AGENTS.md](../QMRITools/AGENTS.md). Related: [MuscleBidsTools.md](MuscleBidsTools.md)
+Index of all agent docs: [AGENTS.md](../AGENTS.md). Related: [MuscleBidsTools.md](MuscleBidsTools.md)
 (BIDS pipeline map), [SegmentationTools.md](SegmentationTools.md) (segmentation map),
 [ToolboxStructure.md](ToolboxStructure.md) (loader, package graph, docs/build).
 
@@ -292,17 +292,10 @@ F[x_] := ...
 - Pretraining (`AugmentMask`): `input = data(1-mask) + fill·mask`, `target = data·mask` (not dilated, which was
   tried and reverted); the `MakeBlockMask` `2*RandomReal[{0.1,0.5}]` factor; `FreezeEncoderDepth` is a contiguous
   cutoff.
-- `FindActC` (FasciculationTools.wl): zero samples (no data, e.g. out of FOV after registration) are
-  excluded from the statistics and never flagged. Before this, a zero always fell below the threshold and counted as
-  an activation (279 of 2137 fasciculation voxels on one stack). A negative final threshold (and `Ramp` on the
-  shown thresholds) is only safe because of that exclusion.
-- `FindActC` is the published algorithm (Heskamp et al., Physiol Rep 2025, QMRITools <= 4.3.6): inside the loop the
-  SD comes from the samples above `fr` x mean only, with a 0.1 floor, and the final threshold uses the SD of the
-  non-active samples without a floor. Computing the SD on the non-active samples inside the loop (4.5.3-5.3.0) looks
-  equivalent but lets undetected drops inflate the SD, and detection collapses at fasciculation rates of 10-25%.
-  Do not merge the two selections.
-- MuscleBids: the Dixon gated-`If` branches (§4). Also see the quirk list in MuscleBidsTools.md §10: ask before
-  changing any of it.
+- `FindActC` (FasciculationTools.wl) is the published algorithm: zero samples are excluded and never flagged, the loop
+  SD comes from the samples above `fr`·mean only. Do not merge the two selections (FasciculationTools.md §2–3).
+- MuscleBids: the Dixon gated-`If` branches (§4). Also the quirk lists of every code map (marked intentional), e.g.
+  MuscleBidsTools.md §9, DixonTools.md Q13: ask before changing any of it.
 
 ## 12. Working with the user
 
@@ -311,19 +304,8 @@ F[x_] := ...
   version.
 - **Verify semantics empirically before asserting them**, especially holding, evaluation order, `With`/`Block`
   capture, and what a pattern matches. The user pushes back with "are you sure". Answer with a small test:
-
-  ```powershell
-  wolframscript -file "<scratchpad>\test.wls"
-  ```
-
-  To load the dev package in a script (this is what `<< QMRIToolsDev`` does), with `<repo>` the local clone:
-
-  ```wolfram
-  PacletDirectoryLoad["<repo>/QMRITools"];
-  Quiet@Get["QMRITools`"];
-  ```
-
-  The first load takes about a minute. Keep test scripts in the session scratchpad, not in the repo.
+  `wolframscript -file "<scratchpad>\test.wls"`, loading the dev package as in AGENTS.md ("Essentials"). Keep test
+  scripts in the session scratchpad, not in the repo.
 - The user debugs from live notebook output they paste in (including parallel-kernel prints). Trace the actual
   evaluation to find the mismatch instead of guessing from the error text.
 - When fixing ordering or capture bugs, **trace every affected call site**. Do not patch only the reported symptom.
@@ -344,4 +326,4 @@ F[x_] := ...
 - [ ] No dense one-liners: `If` branches, `Which` pairs, association keys and multi-argument calls broken over lines (§3).
 - [ ] Debug scaffolding and `(*close ...*)` markers preserved.
 - [ ] Semantics you relied on were verified with wolframscript when not obvious.
-- [ ] MuscleBids: output names unchanged, or every downstream stage updated (see MuscleBidsTools.md §4, §11).
+- [ ] MuscleBids: output names unchanged, or every downstream stage updated (see MuscleBidsTools.md §4, §10).

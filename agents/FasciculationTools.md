@@ -2,9 +2,9 @@
 
 Code map of `QMRITools/Kernel/FasciculationTools.wl`: detection of fasciculations as short signal voids in dynamic
 MUMRI or DTI data, selection by size, analysis per mask, and the per-event table for curation. Index of all agent
-docs: [AGENTS.md](../QMRITools/AGENTS.md). Related: [CodeStyle.md](CodeStyle.md) §11 (the intentional designs below),
+docs: [AGENTS.md](../AGENTS.md). Related: [CodeStyle.md](CodeStyle.md) §11 (the intentional designs below),
 [DataConventions.md](DataConventions.md) (array layouts), [MuscleBidsTools.md](MuscleBidsTools.md) §6.3 (the DTI step
-that calls it). Line numbers are approximate. Grep for the function name.
+that calls it). Find functions with a grep for `^Name\[`.
 
 The published method is Heskamp et al., *Fasciculation distribution in a healthy population assessed with diffusion
 tensor imaging*, Physiol Rep 2025;13:e70247 (doi 10.14814/phy2.70247). Its thresholds 0.6/3.0 (`fr`/`sc`) were
@@ -31,12 +31,12 @@ selC                 = RemoveActivations[sel, keys]                             
   across slices or volumes. **Observation**: one slice in one volume.
 - `SelectActivations` keeps components of at least `ActivationSize` voxels (`"Voxels"`, default 4) or mm²
   (`"Area"`, default 30, rounded up to whole voxels). With a 4D mask it works per mask.
-- Muscle-BIDS (DTI step, MuscleBidsTools.wl ~l.4177-4192): `FindActivations[norm, IgnoreSlices -> {0, 0},
+- Muscle-BIDS (DTI step, `BidsProcessDti`): `FindActivations[norm, IgnoreSlices -> {0, 0},
   ActivationThreshold -> {3., .6}, ActivationIterations -> 10, ActivationBackground -> 10]` (the paper values), then
   `SelectActivations[..., ActivationSize -> 4, SizeMethod -> "Voxels"]`. It writes `fasc`, `fascm`, `norm`; there is
   no per-muscle analysis and no event table there.
 
-## 2. The detection algorithm (`FindActC`, ~l.219)
+## 2. The detection algorithm (`FindActC`)
 
 Per voxel time series `t`, with `sc` (number of SDs) and `fr` (fraction of the mean):
 
@@ -80,11 +80,8 @@ Simulation (single voxels, 100 repetitions, 0.6/3.0, Rician noise; sensitivity a
 | 10 | 0.02 | 0.73 |
 | 20 | 0.05 | 0.80 |
 
-At low rates both are equal. Precision is ~1.0 at SNR ≥ 10 for both. 5.4 is bit-identical to the 4.3.6 reference on
-all simulated cases (zeros excluded) and runs ~1 s per 6×192×192×100 data set (5.3: 0.7 s, it stopped after one
-iteration). Fasciculation results made with 4.5.3-5.3 change on a rerun. On whole-leg DTI of a healthy cohort
-(Muscle-BIDS settings, 3 subjects × 6 stacks) 5.4 finds 2.7× more events, 1.2-3.9× per stack, with the largest gain in
-the stacks with the most fasciculations, so 5.3 maps are not only scaled down but biased between regions.
+At low rates both are equal; 5.4 is bit-identical to the 4.3.6 reference on all simulated cases. On whole-leg DTI 5.4
+finds 2.7× more events, unevenly between stacks, so 5.3 maps are biased between regions, not just scaled.
 
 | Versions | SD in the loop | Zero samples (no data) | Use |
 | --- | --- | --- | --- |
@@ -100,7 +97,7 @@ exact published algorithm without an option.
 
 ## 4. Event table and curation
 
-- `ListActivations[act, vox, seg, {norm, mn}]` (~l.484): one association per event, ordered by slice, volume,
+- `ListActivations[act, vox, seg, {norm, mn}]` : one association per event, ordered by slice, volume,
   component. Columns: `event`, `slice`, `volume`, `component`, `size [vox]`, `area [mm2]`, `centroid y/x`,
   `bbox ymin/ymax/xmin/xmax` (separate columns, a list cell doesn't export to xlsx); with seg `label` (majority),
   `label fraction`, `obs active [%]` (active seg voxels / seg voxels of that slice); with `{norm, mn}` `signal`,
@@ -109,7 +106,7 @@ exact published algorithm without an option.
   `ListActivations::dim` and `$Failed`.
 - Counts are the same as `AnalyzeActivations` (`Length` = `"Amount"`, distinct `{slice, volume}` = `"Amount Obs"`).
   Keep it that way when changing either.
-- `RemoveActivations[act, keys]` (~l.570), `keys = {{slice, volume, component}, ..}`: relabels each listed
+- `RemoveActivations[act, keys]`, `keys = {{slice, volume, component}, ..}`: relabels each listed
   observation with `MorphologicalComponents` and zeroes the listed components. It only works on the **same** map the
   table was made from, because component numbers follow the scan order of that map. Unknown component numbers are
   ignored, out-of-range slice/volume gives `RemoveActivations::key`. A whole volume: `act[[All, vol]] = 0`.
@@ -120,7 +117,7 @@ exact published algorithm without an option.
 | # | Where | Status | Description |
 | --- | --- | --- | --- |
 | Q1 | `FindActC` | fixed 5.4 | 4.5.3-5.3 computed the loop SD on all non-active samples (§3). |
-| Q2 | `AnalyzeActivationsI` ~l.429 | fixed 5.4 | An observation with exactly one active voxel was skipped, while two separate single voxels counted as two. Only affected maps without `SelectActivations`. |
+| Q2 | `AnalyzeActivationsI` | fixed 5.4 | An observation with exactly one active voxel was skipped, while two separate single voxels counted as two. Only affected maps without `SelectActivations`. |
 | Q3 | `FindActC` | intentional | Zero samples are excluded and never flagged (CodeStyle §11). |
 | Q4 | `FindActC` | intentional | `Min` of the two thresholds and no final floor: a voxel with SD/mean > (1 - 0)/sc gets no detection. Part of the published method. |
 | Q5 | `FindActC` loop | note | Convergence compares the number of non-active samples; 4.3.6 compared the sets. The selections are all `{t > c}` (upper level sets), so an equal count means an equal set (only exact ties at the threshold can differ). Same result as 4.3.6 (0 difference on 9000 synthetic series). |
@@ -150,13 +147,12 @@ exact published algorithm without an option.
 
 ## 7. Function index
 
-| Function | ~Line | Role |
-| --- | --- | --- |
-| `NormalizeFasciculationData` | 137 | normalise DWI data, optionally via the tensor fit |
-| `FindActivations` / `FindActivationsI` | 172 | normalise, run `FindActC`, optional `mn`/`thr` output |
-| `FindActC` | 219 | compiled detection per time series (§2) |
-| `SelectActivations` / `SelectActivationI` | 309 | size selection within masks |
-| `AnalyzeActivations` / `AnalyzeActivationsI` | 398 | summary per mask: Amount, Amount Obs, chances, sizes |
-| `ListActivations` | 484 | one row per event (§4) |
-| `RemoveActivations` | 570 | remove events by key (§4) |
-| `EvaluateActivation` | 599 | interactive viewer of the detection (`Module`, legacy) |
+| Function | Role |
+| --- | --- |
+| `NormalizeFasciculationData` | normalise DWI data, optionally via the tensor fit |
+| `FindActivations` / `FindActivationsI` | normalise, run `FindActC`, optional `mn`/`thr` output |
+| `FindActC` | compiled detection per time series (§2) |
+| `SelectActivations` / `SelectActivationI` | size selection within masks |
+| `AnalyzeActivations` / `AnalyzeActivationsI` | summary per mask: Amount, Amount Obs, chances, sizes |
+| `ListActivations` / `RemoveActivations` | one row per event / remove events by key (§4) |
+| `EvaluateActivation` | interactive viewer of the detection (`Module`, legacy) |
