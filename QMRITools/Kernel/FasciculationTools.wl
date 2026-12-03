@@ -29,7 +29,9 @@ For each diffusion direction and b-value the estimated unweighted image is calcu
 
 FindActivations::usage = 
 "FindActivations[data] Finds the activation in MUMRI or DTI data after data normalization. 
-FindActivations[data, mask] Finds the activation in MUMRI or DTI data after data normalization within the mask."
+FindActivations[data, mask] Finds the activation in MUMRI or DTI data after data normalization within the mask.
+
+FindActivations[] is based on DOI: 10.14814/phy2.70247."
 
 EvaluateActivation::usage =
 "EvaluateActivation[out] allows to evaluate the activation detection using FindActivations, where out is the output of that function with the option ActivationOutput set to True.
@@ -70,7 +72,7 @@ Output is {{actSelected, Total[actSelected]}, {actTotal, Total[actTotal]}} is ma
 
 
 ActivationThreshold::usage =
-"ActivationThreshold is an option for FindActivations. Fist value is the number of standard deviations second is the percentage threshold."
+"ActivationThreshold is an option for FindActivations. First value is the number of standard deviations second is the percentage threshold."
 
 ThresholdMethod::usage =
 "ThresholdMethod is an option for FindActivations. Values can be \"StandardDeviation\", \"Fraction\" or \"Both\"."
@@ -79,13 +81,13 @@ IgnoreSlices::usage =
 "IgnoreSlices is an option for FindActivations and SelectActivations. determines how many slices of the start and end of the dataset are ignored."
 
 ActivationBackground::usage = 
-"ActivationBackground is an option for FindActivations. If all normalized signals, which range between 0-150, are below this value the algorithm does nothing."
+"ActivationBackground is an option for FindActivations. If the mean of the normalized signal of a voxel, which ranges between 0-150, is below this value the voxel is skipped."
 
 ActivationIterations::usage = 
 "ActivationIterations is an option for FindActivations. The maximum number of iteration that can be used for activation detection."
 
 ActivationOutput::usage = 
-"ActivationOutput is an option for ActivationOutput. If set to All also the mn and threshold values are returned."
+"ActivationOutput is an option for FindActivations. If set to All also the mean and the applied threshold values are returned."
 
 ActivationSize::usage = 
 "ActivationSize is an option for SelectActivations. Its the minimal size of the activations selected, in number of connected voxels within a slice if SizeMethod is \"Voxels\" and in mm^2 if SizeMethod is \"Area\".
@@ -115,7 +117,7 @@ AnalyzeActivations::size =
 "The mask and activation map must have the same Dimensions.";
 
 ListActivations::dim =
-"The activation map should be 4D and the label map and data should match it. Current dimensions are `1` and `2`.";
+"The activation map should be 4D, the label map and the mean map must have its {z, y, x} dimensions and the normalized data its dimensions. The activation map is `1`, the others are `2`.";
 
 RemoveActivations::key =
 "The activation map should be 4D and all keys {slice, volume, component} within its dimensions `1`. Keys out of range: `2`.";
@@ -176,7 +178,7 @@ FindActivations[data_, ops : OptionsPattern[]] := FindActivationsI[NormalizeData
 FindActivations[data_, mask_, ops : OptionsPattern[]] := FindActivationsI[
 		NormalizeData[data, DilateMask[mask, OptionValue[MaskDilation]], NormalizeMethod -> "Volumes"], ops]
 
-FindActivationsI[data_, OptionsPattern[]] := Block[{met, sc, fr, start, stop, dat, act, mn ,tr, itt, back, output},
+FindActivationsI[data_, OptionsPattern[]] := Block[{met, sc, fr, start, stop, dat, act, stat, mn ,tr, itt, back, output},
 
 	(*Get the options*)
 	{met, {sc, fr}, {start, stop}, itt, back, output} = OptionValue[{ThresholdMethod, ActivationThreshold, 
@@ -191,15 +193,17 @@ FindActivationsI[data_, OptionsPattern[]] := Block[{met, sc, fr, start, stop, da
 	];
 
 	If[MatrixQ[data],
-		FindActC[data, sc, fr, itt, back],
+		FindActC[data, sc, fr, itt, back][[All, ;; -5]],
 
-		(*perform the activation finding in the selected slices*)
-		dat = RotateDimensionsLeft[Transpose[data[[start + 1 ;; -stop - 1]]]];	
+		(*perform the activation finding in the selected slices, the last 4 values are the applied mean and thresholds*)
+		dat = RotateDimensionsLeft[Transpose[data[[start + 1 ;; -stop - 1]]]];
 		act = FindActC[dat, sc, fr, itt, back];
+		stat = act[[All, All, All, -4 ;;]];
+		act = act[[All, All, All, ;; -5]];
 
 		(*create extra output if needed*)
 		If[output=!="Activation",
-			{mn, tr, sc, fr} = RotateDimensionsRight[MeanThresh[dat, act, sc, fr, back]];
+			{mn, tr, sc, fr} = RotateDimensionsRight[stat];
 			mn = ToPackedArray@ArrayPad[mn, {{start, stop}, {0, 0}, {0, 0}}, 0.];
 			tr = ToPackedArray@ArrayPad[Transpose[{tr, sc, fr}], {{start, stop}, {0, 0}, {0, 0}, {0, 0}}, 0.];
 		];
@@ -217,11 +221,11 @@ FindActivationsI[data_, OptionsPattern[]] := Block[{met, sc, fr, start, stop, da
 
 
 FindActC = Compile[{{t, _Real, 1}, {sc, _Real, 0}, {fr, _Real, 0}, {it, _Real, 0}, {back, _Real, 0}}, Block[{
-		tz, ti, ts, mn, tr, i, len, cont, err, nz
+		tz, ti, ts, mn, tr, sd, i, len, cont, err, nz
 	},
 	mn = Mean[t];
-	(*Check background threshold*)
-	If[mn <= back, Return[0.0*t]];
+	(*Check background threshold, the activation is followed by the mean and the 3 thresholds times the mean*)
+	If[mn <= back, Return[Join[0.0*t, {0., 0., 0., 0.}]]];
 
 	(*zero samples have no data, never use them*)
 	nz = Unitize[t];
@@ -258,34 +262,14 @@ FindActC = Compile[{{t, _Real, 1}, {sc, _Real, 0}, {fr, _Real, 0}, {it, _Real, 0
 		];
 	];
 
-	(*Final threshold from the sd of the non-active samples*)
+	(*Final threshold from the sd of the non-active samples, no threshold when the loop failed*)
 	If[err,
-		0.0 t,
+		Join[0.0 t, {If[Length[tz] > 0, Mean[tz], 0.], 0., 0., 0.}],
 		mn = Mean[ti];
 		tr = Min[1.0 - (sc/mn) StandardDeviation[ti], fr];
-		nz UnitStep[tr mn - t]
-	]
-], RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}]
-
-
-(* ::Subsubsection::Closed:: *)
-(*MeanThresh*)
-
-
-MeanThresh = Compile[{{t, _Real, 1},{s, _Real, 1}, {sc, _Real, 0}, {fr, _Real, 0}, {back, _Real, 0}}, Block[
-	{ti, mn, sd, tr},
-	mn = Mean[t];
-	If[mn <= back,
-		{0., 0., 0., 0.},
-		(*non activated samples without zeros*)
-		ti = Pick[t, s + UnitStep[-t], 0.0];
-		If[Length[ti] < 5,
-			{0., 0., 0., 0.},
-			mn = Mean[ti];
-			sd = Ramp[1.0 - (sc/mn)*StandardDeviation[ti]];
-			tr = Min[{sd, fr}];
-			mn*{1.0, tr, sd, fr}
-		]
+		(*the shown thresholds are not negative*)
+		sd = Ramp[1.0 - (sc/mn) StandardDeviation[ti]];
+		Join[nz UnitStep[tr mn - t], mn {1.0, Ramp[tr], sd, fr}]
 	]
 ], RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}]
 
@@ -481,17 +465,20 @@ AnalyzeActivationsI[act_, msk_, lab_, vox_]:=Block[{sizes,sizesO,nActs,nActsO,mS
 
 SyntaxInformation[ListActivations] = {"ArgumentsPattern" -> {_, _, _., _.}};
 
-ListActivations[act_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}] := ListActivations[act, vox, None, None]
-
-ListActivations[act_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}, seg_?ArrayQ] := ListActivations[act, vox, seg, None]
-
-ListActivations[act_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}, seg:(None|_?ArrayQ), sig:(None|{_?ArrayQ, _?ArrayQ})] := Block[{
+ListActivations[act_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}, seg:(None|_?ArrayQ):None, sig:(None|{_?ArrayQ, _?ArrayQ}):None] := Block[{
 		dim, segD, obs, evs, z, vol, pos, lab, nObs, nSl, nMsk, ev, p, row, lv, com, sv, bv
 	},
 	(*check dimensions*)
 	dim = Dimensions[act];
-	If[Length[dim] =!= 4 || (seg =!= None && Dimensions[seg] =!= dim[[{1, 3, 4}]]) || (sig =!= None && Dimensions[sig[[1]]] =!= dim),
-		Return[Message[ListActivations::dim, dim, If[seg === None, None, Dimensions[seg]]]; $Failed]
+	If[
+		Length[dim] =!= 4 ||
+		(seg =!= None && Dimensions[seg] =!= dim[[{1, 3, 4}]]) ||
+		(sig =!= None && (Dimensions[sig[[1]]] =!= dim || Dimensions[sig[[2]]] =!= dim[[{1, 3, 4}]])),
+		Message[ListActivations::dim, dim, {
+			If[seg === None, None, Dimensions[seg]],
+			If[sig === None, None, Dimensions /@ sig]
+		}];
+		Return[$Failed]
 	];
 	segD = If[seg === None, None, Round@Normal[seg]];
 
@@ -503,8 +490,10 @@ ListActivations[act_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}, seg:(None|_?
 		{z, vol} = Take[First[o], 2];
 		pos = o[[All, 3 ;; 4]];
 		lab = Extract[MorphologicalComponents[Normal[act[[z, vol]]]], pos];
-		{z, vol, #[[1, 1]], #[[All, 2]], If[segD === None, Length[pos], Total[Unitize[Extract[segD[[z]], pos]]]]} & /@
-			SortBy[GatherBy[Transpose[{lab, pos}], First], #[[1, 1]] &]
+		{
+			z, vol, #[[1, 1]], #[[All, 2]],
+			If[segD === None, Length[pos], Total[Unitize[Extract[segD[[z]], pos]]]]
+		} & /@ SortBy[GatherBy[Transpose[{lab, pos}], First], #[[1, 1]] &]
 	, {o, obs}], 1];
 
 	(*events per observation, slices with events per volume and seg voxels per slice*)
@@ -572,7 +561,14 @@ RemoveActivations[act_?ArrayQ, keys:{{_Integer, _Integer, _Integer}..}] := Block
 	},
 	(*check the map and the keys*)
 	dim = Dimensions[act];
-	bad = If[Length[dim] =!= 4, keys, Select[keys, !(1 <= #[[1]] <= dim[[1]] && 1 <= #[[2]] <= dim[[2]] && #[[3]] >= 1) &]];
+	bad = If[Length[dim] =!= 4,
+		keys,
+		Select[keys, !(
+			1 <= #[[1]] <= dim[[1]] &&
+			1 <= #[[2]] <= dim[[2]] &&
+			#[[3]] >= 1
+		) &]
+	];
 	If[bad =!= {}, Return[Message[RemoveActivations::key, dim, bad]; $Failed]];
 
 	out = SparseArray[act];

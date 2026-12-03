@@ -16,6 +16,16 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.6** (unreleased): Muscle-BIDS keeps the scanner geometry from conversion to merge. NIfTI files carry the scanner
+  position (`NiiFileGeometry`, `GeometryInfo`, `GeometryRescale`), and Merge orders, overlaps and cuts the stacks by
+  that position. Stacks with another slice thickness are rescaled to that of most stacks, and a skipped merge writes an
+  error check file. `SplitRegistration` gives the number of top stacks kept whole. The Dixon echo phase correction is
+  one quadratic field inside the IDEAL fit, and Dixon skips what it cannot do (empty masks, fewer than 3 echoes,
+  unequal echo spacing) with a message instead of hanging. `PCADeNoise` runs in parallel per slab or per random batch
+  and uses less memory, the gradient GUI has up to 8 shells and a faster full-sphere flip, and the BIDS GUI selects a
+  subject range. Fixed: the DTI fit could write one stack's pre-processed data over the files of the next stack; dcm2niix is started from its own folder also when Windows blocks the current folder; the conversion log reports a failure when no nii files are made.
+  **Dixon fat fractions with phase correction change on a rerun, and merged data changes when the stacks have a
+  scanner position. Data converted before 5.6 has none and is merged in config order, as before.**
 - **5.5** (unreleased): Muscle-BIDS segmentation can run several methods side by side, including the new
   `"MuscleMap"` method, and the `"Registration"` method registers the whole target. `Dixon-A` also reads Siemens data
   and is the advised Dixon method. Convert skips combined magnitude-phase files (`_phMag`). `MuscleBidsGUI` can run

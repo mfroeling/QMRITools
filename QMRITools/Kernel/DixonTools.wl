@@ -265,9 +265,21 @@ UnwrapDCT::dim = "The weights dimensions `2` do not match the data dimensions `1
 DixonPrecessionCheck::sign = "The opposite precession sense fits the data better than
 DixonPrecessions -> `1` (residual ratio `2`), check the DixonPrecessions setting."
 
-DixonReconstruct::pcor = "The echo phase correction needs at least `2` echoes for the fitted phases, the data has `1`, it is skipped."
+DixonReconstruct::pcor = "The echo phase correction needs at least `2` echoes (two more than the fitted phase terms), the data has `1`, it is skipped."
 
 DixonReconstruct::bond = "DixonFixBonds needs a fat model that fits only the double bond (\"CallDB\" or \"FitDB\"), it is skipped."
+
+DixonReconstruct::empty = "The data has no signal."
+
+DixonReconstruct::opt = "`1` must be True or False, the value `2` is taken as False."
+
+DixonPhase::echo = "DixonPhase needs at least 3 echoes, the data has `1`."
+
+DixonPhase::empty = "The data has no signal, the field maps are zero."
+
+DixonPhase::order = "The echo times are not ascending, the graph cut is skipped."
+
+DixonPhase::spacing = "The echo spacing is not equal, the bipolar phase is not aligned per object."
 
 
 (* ::Section:: *)
@@ -312,13 +324,19 @@ Options[DixonPhase] = {
 SyntaxInformation[DixonPhase] = {"ArgumentsPattern" -> {_, _, OptionsPattern[]}};
 
 DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
-	freqs, amps, iop, A, Ah, Ai, e1, e2, de, dt, hz, bip, mat, msk, comp, compi, ph, ph1, ph0, phi, 
-	ph1i, ph0i, norm, i, itt, l, hl, sw, sw1, sw0, f0, f1, normN, UF, n, t2s, r2s, Ac,
-	unwrapF, um, cr, dm, t1 ,t2, t3, sl, bp, gc
+	freqs, amps, iop, A, Ah, Ai, Ap, proj, e1, e2, de, dt, hz, bip, mat, msk, comp, compi, ph, ph1, ph0, phi, 
+	ph1i, ph0i, norm, i, itt, l, hl, sw0, normN, UF, n, t2s, r2s, Ac,
+	unwrapF, um, cr, dm, t1 ,t2, t3, sl, bp, gc, objs
 	},
 
 	(*initial phase 10.1016/J.MRI.2010.08.011*)
 	(*bipolar phase 10.1002/mrm.24657*)
+
+	(*the bipolar echo triplets need 3 echoes*)
+	If[Length[echos] < 3,
+		Message[DixonPhase::echo, Length[echos]];
+		Return[$Failed, Block]
+	];
 
 	(*define the water and fat frequencies and amplitudes*)
 	freqs = OptionValue[DixonPrecessions] OptionValue[DixonFieldStrength] OptionValue[DixonFrequencies] GyromagneticRatio[OptionValue[DixonNucleus]];
@@ -329,6 +347,9 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	A = (Total /@ (amps Exp[(2 Pi freqs #) I ])) & /@ echos;
 	Ah = ConjugateTranspose[A];
 	Ai = Inverse[Re[Ah . A]];
+	(*pseudo inverse and the projection on the residual space of the water fat model*)
+	Ap = PseudoInverse[A];
+	proj = IdentityMatrix[Length[echos]] - A . Ap;
 
 	(*make the time matrix*)
 	bip = (-1)^Range[Length[echos]];
@@ -345,6 +366,15 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	comp = Transpose[ToPackedArray[N@Chop@real] + ToPackedArray[N@Chop@imag] I];
 	msk = Unitize@Total@Abs@comp;
 
+	(*first echo for t2star*)
+	n = First@FirstPosition[echos, First[Select[echos, # > 0.75 iop &]]];
+
+	(*no signal gives zero maps*)
+	If[Total[msk, -1] === 0,
+		Message[DixonPhase::empty];
+		Return[{ConstantArray[0., Dimensions[msk]]& /@ Range[4], {e1, e2, n}}, Block]
+	];
+
 	(*crop data to speed up processing*)
 	cr = FindCrop[msk];
 	dm = Dimensions[msk];
@@ -360,9 +390,9 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	hl = Floor[l/3];
 	sl = Range[e1, l - de, Min[{hl, 3}]];
 	bp = Range[2, l - 1, 2];
-	sw = sw1 = sw0 = f0 = f1 = False;
+	sw0 = False;
 
-	(*unwrapping function, optionally with the mask as weights, the constant lost by the DCT is restored*)
+	(*unwrapping function, optionally with the mask as weights, with the DCT constant restored*)
 	um = OptionValue[UnwrapMask];
 	unwrapF = Switch[OptionValue[UnwrapDimension],
 		"2D", With[{w = If[um, MaskWeights /@ msk, 1. & /@ msk]}, 
@@ -412,23 +442,28 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	, {itt}];
 
 	(*get R2 star*)
-	n = First@FirstPosition[echos, First[Select[echos, # > 0.75 iop &]]];
 	t2s = Last@T2Fit[Abs[Transpose[comp[[n ;;]]]], echos[[n ;;]]];
 	r2s = DivideNoZero[1, t2s];
 	mat = Transpose[Join[{echos}, -I {echos, Abs[bip], bip}]];
 
-	(*the bipolar phase is not unwrapped over the gap between objects, each object takes the mean of its own echo triplets*)
-	ph0 = AlignBipolar[comp, ph0, msk, bip, bp];
+	(*one mask per connected object*)
+	objs = ObjectMasks[msk];
 
-	(*b0 is only known up to an alias per object, select it on data without decay*)
+	(*bipolar phase per object from its echo triplets, they need equal echo spacing*)
+	If[Max[Abs[Differences[echos, 2]]] <= 0.01 Abs[Mean[Differences[echos]]],
+		ph0 = AlignBipolar[comp, ph0, objs, bip, bp],
+		Message[DixonPhase::spacing]
+	];
+
+	(*b0 alias per object, on data without decay*)
 	compi = ApplyPhase[comp, Prepend[hz, 1] {Clip[r2s, {0., 200.}], ph, ph1, ph0}, mat];
-	ph += 2 Pi SelectAlias[compi, ph / (2 Pi), A, echos, dt, 1 / iop, msk];
+	ph += 2 Pi SelectAlias[compi, ph / (2 Pi), proj, echos, dt, 1 / iop, objs];
 
 	(*graph cut chooses the water or fat solution of b0 per block, on data without bipolar phase and decay*)
 	gc = OptionValue[DixonGraphCut];
 	If[IntegerQ[gc],
 		compi = ApplyPhase[comp, Prepend[hz, 1] {Clip[r2s, {0., 200.}], 0. ph, 0. ph1, ph0}, mat];
-		ph = 2 Pi GraphCutField[compi, hz[[1]] ph / (2 Pi), msk, A, echos, 1 / iop, gc] / hz[[1]];
+		ph = 2 Pi GraphCutField[compi, hz[[1]] ph / (2 Pi), msk, {proj, Ap}, echos, 1 / iop, gc] / hz[[1]];
 
 		(*update the initial phase to the new b0*)
 		compi = ApplyPhase[comp, Prepend[hz, 1] {0. r2s, ph, ph1, ph0}, mat];
@@ -438,7 +473,7 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 
 	(*make initial phase take up the global sign of the signal, ph1 holds twice the initial phase*)
 	compi = ApplyPhase[comp, Prepend[hz, 1] {r2s, ph, ph1, ph0}, mat];
-	ph1 += msk 2 Arg[Total[Flatten[Total[PseudoInverse[A] . compi]]]];
+	ph1 += msk 2 Arg[Total[Flatten[Total[Ap . compi]]]];
 
 	(*scale output and reverse cropping*)
 	{ph, ph1, ph0} = hz {ph, ph1, ph0} / (2 Pi);
@@ -455,22 +490,21 @@ normNor[norm_] := 100 (Last[norm] / (Max /@ Transpose[norm]))
 RestoreDC[psi_, unw_, msk_] := msk (unw + Arg[Total[Flatten[msk Exp[I (psi - unw)]]]])
 
 
-AlignBipolar[comp_, ph0_, msk_, bip_, bp_] := Block[{trip},
+AlignBipolar[comp_, ph0_, objs_, bip_, bp_] := Block[{trip},
 	(*echo triplets, without b0 and initial phase, weighted by the signal, the angle is the bipolar phase in the units of ph0*)
 	(*linear bipolar phase along the readout 10.1002/mrm.21747 and 10.1002/jmri.22111*)
 	trip = Total[bip[[bp]] Conjugate[comp[[bp - 1]] comp[[bp + 1]]] comp[[bp]]^2];
 
 	(*per object a linear bipolar phase from the triplets, and the map within half a cycle of it*)
-	Total[Table[With[{pl = BipolarPlane[o trip]}, o (pl + Arg[Exp[I (ph0 - pl)]])], {o, ObjectMasks[msk]}]]
+	Total[Table[With[{pl = BipolarPlane[o trip]}, o (pl + Arg[Exp[I (ph0 - pl)]])], {o, objs}]]
 ]
 
 
 BipolarPlane[trip_] := Block[{sl, cen, pl},
-	(*phase step per voxel along z, y and x from the products of neighbouring triplets, which do not wrap*)
-	(*unit weight per voxel, the triplet amplitude goes with signal^4 and lets a few bright voxels set the slope*)
+	(*phase step per voxel along z, y and x from the products of neighbouring triplets, unit weight per voxel*)
 	sl = Table[Arg[Total[Flatten[Conjugate[#1] #2 & @@ EdgeParts[Sign[trip], ax]]]], {ax, 3}];
 
-	(*linear phase around the centre of the object, the offset from the triplets, which is small at the centre*)
+	(*linear phase around the centre of the object, the offset from the triplets*)
 	cen = Mean[N@Position[Unitize[Abs[trip]], 1]];
 	pl = Outer[Plus, Sequence @@ MapThread[#1 (Range[#2] - #3) &, {sl, Dimensions[trip], cen}]];
 	pl + Arg[Total[Flatten[trip Exp[-I pl]]]]
@@ -484,25 +518,22 @@ ObjectMasks[msk_] := Block[{lab},
 ]
 
 
-SelectAlias[comp_, b0_, amat_, echos_, dt_, fs_, msk_] := Block[{
-		proj, objs, size, mean, ref, kb, res, par, cand, kAll
+SelectAlias[comp_, b0_, proj_, echos_, dt_, fs_, objs_] := Block[{
+		size, mean, ref, kb, res, par, cand, kAll
 	},
 	(*field map ambiguity 10.1002/mrm.20654, offsets between disconnected regions 10.1002/mrm.10354*)
-	(*b0 in units of 1/dt, comp without decay and phases*)
-	(*projection on the residual space of the water fat model, transposed for voxel rows*)
-	proj = Transpose[IdentityMatrix[Length[echos]] - amat . PseudoInverse[amat]];
+	(*b0 in units of 1/dt, comp without decay and phases, proj on the residual space of the water fat model*)
 
-	(*one mask per connected object, e.g. the two legs, the largest is the reference*)
-	objs = ObjectMasks[msk];
+	(*object sizes, the largest is the reference*)
 	size = Total[#, -1] & /@ objs;
 	mean = Function[map, Table[Total[o map, -1], {o, objs}] / size];
 	ref = First@Ordering[size, -1];
 
-	(*b0 differs much less than an alias between objects, align the others to the mean of the reference*)
+	(*align the other objects to the mean b0 of the reference*)
 	kb = Round[mean[b0][[ref]] - mean[b0]];
 
 	(*model residual of the even and odd alias per object*)
-	res = AliasResidual[comp, #, proj, echos, dt, fs] & /@ objs;
+	res = AliasResidual[comp, #, Transpose[proj], echos, dt, fs] & /@ objs;
 
 	(*one global alias, its parity from the residual summed over all objects, the reference takes the smallest field*)
 	par = First@Ordering[Table[Total@MapThread[#1[[Mod[#2 + p, 2] + 1]] &, {res, kb}], {p, 0, 1}]] - 1;
@@ -519,10 +550,10 @@ AliasResidual[comp_, obj_, proj_, echos_, dt_, fs_] := Block[{pos, sig, wd},
 	pos = Position[obj, 1];
 	sig = Transpose[Extract[#, pos] & /@ comp];
 
-	(*search window, the start field bias in fat scales with the fat shift fs, the even and odd windows must not overlap*)
+	(*search window around each alias, from the fat shift fs*)
 	wd = Min[0.18 Abs[fs], 0.2 / dt];
 
-	(*per voxel the lowest residual within the window around the even and odd alias, the field bias in fat is close to the alias minus the fat shift*)
+	(*per voxel the lowest residual within the window around the even and odd alias*)
 	(*variable projection residual 10.1002/mrm.21522*)
 	(*summed residual of the even and odd alias*)
 	Table[Total[Min /@ Transpose@Table[
@@ -535,18 +566,20 @@ AliasResidual[comp_, obj_, proj_, echos_, dt_, fs_] := Block[{pos, sig, wd},
 (*GraphCutField*)
 
 
-GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
-		nz, ny, nx, proj, pairs, tau, taus, qmat, terms, energy, c0, bmask, bfield,
+GraphCutField[comp_, b0_, msk_, {proj_, ainv_}, echos_, fs_, ds_] := Block[{
+		nz, ny, nx, pairs, tau, taus, qmat, terms, energy, c0, bmask, bfield,
 		dims, sel, nBlock, toGrid, eNorm, width, grid, res, swap,
 		fLow, fHigh, rLow, rHigh, gLow, gHigh, gEnergy, ids, unary, edges,
 		lowP, lowQ, highP, highQ, enP, enQ, weight, cLL, cLH, cHL, cHH, pair,
-		src, snk, dirEdges, caps, flow, srcSide, useHigh, cand, b0s, amp, ffc
+		src, snk, dirEdges, caps, flow, srcSide, useHigh, cand, b0s, amp, ffc, pad
 	},
-	(*b0 in Hz from a graph cut on blocks of ds x ds voxels, fs is the fat shift in Hz, graph cut 10.1002/mrm.22177, on blocks 10.1002/mrm.26479*)
+	(*b0 in Hz from a graph cut on blocks of ds x ds voxels, fs is the fat shift in Hz, proj and ainv the residual projection and pseudo inverse of the water fat matrix, graph cut 10.1002/mrm.22177, on blocks 10.1002/mrm.26479*)
+	(*the search width needs ascending echoes, else the field is kept*)
+	If[!AllTrue[Differences[echos], Positive],
+		Message[DixonPhase::order];
+		Return[b0, Block]
+	];
 	{nz, ny, nx} = Dimensions[b0];
-
-	(*projection on the residual space of the water fat model*)
-	proj = IdentityMatrix[Length[echos]] - amat . PseudoInverse[amat];
 
 	(*echo pairs and their unique time differences*)
 	pairs = Select[Tuples[Range[Length[echos]], 2], #[[1]] >= #[[2]] &];
@@ -560,7 +593,9 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 	], Complex];
 
 	(*all pair terms per slice, summed per block*)
-	terms = Transpose[Table[PairTerms[Flatten /@ comp[[All, z]], qmat, pairs], {z, nz}]];
+	terms = Transpose[Table[
+		With[{sig = Flatten /@ comp[[All, z]]}, qmat . (Conjugate[sig[[pairs[[All, 1]]]]] sig[[pairs[[All, 2]]]])]
+	, {z, nz}]];
 	terms = BlockSum[ArrayReshape[#, {nz, ny, nx}], ds] & /@ terms;
 
 	(*block mask and mean start field per block*)
@@ -570,7 +605,8 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 	dims = Dimensions[bmask];
 	sel = Flatten@Position[Flatten[bmask], 1];
 	nBlock = Length[sel];
-	toGrid = ToBlockGrid[#, sel, dims] &;
+	(*values on the block grid, zero outside the masked blocks*)
+	toGrid = ArrayReshape[Normal@SparseArray[Transpose[{sel}] -> #, Times @@ dims, 0.], dims] &;
 
 	(*masked block values*)
 	{energy, c0} = Re[(Flatten /@ terms[[;; 2]])[[All, sel]]];
@@ -579,12 +615,13 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 
 	(*residual per block on a grid around its mean start field, relative to the median energy*)
 	eNorm = Median[energy];
+	(*search over +-1.25 fs, at most half the alias period 1/dTE, in steps of 5 Hz*)
 	width = Min[1.25 fs, 0.5 / Min[Differences[echos]]];
 	grid = Range[-width, width, 5.];
 	res = Transpose[terms] Exp[2. Pi I Outer[Times, bfield, taus]];
 	res = (c0 + 2 Re[res . Exp[2. Pi I Outer[Times, taus, grid]]]) / eNorm;
 
-	(*two candidate fields per block, sorted in a low and high field which makes the problem submodular*)
+	(*two candidate fields per block at least fs/2 apart, sorted in a low and high field which makes the problem submodular*)
 	{fLow, rLow, fHigh, rHigh} = Transpose[GraphCutCandidatesC[res, grid, 0.5 fs]];
 	{fLow, fHigh} = {fLow + bfield, fHigh + bfield};
 	swap = UnitStep[fLow - fHigh];
@@ -597,6 +634,7 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 	{gLow, gHigh, gEnergy, unary} = toGrid /@ {fLow, fHigh, energy / eNorm, rHigh - rLow};
 	ids = Round@toGrid[N@Range[nBlock]];
 	edges = {};
+	pad = ConstantArray[{0, 0}, 3];
 
 	(*smoothness costs between neighbouring blocks p and q in z, y and x*)
 	Do[
@@ -612,7 +650,8 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 
 		(*pairwise edge weight and the rest moved to the unary costs*)
 		pair = Ramp[(cLH + cHL - cLL - cHH) / 2];
-		unary = AddEdgeParts[unary, {cHL - cLL - pair, cLH - cLL - pair}, ax];
+		unary += ArrayPad[cHL - cLL - pair, ReplacePart[pad, ax -> {0, 1}]];
+		unary += ArrayPad[cLH - cLL - pair, ReplacePart[pad, ax -> {1, 0}]];
 		edges = Join[edges, Pick[
 			Transpose[Append[Flatten /@ EdgeParts[ids, ax], Flatten[pair]]],
 			Unitize[Flatten[pair]], 1
@@ -638,6 +677,7 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 
 	(*minimum cut, the source side is what the source still reaches in the residual graph*)
 	flow = SparseArray[dirEdges -> caps, {nBlock + 2, nBlock + 2}] - flow + Transpose[flow];
+	(*edges that still have capacity, above rounding noise*)
 	flow = AdjacencyGraph[Range[nBlock + 2], UnitStep[flow - 10.^-9], DirectedEdges -> True];
 	srcSide = VertexOutComponent[flow, src];
 
@@ -650,17 +690,14 @@ GraphCutField[comp_, b0_, msk_, amat_, echos_, fs_, ds_] := Block[{
 	useHigh -= UnitStep[Abs[bfield - fLow] - Abs[bfield - fHigh]];
 	b0s = b0 + msk toGrid[useHigh (fHigh - fLow)][[All, Ceiling[Range[ny] / ds], Ceiling[Range[nx] / ds]]];
 
-	(*fat fraction at the block field, the block minimum is biased in water but the start field is biased in fat*)
-	amp = Table[Abs[PseudoInverse[amat] . (comp[[All, z]] Exp[-2. Pi I Outer[Times, echos, cand[[z]]]])], {z, nz}];
+	(*fat fraction at the block field*)
+	amp = Table[Abs[ainv . (comp[[All, z]] Exp[-2. Pi I Outer[Times, echos, cand[[z]]]])], {z, nz}];
 	ffc = DivideNoZero[amp[[All, 2]], amp[[All, 1]] + amp[[All, 2]]];
 
 	(*water keeps the start field unless it is more than fs/8 from the block field, fat takes the block field*)
 	ffc = 1 - (1 - ffc) (1 - Clip[8 Abs[cand - b0s] / fs - 1, {0., 1.}]);
 	b0s + ffc (cand - b0s)
 ]
-
-
-PairTerms[sig_, qmat_, pairs_] := qmat . (Conjugate[sig[[pairs[[All, 1]]]]] sig[[pairs[[All, 2]]]])
 
 
 BlockSum[dat_, ds_] := Block[{sumY, sumX},
@@ -674,37 +711,8 @@ BlockSum[dat_, ds_] := Block[{sumY, sumX},
 ]
 
 
-EdgeParts[arr_, 1] := {arr[[;; -2]], arr[[2 ;;]]}
-
-EdgeParts[arr_, 2] := {arr[[All, ;; -2]], arr[[All, 2 ;;]]}
-
-EdgeParts[arr_, 3] := {arr[[All, All, ;; -2]], arr[[All, All, 2 ;;]]}
-
-
-ToBlockGrid[vals_, sel_, dims_] := Block[{out},
-	(*values on the block grid, zero outside the masked blocks*)
-	out = ConstantArray[0., Times @@ dims];
-	out[[sel]] = vals;
-	ArrayReshape[out, dims]
-]
-
-
-AddEdgeParts[vals_, {valP_, valQ_}, ax_] := Block[{out},
-	(*add the edge terms to both blocks of each neighbour pair along axis ax*)
-	out = vals;
-	Switch[ax,
-		1,
-		out[[;; -2]] += valP;
-		out[[2 ;;]] += valQ,
-		2,
-		out[[All, ;; -2]] += valP;
-		out[[All, 2 ;;]] += valQ,
-		3,
-		out[[All, All, ;; -2]] += valP;
-		out[[All, All, 2 ;;]] += valQ
-	];
-	out
-]
+(*the two blocks of each neighbour pair along axis ax*)
+EdgeParts[arr_, ax_] := With[{a = Sequence @@ ConstantArray[All, ax - 1]}, {arr[[a, ;; -2]], arr[[a, 2 ;;]]}]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -828,7 +836,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		mon, freqs, amps, eta, maxItt, thresh, filti, filto, filtFunc, n, mout, con, sig,
 		t1c, tr, fa, t1f, t1m, sf, sw, ne, vp, v1, sel, fitSel, r2, phi, par,
 		matA, matAc, matAi, vec, matC, complex, mask, max, scale, zero, ipi, masks, ph,
-		result, itt, res, fraction, signal, iop, fitphase, pcor, fixb, nt, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo
+		result, itt, res, fraction, signal, iop, fitphase, pcor, fixb, xm, nt, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo
 	},
 
 
@@ -841,7 +849,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 	(*Peterson et.al.10.1002/mrm.24657 - bipolar*)
 	(*Chebrolu et.al. 10.1002/mrm.22300 - two t2* species*)
 	(*Peterson et. al. 10.1002/MRM.24297 - fatty acid composition*)
-	(*Byder et.al. 10.1016/j.mri.2011.07.004 - a matrix with bonds*)
+	(*Bydder et al. 10.1016/j.mri.2011.07.004 - a matrix with bonds*)
 	(*Hamilton et al. 10.1002/nbm.1622 - model cl db idb*)
 
 	(*---- all the options and bookkeeping for what is needed ----*)
@@ -887,7 +895,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 	ipi = Total[sel[[;;4]]];
 	sel = Flatten[Position[sel, 1]];
 
-	(*with complex amplitudes the initial phase is part of the amplitudes, it is not fitted but derived after the fit*)
+	(*with complex amplitudes the initial phase is derived after the fit*)
 	fitSel = If[con, sel, DeleteCases[sel, 4]];
 
 	(* define the timing for the selected phases  {r2, b0, bp, init, bpt}, for the fit and the final output *)
@@ -906,6 +914,11 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 	If[ArrayDepth[complex] === 4, complex = Transpose[complex]];
 	mask = Closing[UnitStep[Abs[First@complex] - thresh], 1] Unitize[Total[Abs[complex]]];
 	max = 2 Max[Abs[complex]];
+	(*no signal gives a zero output*)
+	If[max == 0,
+		Message[DixonReconstruct::empty];
+		max = 1.
+	];
 	scale = 1000. / max;
 	zero = 0. Re[First@complex];
 
@@ -933,7 +946,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 	If[mon, PrintTemporary["Performing dixon iDEAL reconstruction"]];
 	par = OptionValue[Parallelize];
 
-	(*real amplitudes need accurate start values, use the more robust fit with complex amplitudes as start*)
+	(*with real amplitudes, start values from a fit with complex amplitudes*)
 	If[con,
 		result = DixonFit[complex, phi, mask, vec, matAc, DeleteCases[sel, 4], {eta, maxItt}, par];
 		phi = RotateDimensionsRight[phi];
@@ -944,8 +957,10 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 
 	(*the echo phase correction needs 2 echoes more than the fitted echo time terms, else it is skipped*)
 	{pcor, fixb} = OptionValue[{DixonPhaseCorrection, DixonFixBonds}];
+	If[!BooleanQ[pcor], Message[DixonReconstruct::opt, DixonPhaseCorrection, pcor]];
 	pcor = pcor === True;
-	nt = Length[Union[{4}, Intersection[sel, {2, 3, 5}]]] + 2;
+	xm = Transpose[vec[[Union[{4}, Intersection[sel, {2, 3, 5}]]]]];
+	nt = Length[First@xm] + 2;
 	extra = <||>;
 	If[pcor && ne < nt,
 		Message[DixonReconstruct::pcor, ne, nt];
@@ -962,7 +977,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		ff = DixonFatFraction[DixonSignalPD[DixonComplexSignal[result[[1 ;; n]], con], amps, mout]];
 		b0 = If[MemberQ[fitSel, 2], result[[n + 2 + Position[fitSel, 2][[1, 1]]]], zero];
 		fat = If[StringQ[OptionValue[DixonAmplitudes]], GenerateAmps["Fixed"][[1, 2]], amps[[2]]];
-		{pmap, pinfo} = DixonPhaseMap[complex, {echo, vec, sel}, {fat, sig}, {ff, b0, mask}, OptionValue[DixonGeometry]];
+		{pmap, pinfo} = DixonPhaseMap[complex, {echo, xm}, {fat, sig}, {ff, b0, mask}, OptionValue[DixonGeometry]];
 
 		(*correct the data and continue the fit from the short fit maps*)
 		complex = complex Exp[-I pmap];
@@ -1086,17 +1101,16 @@ DixonSignalPD[signal_, amps_, mout_] := Block[{sigo, ls, fF},
 (*DixonPhaseMap*)
 
 
-DixonPhaseMap[complex_, {echo_, vec_, sel_}, {fat_, sig_}, {ff_, b0_, mask_}, geo_] := Block[{
-		ne, xm, proj, pos, fp, mod, dat, res, wgt, dim, typ, coef, all, pmap
+DixonPhaseMap[complex_, {echo_, xm_}, {fat_, sig_}, {ff_, b0_, mask_}, geo_] := Block[{
+		ne, proj, pos, fp, mod, dat, res, wgt, dim, typ, coef, all, pmap
 	},
 	(*unmodelled echo phase errors 10.1002/mrm.23044, 10.1002/mrm.26485, 10.1002/jmri.22111 and 10.1002/mrm.24657*)
 	(*smooth eddy current fields of the gradient system 10.3389/fphy.2023.1124980 and 10.1002/mrm.27557*)
-	(*echo time model of the fitted phases and the offset*)
+	(*projection off the echo time model of the fitted phases and the offset*)
 	ne = Length[echo];
-	xm = Transpose[vec[[Union[{4}, Intersection[sel, {2, 3, 5}]]]]];
 	proj = IdentityMatrix[ne] - xm . PseudoInverse[xm];
 
-	(*low fat voxels with enough signal, at least 20 per parameter*)
+	(*low fat voxels with enough signal, at least 240*)
 	pos = Position[DixonSignalMask[Abs[complex[[All, All, All, 1]]], mask] UnitStep[0.3 - ff] UnitStep[ff + 0.1], 1];
 	If[Length[pos] < 240,
 		Return[{0., <|"Corrected" -> False, "Reason" -> "too few low fat voxels", "Voxels" -> Length[pos]|>}, Block]
@@ -1118,15 +1132,15 @@ DixonPhaseMap[complex_, {echo_, vec_, sel_}, {fat_, sig_}, {ff_, b0_, mask_}, ge
 
 	(*one quadratic field over the mask, a weighted least squares fit per echo*)
 	dim = Dimensions[mask];
-	typ = DixonGeometryType[geo];
-	coef = LeastSquares[wgt DixonSpatialBasis[pos, dim, geo, typ], wgt res];
+	coef = LeastSquares[wgt DixonSpatialBasis[pos, dim, geo], wgt res];
 
 	(*the field on all mask voxels, filled by linear index*)
 	all = SparseArray[Unitize[mask]]["NonzeroPositions"];
 	pmap = ConstantArray[0., {Times @@ dim, ne}];
-	pmap[[(all - 1) . {dim[[2]] dim[[3]], dim[[3]], 1} + 1]] = DixonSpatialBasis[all, dim, geo, typ] . coef;
+	pmap[[(all - 1) . {dim[[2]] dim[[3]], dim[[3]], 1} + 1]] = DixonSpatialBasis[all, dim, geo] . coef;
 
 	(*map as {z, y, x, echo} and the fit settings*)
+	typ = DixonGeometryType[geo];
 	{ArrayReshape[pmap, Append[dim, ne]], <|
 		"Corrected" -> True,
 		"Voxels" -> Length[pos],
@@ -1152,13 +1166,13 @@ DixonGeometryType[geo_] := Which[
 
 
 (*quadratic basis {n, 10} of the voxel positions {z, y, x}: 1, x, y, z, x^2, y^2, z^2, xy, xz, yz*)
-DixonSpatialBasis[pts_, dim_, geo_, typ_] := Block[{cen, g, x, y, z},
+DixonSpatialBasis[pts_, dim_, geo_] := Block[{cen, g, x, y, z},
 	(*positions from the image centre as {z, y, x} rows*)
 	cen = (dim + 1) / 2.;
 	g = Transpose[N[pts]] - cen;
 
 	(*scanner {x, y, z} with feet-head from the stack centre, else image {x, y, z} in mm or voxels, in units of 100*)
-	{x, y, z} = Switch[typ,
+	{x, y, z} = Switch[DixonGeometryType[geo],
 		"Scanner", geo[[1 ;; 3, 1 ;; 3]] . g + Append[geo[[1 ;; 2]] . Append[cen, 1.], 0.],
 		"Millimeter", Reverse[geo g],
 		"Voxel", Reverse[g]
@@ -1233,11 +1247,14 @@ DixonAmpComplex[amps_, sig_, echo_] := (Total /@ (amps Exp[sig #])) & /@ echo
 
 
 (*voxels in the mask with a signal above 10% of the 98% quantile*)
-DixonSignalMask[mag_, mask_] := Block[{msk},
+DixonSignalMask[mag_, mask_] := Block[{magN, msk, vals},
+	(*a non numeric voxel counts as no signal, a packed array has none*)
+	magN = If[Developer`PackedArrayQ[mag], mag, Replace[mag, Except[_?NumericQ] -> 0., {ArrayDepth[mag]}]];
 	msk = Unitize[mask];
-	If[Total[Flatten[msk]] === 0,
+	vals = Pick[Flatten[magN], Flatten[msk], 1];
+	If[Total[msk, -1] === 0,
 		msk,
-		msk UnitStep[mag - 0.1 Quantile[Pick[Flatten[mag], Flatten[msk], 1], 0.98]]
+		msk UnitStep[magN - 0.1 Quantile[vals, 0.98]]
 	]
 ]
 
@@ -1606,7 +1623,7 @@ SyntaxInformation[Unwrap] = {"ArgumentsPattern" -> {_, OptionsPattern[]}};
 Unwrap[dat_,OptionsPattern[]]:= Block[{data, undim, out, mon, thresh, len},
 	(* Phase unwrapping algorithm based on *)
 	(*M.A. Herraez et al 2002 - 2D phase unwrapping using noncontinuous path -  DOI: 10.1364/ao.41.007437*)
-	(*Abdul-Rahman 2007. - 3D phase unwrapping usiong noncontinuous path- DOI: 10.1364/AO.46.006623*)
+	(*H.S. Abdul-Rahman et al 2007 - 3D phase unwrapping using a best-path algorithm - DOI: 10.1364/ao.46.006623*)
 
 	(*get options*)
 	undim = OptionValue[UnwrapDimension];

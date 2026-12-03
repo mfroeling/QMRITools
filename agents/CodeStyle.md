@@ -159,7 +159,7 @@ EndPackage[]
   so the cases sit together and share their setup. Do not write one overload per literal string.
 - **`Switch` on string option values** for mutually exclusive dispatch. Use `Which` for condition chains. When a new
   variant shares behaviour with several existing cases, **convert to independent `MemberQ`-gated `If`s** so the
-  bodies are reused. The precedent is `Dixon-A` in `MuscleBidsProcessI`:
+  bodies are reused. The precedent is `Dixon-A` in `BidsProcessDixon`:
 
   ```wolfram
   If[MemberQ[{"Dixon-S", "Dixon-P", "Dixon-A"}, met], (*branch 1*) ...];
@@ -184,6 +184,9 @@ EndPackage[]
 - When a nested `With` exists only to share one computed value, promote that value to a **function parameter**
   instead (`OneCycleSchedule[br_, rounds_, itt_]`).
 - Prefer `f[#] & /@ Range[n]` over `Table[With[{qi = i}, f[qi]], {i, n}]` when `f` is not HoldAll.
+- A package that calls a private helper of another package uses its full context, and the call gets a row in the
+  couplings table of MuscleBidsCodeMap.md (or the guide of the calling package). Make the helper public instead when
+  users need it.
 - Private symbols are not on `$ContextPath` outside the package. In test scripts use the full context,
   `` QMRITools`SegmentationTools`Private`SetMXenvironment `` or `ToExpression["QMRITools`MuscleBidsTools`Private`" <> "SubNameToBids"]`.
 
@@ -247,7 +250,8 @@ F[x_] := ...
 - Much validation is implicit: a pattern test fails to match and the call stays unevaluated. **Do not add broad
   defensive checks.**
 - Pipeline code logs and skips (`AddToLog[...]; Return[]`) instead of throwing, so one bad subject does not stop a
-  batch.
+  batch. When the data itself is refused it also writes `Check -> "error"`, so the report shows it as an error and the
+  next run tries again. Missing inputs (an earlier step did not run) only log.
 - `Quiet@` is used around known-noisy calls (`Quiet[CreateDirectory[...]]`, `Quiet@GetConfig`). Do not spread it
   further.
 
@@ -288,10 +292,10 @@ F[x_] := ...
 - Pretraining (`AugmentMask`): `input = data(1-mask) + fill·mask`, `target = data·mask` (not dilated, which was
   tried and reverted); the `MakeBlockMask` `2*RandomReal[{0.1,0.5}]` factor; `FreezeEncoderDepth` is a contiguous
   cutoff.
-- `FindActC` / `MeanThresh` (FasciculationTools.wl): zero samples (no data, e.g. out of FOV after registration) are
+- `FindActC` (FasciculationTools.wl): zero samples (no data, e.g. out of FOV after registration) are
   excluded from the statistics and never flagged. Before this, a zero always fell below the threshold and counted as
-  an activation (279 of 2137 fasciculation voxels on one stack). A negative final threshold (and `Ramp` in
-  `MeanThresh`) is only safe because of that exclusion.
+  an activation (279 of 2137 fasciculation voxels on one stack). A negative final threshold (and `Ramp` on the
+  shown thresholds) is only safe because of that exclusion.
 - `FindActC` is the published algorithm (Heskamp et al., Physiol Rep 2025, QMRITools <= 4.3.6): inside the loop the
   SD comes from the samples above `fr` x mean only, with a 0.1 floor, and the final threshold uses the SD of the
   non-active samples without a floor. Computing the SD on the non-active samples inside the loop (4.5.3-5.3.0) looks

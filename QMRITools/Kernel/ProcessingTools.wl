@@ -80,14 +80,17 @@ JoinSets::usage =
 "JoinSets[{dat1, dat2, ...}, over] joins dat1, dat2, ... with over slices overlap.
 JoinSets[{dat1, dat2, ...},{over1, over2, ...}] joins dat1 and dat2 with over1 slices overlap, Joins dat2 and dat3 with over2 slices overlap and so on.
 JoinSets[{dat1, dat2, ...},{{over, drop1, drop2}, ...}] joins dat1, dat2 with over slices overlap and drops drop1 slices for dat1 and drop2 from drop 2.
-The dropped slices are taken from the side where the two sets overlap. Overlaps and {over, drop1, drop2} can be mixed, one per pair of sets.
+The dropped slices are taken from the side where the two sets overlap, so the sets must overlap by over + drop1 + drop2 slices.
+Overlaps and {over, drop1, drop2} can be mixed, one per pair of sets.
+With the default ReverseData -> True every set is reversed before joining; for sets in their natural slice order use ReverseData -> False.
 
 DOI: 10.1148/radiol.14140702."
 
 SplitSets::usage = 
 "SplitSets[data, Nsets, Nover] splits the data in Nsets with Nover slices overlap.
 SplitSets[data, {n1, n2, ...}, {over1, over2, ...}] splits the data in sets of n1, n2, ... slices with over1 slices overlap between set 1 and 2 and so on.
-Nover can also be a list of overlaps with Nsets. It is the inverse of JoinSets with the same overlap and ReverseSets."
+Nover can also be a list of overlaps with Nsets. It is the inverse of JoinSets with the same overlap, ReverseSets and ReverseData.
+The drop form of JoinSets can not be inverted. When the sets do not cover the data the last set takes the remaining slices, with a message."
 
 CorrectJoinSetMotion::usage =
 "CorrectJoinSetMotion[[{dat1, dat2, ...}, vox, over] motion corrects multiple sets with overlap. Over is the number of slices overlap between stes, or a list with one overlap per pair of sets. A Translation registration is performed."
@@ -308,9 +311,11 @@ ParameterFit::data = "Not enough data in the ROI to perform the fit, at least 11
 
 GetMaskData::tresh = "The dimensions of the data and the mask must be the same, dataset: `1`, mask: `2`."
 
-JoinSets::over = "Error: The overlap must be a number or a list which gives the overlap and how many slice must be dropped. Not: `1`."
+JoinSets::over = "Error: The overlap must be a number, a list with one overlap per pair of sets, or {over, drop1, drop2} per pair. Not: `1`."
 
 JoinSets::motion = "Motion correction is only possible for 3D volumes, MotionCorrectSets is ignored."
+
+SplitSets::cover = "The sets cover `1` slices but the data has `2` slices, the last set is adjusted."
 
 Hist::size = "Length of data (`1`)must be the same as the length of the range (`2`) and labels (`3`)."
 
@@ -1120,7 +1125,6 @@ JoinSets[data: {_?ArrayQ ..}, over_, vox_, OptionsPattern[]] := Block[{
 		NormalizeSets, NormalizeOverlap, MonitorCalc, ReverseSets, ReverseData, JoinSetSplit}];
 
 	normover = If[normalize, normover, False];
-	depth = ArrayDepth[data];
 	depth = 1 + ArrayDepth@First@data;
 
 	(*overlap and dropped slices per pair of sets as {over, drop1, drop2}*)
@@ -1142,7 +1146,8 @@ JoinSets[data: {_?ArrayQ ..}, over_, vox_, OptionsPattern[]] := Block[{
 	dat = JoinSetsDrop[dat, overs, reverseD];
 	overlap = If[IntegerQ[over], over, overs[[All, 1]]];
 
-	If[MatchQ[overlap, 0 | {0 ..}],
+	(*without overlap and padding the sets are only stacked*)
+	If[pad === 0 && MatchQ[overlap, 0 | {0 ..}],
 		(*reverse the order of the slices if needed*)
 		dat = If[reverseD, Reverse[dat, 2], dat];
 		dat = Flatten[dat, 1];
@@ -1412,6 +1417,15 @@ SplitSets[data_, sets_, overlap_, OptionsPattern[]] := Module[{lengthSet, sels, 
 	(*walk the sets in the joined order*)
 	{over, lens} = If[OptionValue[ReverseSets], Reverse /@ {over, lens}, {over, lens}];
 	starts = FoldList[#1 + #2[[1]] - #2[[2]] &, 1, Transpose[{Most[lens], over}]];
+
+	(*the last set takes the remaining slices*)
+	end = Last[starts] + Last[lens] - 1;
+	If[end =!= Length[dat],
+		Message[SplitSets::cover, end, Length[dat]];
+		lens[[-1]] = Length[dat] - Last[starts] + 1
+	];
+	If[Last[lens] < 1, Return[$Failed]];
+
 	sels = Table[
 		start = starts[[i]];
 		end = start + lens[[i]] - 1;

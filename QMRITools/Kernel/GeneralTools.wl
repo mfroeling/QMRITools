@@ -465,6 +465,13 @@ OpenQMRIToolsLocation[] := SystemOpen[First[PacletFind["QMRITools"]]["Location"]
 SetDemoDirectory[] := SetDirectory[FileNameJoin[{DirectoryName[GetAssetLocation["DemoData"]], "DemoData"}]];
 
 
+(*context to load in a new kernel, the dev paclet when QMRITools runs from a workspace clone*)
+PackageLoadContext[] := Block[{pac},
+	pac = PacletFind["QMRITools"];
+	If[pac =!= {} && StringContainsQ[First[pac]["Location"], "workspace"], "QMRIToolsDev`", "QMRITools`"]
+]
+
+
 (* ::Subsection::Closed:: *)
 (*ParseCommandLine*)
 

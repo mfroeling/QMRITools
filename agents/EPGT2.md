@@ -10,7 +10,7 @@ about L440–L1340) and the slice profile functions in [SimulationTools.wl](../Q
   matches.
 - Index of all agent docs: [AGENTS.md](../AGENTS.md). House style: [CodeStyle.md](CodeStyle.md). Units:
   [DataConventions.md](DataConventions.md). The main consumer is the BIDS pipeline: [MuscleBidsTools.md](MuscleBidsTools.md)
-  (`MuscleBidsProcessI`, method `EPGT2`).
+  (`BidsProcessMese` in `MuscleBidsProcessI`, method `EPGT2`).
 - Method background:
   - Weigel, JMRI 2015, 10.1002/jmri.24619 (EPG formalism, used by `EPGSignal`).
   - Marty et al., NMR Biomed 2016, 10.1002/nbm.3459 (dictionary fit of water T2, B1 and fat).
@@ -18,7 +18,7 @@ about L440–L1340) and the slice profile functions in [SimulationTools.wl](../Q
     calibration methods A, B, C). The current code follows this paper (§3, §6).
   - Lebel & Wilman, MRM 2010, 10.1002/mrm.22487 and Prasloski et al., MRM 2012, 10.1002/mrm.23157 (stimulated
     echo compensation with slice profiles, from brain relaxometry).
-  - Azzabou et al., JMRI 2015, 10.1002/jmri.24613 (tri-exponential fit, `TriExponentialT2Fit`).
+  - Azzabou et al., JMRI 2014, 10.1002/jmri.24613 (tri-exponential fit, `TriExponentialT2Fit`).
 
 ---
 

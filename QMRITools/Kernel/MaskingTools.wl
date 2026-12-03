@@ -231,9 +231,9 @@ NormDatC = Compile[{{dat, _Real, 3}}, Block[{fl, min, max, bins, cdf, n, tot},
 
 (*normalization towards median of given value*)
 NormDat[dat_, mn_] := ToPackedArray[100. Which[
-	mn===0., dat / MedianNoZero[Flatten@dat],
-	ListQ[mn], Transpose[Transpose[dat] / mn],
-	True, dat / mn]
+	mn===0., DivideNoZero[dat, MedianNoZero[Flatten@dat]],
+	ListQ[mn], Transpose[DivideNoZero[Transpose[dat], mn]],
+	True, DivideNoZero[dat, mn]]
 ]
 
 

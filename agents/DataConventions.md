@@ -60,26 +60,34 @@ options.
   for sagittal/coronal data the x test looks at a near-zero element. **Do not change it**: existing arrays and trained
   networks depend on it. dcm2niix can store the same orientation differently (TUD 2026: 3D Dixon srow_x +1.5, 2D DTI
   −3, same `ImageOrientationPatient`). The x test brings both to the same internal orientation, checked on real data.
-- **Export** (`ArrangeData`) reverses x and y and writes positive srows, so import → export → import gives the same
-  array.
+- **Export** (`ArrangeData`) reverses x and y. The default header has positive srows, so import → export → import gives
+  the same array. With `NiiOffset -> aff` this holds for an `aff` that came from an import (see below for others).
 - **Geometry**: `ImportNii[f, NiiMethod -> "geometry"]` gives `{data, vox, aff}`. `aff` is the 4×4 affine from the
   internal index `{k, j, i}` (1-based, `{z, y, x}`, time excluded for 4D) to scanner mm (RAS). It's taken from the sform,
   falling back to the qform. `None` for a file without geometry, which includes the default QMRITools header.
-  `ExportNii[..., NiiOffset -> aff]` writes it back: sform, qform, qfac from the determinant. Private helpers in
-  NiftiTools: `GeometryShift[aff, {dk, dj, di}]` (crop with a positive shift, pad with a negative one),
-  `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
-  summary for json), `NiiFileAffine[file]` (the same `aff` from the header only, any extension, `.gz` fallback,
-  `None` on a failed read; used by the BIDS pipeline, MuscleBidsTools.md §6.2), `NiiFileGeometry[file]` (`{aff, {z, y,
-  x} size}` from the same header read). `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
+  `ExportNii[..., NiiOffset -> aff]` writes it back: sform, qform, qfac from the determinant. Public helpers in
+  NiftiTools (from 5.6.0): `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
+  summary for json; its `Origin` is the centre of voxel (1, 1, 1), not the edge of the field of view), `NiiFileGeometry[file]` (`{aff, {z, y, x} size}` from the
+  header only, any extension, `.gz` fallback, `{None, None}` on a failed read; used by the BIDS pipeline,
+  MuscleBidsTools.md §6.2). `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
   `ReverseSets -> True` and stacks sorted along their slice direction, index 1 of the joined volume is slice 1 of the
-  lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §6.4). An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
-  x-mirrored, but with an `aff` that still describes it correctly.
+  lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §6.4). `PadOverlap -> p`
+  means every set carries `p` extra slices at both ends (`SplitSets` adds them, `CorrectJoinSetMotion` too):
+  `JoinSets` uses `overlap + 2p` per pair, also for zero overlaps, and cuts `p` slices at the outer ends. An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
+  x-mirrored, but with an `aff` that still describes it correctly. `ExportNii` gives `ExportNii::mirror` for such an
+  `aff` (`aff[[1, 3]] > 0`). Mirroring on export can not prevent it: the importer always gives the array x along world −x.
+- The geometry is taken as mm: `xyzt_units` is not read (neither is it for the voxel size). A file with only a qform
+  is rebuilt from the float32 quaternion, which is exact to about 1e-3 mm near 180° rotations (a limit of the format).
+  Its x flip still follows `sRowx`, the unused s-form values left by the writer; the affine matches the array, but the
+  array orientation is arbitrary. `ImportNii` gives `ImportNii::qform` for such a file. dcm2niix and QMRITools always
+  write both forms, so the flip rule is kept (it must not change, see above).
 - **Default header** (no `NiiOffset`): identity rotation, translation +n/2·vox mm in both forms. That's not centred:
   voxel 0 sits at +n/2·vox. From 4.10.2 to 5.5.0 the sform translation was written in voxels (n/2) while the qform
   had mm, so viewers misplace those files when vox ≠ 1. Fixed after 5.5.0. No QMRITools reader uses the default
   offsets, so the arrays never depended on them.
-- Known, left as is: `NiiVersion` is ignored by `ExportNiiDefault` (`OptionsPattern` instead of `OptionValue`), and
-  NIfTI-2 export would fail on its header keys; the user-header check in `MakeNiiHeader`
+- Export is NIfTI-1 only: `ExportNiiDefault` sets the version to 1 (decided 2026-12-03, no need for NIfTI-2 export).
+  The NIfTI-2 branches in `MakeNiiHeader` and the private `NiiVersion` import-converter option are kept but unused; NIfTI-2
+  export would also need its header keys fixed. The user-header check in `MakeNiiHeader`
   (`Length[header] === 44 | ...`) is not a valid test. NIfTI-2 *import* works (fixed after 5.5.0).
 
 ## 4. Diffusion
@@ -121,8 +129,10 @@ options.
   the amplitude phases already carry it. The `phi0` output is the phase of W+F at TE = 0. With real amplitudes
   (`DixonConstrainPhase -> True`) `DixonReconstruct` first fits complex amplitudes and uses that fit as the start.
 - `DixonPhase` measures B0 from a pair of in-phase echoes, so B0 is only known modulo 1/dt (500 Hz for the motion
-  protocol, echoes 2 and 4). Per connected object it picks the alias whose water-fat model residual is lowest; a wrong
-  alias is a water-fat swap. Local swaps inside one object (e.g. the end slices of a calf stack) are not resolved.
+  protocol, echoes 2 and 4). `SelectAlias` aligns every connected object to the largest one and picks one global alias
+  from the water-fat model residual summed over all objects; a wrong alias is a water-fat swap. Local swaps inside an
+  object (e.g. the end slices of a calf stack) are handled by the graph cut (`DixonGraphCut`, default block size 3), see
+  DixonTools.md.
 - `DixonToPercent` uses magnitude discrimination (Liu, 10.1002/mrm.21301) in both modes: the minor component is
   `1 - major/|W+F|`, so noise can make it slightly negative. `clip` only sets the range (`{0,1}` or `{-0.1,1.1}`).
   For ROI means keep the negatives (`DixonClipFraction -> False`); clipping at 0 biases low fractions upward.

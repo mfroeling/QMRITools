@@ -293,6 +293,17 @@ bidsTypes = <|
 
 bidsClass = {"Volume", "Volumes", "Stacks", "Repetitions", "Chunks", "Acquisitions", "Mixed"};
 
+(*file name part per class, Stacks is the old name of Chunks*)
+(*to do: Mixed is a mix of Chunks and Volumes and has no file name part yet*)
+bidsClassKey = <|
+	"Volume" -> "vol",
+	"Volumes" -> "vol",
+	"Stacks" -> "stk",
+	"Chunks" -> "chunk",
+	"Repetitions" -> "rep",
+	"Acquisitions" -> "acq"
+|>;
+
 
 (* ::Subsubsection::Closed:: *)
 (*Helper Functions*)
@@ -338,16 +349,23 @@ BidsString[parts_, val_?StringQ] := Block[{str},
 (*GetClassName*)
 
 
-GetClassName[class_, nameIn_] := Switch[class,
-	"Volume"|"Volumes"|"Stacks"|"Repetitions"|"Acquisitions"|"Chunks",
-	Switch[class, 
-		"Volume"|"Volumes", "vol",
-		"Stacks", "stk",
-		"Chunks", "chunk", 
-		"Repetitions", "rep", 
-		"Acquisitions", "acq"
-	] -> StringStrip[nameIn]
-]
+GetClassName[class_, nameIn_] := If[KeyExistsQ[bidsClassKey, class], bidsClassKey[class] -> StringStrip[nameIn], Null]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsKeyName*)
+
+
+(*file name part of the dataset key, stk for the old Stacks class*)
+BidsKeyName[class_] := If[class === "Stacks", "stk", "chunk"]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsStackLabel*)
+
+
+(*stack label of a file, the base name when it has none*)
+BidsStackLabel[file_] := First[Lookup[PartitionBidsName[FileBaseName[ConvertExtension[file, ".nii"]]], {"stk", "chunk"}, Nothing], FileBaseName[file]]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -769,6 +787,10 @@ MergeConfig[assoc_?AssociationQ, replace_?AssociationQ] := Merge[{assoc, replace
 ]
 
 
+(*the datasets of a subject, a custom config only changes the datasets of the main config*)
+BidsSubjectDatasets[main_, custom_] := MergeConfig[main, KeyTake[custom, Keys[main]]]
+
+
 (* ::Subsubsection::Closed:: *)
 (*BuildBidsNameFromConfig*)
 
@@ -781,7 +803,7 @@ BuildBidsNameFromConfig[{fol_, parts_}, datType_, con_] := Block[{key, movStacks
 	If[con ==="",
 		(*If no contrast generate generic output file name*)
 		key = If[!datType["HasDuplicate"], Nothing,
-			If[datType["Class"] === "Stacks", "stk", "chunk"] -> StringStrip@datType["Key"]];
+			BidsKeyName[datType["Class"]] -> StringStrip@datType["Key"]];
 		GenerateBidsFileName[fol, <|
 			parts, key, "type" -> datType["Type"], "suf" -> datType["Suffix"]
 		|>],
@@ -814,11 +836,7 @@ BuildBidsNameFromConfig[{folOut_, folIn_, parts_}, {datType_, all_}, tar_?ListQ]
 
 	(*make correct output key, quits if key is needed but not present*)
 	keyOut = If[!datType["HasDuplicate"], Nothing,
-		Switch[datType["Class"],
-			"Stacks", "stk", 
-			(*"Volume", "vol",*)
-			_, "chunk"
-		] -> StringStrip@key];
+		BidsKeyName[datType["Class"]] -> StringStrip@key];
 
 	(*If folder in is not specified only the output file is needed*)
 	If[folIn === "", Return[GenerateBidsFileName[folOut, 
@@ -1149,7 +1167,7 @@ BidsSubjectList[dir_, subs_] := Block[{config, root, dis},
 	
 	(*per subject folder the merged datasets*)
 	{config, {#, Last@PartitionBidsFolderName[#],
-		dis = Quiet@CheckDataDescription[MergeConfig[Lookup[config, "datasets", <||>], Last@CheckConfig[#]], "MuscleBidsProcess"];
+		dis = Quiet@CheckDataDescription[BidsSubjectDatasets[Lookup[config, "datasets", <||>], Last@CheckConfig[#]], "MuscleBidsProcess"];
 		If[ListQ[dis], Select[dis, !KeyExistsQ[#, $Failed]&], {}]
 	}& /@ FilterBidsSubjects[SelectBids[BidsFolder[config, root, "rawData"], "ses"], subs]}
 ]
@@ -1358,7 +1376,7 @@ BidsCustomRow[datasets_, path_, val_] := Block[{dat, study},
 	dat = First[path];
 	study = Fold[If[AssociationQ[#1] && KeyExistsQ[#1, #2], #1[#2], Missing[]]&, datasets, path];
 	{
-		If[KeyExistsQ[datasets, dat], dat, dat<>" (not in config)"],
+		If[KeyExistsQ[datasets, dat], dat, dat<>" (not in config, ignored)"],
 		StringRiffle[Rest[path], "."],
 		If[MissingQ[study], "", BidsCustomText[study]],
 		BidsCustomText[val]
@@ -1553,7 +1571,7 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 				Pane[Column[FileNameTake /@ del], ImageSize -> {UpTo[600], UpTo[300]}, Scrollbars -> Automatic]
 			}];
 			If[del =!= {} && ChoiceDialog[msg],
-				DeleteFile[#<>"_check.json"]& /@ del;
+				Quiet@DeleteFile[Select[(#<>"_check.json")& /@ del, FileExistsQ]];
 				stat = Join[stat, AssociationThread[del -> None]];
 				sel = Complement[sel, del];
 				upd++
@@ -1607,8 +1625,8 @@ BidsCheckFilesView[dir_, subs_, imOut_] := With[{
 						KeyValueMap[#1 -> tab[step, #2]&, GroupBy[list, First -> Rest]],
 						If[Length[Union[list[[All, 1]]]] > 1, {"All" -> tab[step, list[[All, 2;;]]]}, {}]
 					],
-						Dynamic[Lookup[sub, step, 1], (sub = Append[sub, step -> #])&], ControlPlacement -> Top]
-				]], checks], Dynamic[ind], ControlPlacement -> Top]
+						Dynamic[Lookup[sub, step, 1], (sub = Append[sub, step -> #])&], ControlPlacement -> Left]
+				]], checks], Dynamic[ind], ControlPlacement -> Left]
 			]
 		]
 	]
@@ -1742,7 +1760,7 @@ BidsCheckFiles[{der_, mer_, ana_}, {fol_, parts_, datDis_}, anDis_, imOut_] := B
 			typ = #["Key"];
 			partsO = If[typ === "Default",
 				parts,
-				Join[<|If[#["Analysis", "Class"] === "Stacks", "stk", "chunk"] -> StringStrip@typ|>, parts]
+				Join[<|BidsKeyName[#["Analysis", "Class"]] -> StringStrip@typ|>, parts]
 			];
 			{
 				"Analysis", If[typ === "Default", #, typ<>" "<>#], nam,
@@ -2561,12 +2579,19 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			BidsTractographyMethod -> {"Full", "Tractography", "Segmentation"},
 			BidsOutputImages -> {"All", "Quantitative", "Segmentation", "Tractography", "None"}
 		|>,
+		(*options with their own column, the others go in the last column with a label*)
+		optCols = {VersionCheck, BidsDateCheck},
+		optLab = <|
+			DeleteAfterConversion -> "Delete after conversion",
+			BidsTractographyMethod -> "Method",
+			BidsOutputImages -> "Images"
+		|>,
 		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>ToString[$ProcessID]<>"_"<>#<>".txt"}]&
 	},
 	DynamicModule[{
 		link, t0, tick, state, step, root, now, total, touched, tail, msgs, runSubs,
-		allSubs, selSubs, subjects, opt, ctrl, run, poll,
-		qTick, qRows, qHist, qNext, qStart, qLine, qMsgs
+		allSubs, selSubs, subsNow, subjects, opt, ctrl, run, poll,
+		qTick, qRows, qHist, qNext, qStart, qStop, qLine, qMsgs, qSubs, qOpt
 	},
 
 	(*no step running, no step ticked, empty queue, empty status and all subjects selected*)
@@ -2586,6 +2611,9 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	msgs = {};
 	allSubs = True;
 	selSubs = {};
+	subsNow = If[allSubs, All, selSubs]&;
+	qSubs = All;
+	qOpt = <||>;
 
 	(*subject selection, shared by the Run, Config and Check tabs*)
 	subjects = Column[{
@@ -2598,13 +2626,12 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	opt = Association[Flatten[Function[row, ({SymbolName[row[[1]]], #} -> (# /. Options[row[[1]]]))& /@ row[[3]]] /@ steps, 1]];
 
 	(*checkbox for True/False options, popup for the others*)
-	ctrl = Row[{ToString[#2], ": ",
-		If[KeyExistsQ[optVals, #2],
-			PopupMenu[Dynamic[opt[{#1, #2}]], optVals[#2]],
-			Checkbox[Dynamic[opt[{#1, #2}]]]
-		], "   "}]&;
+	ctrl = If[KeyExistsQ[optVals, #2],
+		PopupMenu[Dynamic[opt[{#1, #2}]], optVals[#2], Enabled -> Dynamic[link === None]],
+		Checkbox[Dynamic[opt[{#1, #2}]], Enabled -> Dynamic[link === None]]
+	]&;
 
-	(*start a step in a separate kernel*)
+	(*start a step in a separate kernel with the subjects and options confirmed for the queue*)
 	run = Function[row,
 		step = SymbolName[row[[1]]];
 		t0 = AbsoluteTime[];
@@ -2614,10 +2641,10 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 		msgs = {};
 		root = BidsFolder[dir, row[[2]]];
 		(*subject names of this run, the log pane skips the logs of other GUIs*)
-		runSubs = If[allSubs, All, SubNameToBids[selSubs, "Sub"][[All, "sub"]]];
-		total =If[row[[1]] === BidsDcmToNii, 0,
-			Length@FilterBidsSubjects[SelectBids[BidsFolder[dir, "rawData"], "ses"], If[allSubs, All, selSubs]]];
-		link = BidsStartStep[dir, row[[1]], Join[{ProcessSubjects -> If[allSubs, All, selSubs]}, (# -> opt[{step, #}])& /@ row[[3]]], msgFile[step]];
+		runSubs = If[qSubs === All, All, SubNameToBids[qSubs, "Sub"][[All, "sub"]]];
+		total = If[row[[1]] === BidsDcmToNii, 0,
+			Length@FilterBidsSubjects[SelectBids[BidsFolder[dir, "rawData"], "ses"], qSubs]];
+		link = BidsStartStep[dir, row[[1]], Join[{ProcessSubjects -> qSubs}, (# -> qOpt[{step, #}])& /@ row[[3]]], msgFile[step]];
 		(*no link means the kernel did not start, that ends the queue*)
 		If[Head[link] === LinkObject,
 			state = "Running"
@@ -2640,13 +2667,29 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			now = "Select subjects or tick All subjects",
 		True,
 			qNext = Select[steps, qTick[SymbolName[#[[1]]]]&];
+			qSubs = subsNow[];
+			qOpt = opt;
 			If[ChoiceDialog[Column[Prepend[
-					BidsQueueText[SymbolName[#[[1]]]& /@ steps, Keys@Select[qTick, TrueQ], opt, If[allSubs, All, selSubs]],
+					BidsQueueText[SymbolName[#[[1]]]& /@ steps, Keys@Select[qTick, TrueQ], qOpt, qSubs],
 					Style["Run these steps?", Bold]], Spacings -> 1]],
 				qHist = {};
 				qRows = Rest[qNext];
 				run[First[qNext]]
 			]
+	])&;
+
+	(*stop the running step and the queue after the confirm dialog*)
+	qStop = (If[link =!= None && ChoiceDialog["Stop "<>step<>"?"<>
+			If[qRows === {}, "", " The queued steps "<>StringRiffle[SymbolName[#[[1]]]& /@ qRows, ", "]<>" are not run."]<>
+			" The subjects that are not finished are processed again the next time."],
+		(*the step can finish while the dialog is open, then there is nothing to stop*)
+		If[link =!= None,
+			LinkClose[link];
+			link = None;
+			state = "Stopped";
+			AppendTo[qHist, {step, state, Round[AbsoluteTime[] - t0], msgs}];
+			qRows = {}
+		]
 	])&;
 
 	(*read the state of the running step*)
@@ -2686,32 +2729,26 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			"Run" -> Column[{
 				subjects,
 				Style["Steps", Bold],
-				Row[{
-					Button["All steps", qTick = AssociationMap[True&, Keys[qTick]], Enabled -> Dynamic[link === None]],
-					Button["No steps", qTick = AssociationMap[False&, Keys[qTick]], Enabled -> Dynamic[link === None]]
-				}],
-				(*a checkbox per step, the ticked steps always run in pipeline order*)
-				Grid[Table[With[{name = SymbolName[row[[1]]]}, {
-					Checkbox[Dynamic[qTick[name]], Enabled -> Dynamic[link === None]],
-					name,
-					Row[ctrl[name, #]& /@ row[[3]]]
-				}], {row, steps}], Alignment -> Left],
+				(*a row per step, the header checkbox ticks all steps, the ticked steps always run in pipeline order*)
+				Grid[Join[
+					{Join[
+						{Checkbox[Dynamic[AllTrue[Values[qTick], TrueQ], Function[v, qTick = AssociationMap[v&, Keys[qTick]]]], Enabled -> Dynamic[link === None]], "Step"},
+						{"Version check", "Date check", "Other options"}
+					]},
+					Table[With[{name = SymbolName[row[[1]]]}, Join[
+						{Checkbox[Dynamic[qTick[name]], Enabled -> Dynamic[link === None]], StringDelete[name, StartOfString ~~ ("MuscleBids" | "Bids")]},
+						If[MemberQ[row[[3]], #], ctrl[name, #], ""]& /@ optCols,
+						{Row[Row[{optLab[#], " ", ctrl[name, #]}]& /@ Complement[row[[3]], optCols], "     "]}
+					]], {row, steps}]
+				],
+					Alignment -> {{Center, Left, Center, Center, Left}, Center},
+					Spacings -> {2, 0.8},
+					Dividers -> {None, {2 -> GrayLevel[0.6]}},
+					ItemStyle -> {Automatic, {1 -> Bold}}
+				],
 				Row[{
 					Button["Run selected steps", qStart[], ImageSize -> 200, Enabled -> Dynamic[link === None], Method -> "Queued"],
-					Button["Stop",
-						If[link =!= None && ChoiceDialog["Stop "<>step<>"?"<>
-								If[qRows === {}, "", " The queued steps "<>StringRiffle[SymbolName[#[[1]]]& /@ qRows, ", "]<>" are not run."]<>
-								" The subjects that are not finished are processed again the next time."],
-							(*the step can finish while the dialog is open, then there is nothing to stop*)
-							If[link =!= None,
-								LinkClose[link];
-								link = None;
-								state = "Stopped";
-								AppendTo[qHist, {step, state, Round[AbsoluteTime[] - t0], msgs}];
-								qRows = {}
-							]
-						],
-						ImageSize -> 200, Enabled -> Dynamic[link =!= None], Method -> "Queued"]
+					Button["Stop", qStop[], ImageSize -> 200, Enabled -> Dynamic[link =!= None], Method -> "Queued"]
 				}, "  "],
 				Style["Status", Bold],
 				Row[{
@@ -2734,8 +2771,8 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 				OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[], "\n"], FontFamily -> "Courier"], ImageSize -> {600, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}]
 			}, Spacings -> 1],
 			(*lazy views, Reload scans the subjects selected at that moment*)
-			"Config" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[If[allSubs, All, selSubs]]]]}, Spacings -> 1],
-			"Check" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsCheck[dir, ProcessSubjects -> Dynamic[If[allSubs, All, selSubs]]]]}, Spacings -> 1]
+			"Config" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1],
+			"Check" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsCheck[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1]
 		}, ControlPlacement -> Top],
 		(*poll the running step, only while a link is open*)
 		Dynamic[If[link =!= None, Refresh[poll[]; "", UpdateInterval -> 2, TrackedSymbols :> {}], ""], TrackedSymbols :> {link}, SynchronousUpdating -> False]
@@ -2758,9 +2795,8 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 BidsStartStep[dir_, st_, opts_, msg_] := Block[{link, load},
 	If[FileExistsQ[msg], DeleteFile[msg]];
 	link = LinkLaunch[First[$CommandLine] <> " -wstp"];
-	(*dev or release paclet as in LaunchTrainingKernels*)
-	load = If[StringContainsQ[First[PacletFind["QMRITools"]]["Location"], "workspace"], 
-		"QMRIToolsDev`", "QMRITools`"];
+	(*dev or release paclet*)
+	load = QMRITools`GeneralTools`Private`PackageLoadContext[];
 	(*run the step with the messages in a file*)
 	With[{
 			loadContext = load,
@@ -2919,10 +2955,7 @@ CheckDataDescription[dis:{_Rule..}, met_] := Block[{
 		];
 
 		(*check if labels match class*)
-		cls = Switch[ass["Class"],
-			"Volume", StringQ[ass[["Label"]]],
-			"Stacks"|"Volumes"|"Repetitions"|"Acquisitions"|"Mixed", ListQ[ass["Label"] && Length[ass]>1]
-		];
+		cls = If[ass["Class"] === "Volume", StringQ[ass["Label"]], ListQ[ass["Label"]] && ass["Label"] =!= {}];
 		If[!cls, Return[Message[CheckDataDescription::lab, ass["Class"], ass["Label"]]; fail]];
 
 		(*check suffix, in and out folder*)
@@ -2947,23 +2980,31 @@ CheckDataDescription[dis:{_Rule..}, met_] := Block[{
 (*BidsCheckInputs*)
 
 
+(*defaults for direct calls, BidsFolderLoop and the step wrappers set them per run with Block*)
 bidsDerivedFolder = None;
 bidsDateCheck = True;
 
 
-BidsCheckDate[nam_?StringQ] := Block[{check, time},
-	(*the date in the check file as absolute time*)
+(*the date string in the check file, missing when it can not be read*)
+BidsCheckDateString[nam_?StringQ] := Block[{check},
 	check = If[FileExistsQ[nam<>"_check.json"], Quiet@Import[nam<>"_check.json", "RawJSON"], <||>];
-	time = If[AssociationQ[check] && StringQ[check["Date"]],
-		Quiet@AbsoluteTime[{check["Date"], {"DayNameShort", " ", "Day", " ", "MonthNameShort", " ", "Year", " ", "Hour", ":", "Minute", ":", "Second"}}],
+	If[AssociationQ[check] && StringQ[check["Date"]], check["Date"], Missing[]]
+]
+
+
+BidsCheckDate[nam_?StringQ] := Block[{date, time},
+	(*the date in the check file as absolute time*)
+	date = BidsCheckDateString[nam];
+	time = If[StringQ[date],
+		Quiet@AbsoluteTime[{date, {"DayNameShort", " ", "Day", " ", "MonthNameShort", " ", "Year", " ", "Hour", ":", "Minute", ":", "Second"}}],
 		Missing[]
 	];
 	If[NumberQ[time], time, Missing[]]
 ]
 
 
-(*the input checks and their dates, stored in the check file*)
-BidsCheckInputs[inputs_List] := Association[(# -> Import[#<>"_check.json", "RawJSON"]["Date"])& /@ Select[inputs, FileExistsQ[#<>"_check.json"]&]]
+(*the input checks and their dates, stored in the check file, null for a check file that can not be read*)
+BidsCheckInputs[inputs_List] := Association[(# -> Replace[BidsCheckDateString[#], _Missing -> Null])& /@ Select[inputs, FileExistsQ[#<>"_check.json"]&]]
 
 
 (*true if one of the inputs was redone after the check*)
@@ -2999,9 +3040,9 @@ BidsCheckInputList[nam_?StringQ] := Block[{check},
 ]
 
 
-BidsInputsOkQ[nam_?StringQ, inputs_List, datType_] := BidsInputsOkQ[nam, inputs, datType, True]
+BidsInputsUsable[nam_?StringQ, inputs_List, datType_] := BidsInputsUsable[nam, inputs, datType, True]
 
-BidsInputsOkQ[nam_?StringQ, inputs_List, datType_, strict_] := Block[{old},
+BidsInputsUsable[nam_?StringQ, inputs_List, datType_, strict_] := Block[{old},
 	(*inputs that were redone after their own inputs can not be used, if not strict only warn*)
 	old = Select[inputs, BidsCheckOutdatedQ[#, BidsCheckInputList[#]]&];
 	If[old =!= {} && !strict,
@@ -3048,7 +3089,7 @@ BidsFolderLoop[inFol_?StringQ, datDis_?AssociationQ, opts:OptionsPattern[]] := B
 
 BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsPattern[]] := Block[{
 		met, folders, subs, ass, nam, versCheck, delete, tractMet,
-		inputFolders, customConfig, out, datDis, imOut, showLog, bidsDateCheck
+		inputFolders, customConfig, out, datDis, imOut, showLog, bidsDateCheck, datDisCustom, drop
 	},
 
 	{met, subs, versCheck, delete, tractMet, imOut, showLog, bidsDateCheck} = OptionValue[{
@@ -3087,9 +3128,10 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 			CheckConfig[fol, out]
 		];
 		debugBids[{customConfig, datDis}];
+		datDisCustom = datDis;
 
 		(* Merge global/local, local only changes datasets that are in the global config*)
-		datDis = CheckDataDescription[If[met === "MuscleBidsAnalysis", datDis, MergeConfig[datDisIn, KeyTake[datDis, Keys[datDisIn]]]], met];
+		datDis = CheckDataDescription[If[met === "MuscleBidsAnalysis", datDis, BidsSubjectDatasets[datDisIn, datDis]], met];
 
 		(*-------------- Logging --------------*)
 		debugBids[{"starting logging: ", met}];
@@ -3107,6 +3149,8 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 
 		(*-----*)AddToLog[{"Starting "<>met<>" for directory: ", fol}, True, 0];
 		(*-----*)If[customConfig, AddToLog["********** ----- Using custom config ----- **********", 0]];
+		drop = If[customConfig, Complement[Keys[datDisCustom], Keys[datDisIn]], {}];
+		(*-----*)If[drop =!= {}, AddToLog[{"The custom config ignores the datasets that are not in the main config:", drop}, 1]];
 
 		(* -------------- The actual processing loops -------------- *)
 		debugBids[{"starting method: ", met}];
@@ -3197,7 +3241,11 @@ BidsDcmToNiiI[fol_, outI_, settings_] := Block[{out, ver},
 		(*the dcm2niix version banner from its own log*)
 		ver = Quiet@First[ReadList[FileNameJoin[{out, "DcmToNiiLog.txt"}], String, 1], ""];
 		(*-----*)AddToLog[{"UseVersion:", settings["Version"], "; ", If[StringQ[ver] && ver =!= "", ver, "unknown dcm2niix version"]}, 1];
-		(*-----*)AddToLog["Folder was converted", 1],
+		(*no nii means dcm2niix did not run or found no data*)
+		If[FileNames["*.nii*", out] === {},
+			(*-----*)AddToLog["!!!!! Conversion failed, no nii files made", 1],
+			(*-----*)AddToLog["Folder was converted", 1]
+		],
 		(*-----*)AddToLog["Folder was skipped since output folder already exists", 1];
 	];
 ]
@@ -3238,11 +3286,7 @@ MuscleBidsConvert[niiFol_?StringQ, outFol_?StringQ, datDis_?AssociationQ, opts:O
 
 
 MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
-		type, fol, parts, files, json, infoExtra, pos, posIn, info, data, vox,
-		grad, val, suffix, outFile, echo, nEch, fit, labels, class, types,
-		vx, vy, vz, dx, dy, dz, sx, sy, sz, off, diffFile, hasBval, hdr, nSl, len,
-		labs, noFiles, sel, roles, found, siemens, consistent, e, s, phase1, phase2,
-		nameIn, stkName, stacks, nths, series, bad, aff
+		type, fol, parts, files, json, infoExtra, labels, class, nameIn, stkName, stacks, nths, series, bad
 	},
 
 	debugBids["Starting MuscleBidsConvertI"];
@@ -3281,9 +3325,6 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 	Table[
 		nameIn = labels[[i]];
 		stkName = stacks[[i]];
-		(*no scanner geometry unless the path sets it*)
-		aff = None;
-
 		(*import the json belonging to name*)
 		(*-----*)AddToLog[{"Converting", nameIn, "as", type,":"}, True, 3];
 		files = Flatten@Which[
@@ -3324,549 +3365,17 @@ MuscleBidsConvertI[folIn_, datType_, del_] := Block[{
 			(*see which data type is expected*)
 			debugBids["Converting ",datType["Type"], " as ", datType["Process", "Method"]];
 			Switch[datType["Type"],
+				"megre" | "tse",
+				BidsConvertDixon[{fol, parts}, {nameIn, stkName}, {files, json}, datType, infoExtra, del],
 
-				(*-------------------------------------------------*)
-				(*-------- DIXON conversion script megre ----------*)
-				(*-------------------------------------------------*)
-				"megre"|"tse",
-
-				(*warn when data from a consistent dcm2niix is not converted with Dixon-A*)
-				pos = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-				If[MemberQ[{"Dixon", "Dixon-B", "Dixon-P", "Dixon-S"}, datType["Process", "Method"]] && pos =!= {} && BidsDcmConsistentQ[json[[pos]]],
-					(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Data from dcm2niix own or 20261029+ with Method",
-						datType["Process", "Method"], ", Dixon-A is advised !!!!!!!!!!!!!!!!!!!"}, 4]
-				];
-
-				Switch[datType["Process", "Method"],
-					"Dixon-P",
-					(*philips data with online recon*)
-					suffix = datType["Process", "Types"];
-					debugBids[suffix];
-
-					If[ListQ[suffix]&&!MatrixQ[suffix],
-						(*data is a 4D dataset and the order is in types*)
-
-						pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-						debugBids["Converting Dix data, json position: ", pos];
-
-						If[pos=!={},
-							pos = CheckPos[pos];
-							
-							(*get the json and data*)
-							(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
-							info = json[[pos]];
-							{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
-							aff = BidsAffine[files[[pos]]];
-							(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-
-							(*loop over types and export them*)
-							Table[(*export to the correct folder*)
-								outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
-									"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
-								(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-								ExportNii[data[[All, i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data[[All, i]]]}]];
-							,{i, 1, Length[suffix]}];
-
-							(*export used files*)
-							DelFiles[files[[posIn]], del];
-						];
-					];
-
-					If[ListQ[suffix]&&MatrixQ[suffix],
-						(*data is multiple files and the order and extension is in types*)
-						{suffix, types} = Transpose[suffix];
-						
-						pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-						debugBids["Converting Dix data, json position: ", pos];
-						(*get the json and data*)
-						(*-----*)AddToLog[{"Importing ", Length[pos], "dataset with properties: ", nameIn}, 4];
-
-						(*file tags only of the files with the exact protocol name*)
-						labs = Last[StringSplit[FileBaseName[#], "_"]] & /@ files[[posIn]];
-						debugBids["File labels: ", labs];
-
-						(*loop over types and export them*)
-						Table[(*export to the correct folder*)
-							pos = posIn[[Flatten[Position[labs, types[[i]]]]]];
-
-							If[pos=!={},
-								pos = CheckPos[pos];
-								outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
-									"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
-								(*-----*)AddToLog[{"Importing:", files[[pos]]}, 4];
-								info = json[[pos]];
-								{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
-								aff = BidsAffine[files[[pos]]];
-								(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-								ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-								Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-								(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-							]
-						, {i, 1, Length[suffix]}];
-
-						(*export used files*)
-						DelFiles[files[[posIn]], del];
-					];
-
-					,
-					"Dixon-S",
-					(*siemens data with online recon*)
-
-					{suffix, types} = Transpose@datType["Process", "Types"];
-
-					debugBids[types];
-
-					Table[
-						pos = posIn = GetJSONPosition[json, {{"SeriesDescription", nameIn<>"_"<>types[[i]]}}];
-						If[pos=!={},
-							debugBids[{"Dixon-S", nameIn<>"_"<>types[[i]], pos}];
-							(*-----*)AddToLog[{"Importing dataset with properties: ", {nameIn, i}}, 4];
-							(*get the json and data*)
-							pos = CheckPos[pos];
-							info = json[[pos]];
-							{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
-							aff = BidsAffine[files[[pos]]];
-
-							(*export to the correct folder*)
-							outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
-								"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
-							debugBids[{outFile, GetClassName[class, stkName]}];
-							(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-							
-							(*export used files*)
-							DelFiles[files[[posIn]], del];
-						]
-					, {i, Length@types}];
-
-					,
-					"Dixon-B",
-
-					(*non default with data with 4D nii, where data correction is needed*)
-					pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-					debugBids["Converting Dix data, json position: ", pos];
-					(*get the json and data*)
-					(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
-
-					(*get the json and data*)
-					pos = CheckPos[pos];
-					info = json[[pos]];
-					{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
-					(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-
-					(*assuming data has source and echos figure out the echos and slices*)
-					{nSl, nEch} = Dimensions[data][[1 ;; 2]];
-					
-					debugBids[Last[info["ImageType"]]];
-					(*extract and convert the relevant data*)
-					(*check for data with only B0 (SMA AMC)*)
-					If[Last[info["ImageType"]] === "FFE",
-						(*-----*)AddToLog[{"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"}, 4];
-						nEch = (nEch - 1)/4;
-						data = Partition[#, nEch] & /@ Partition[Flatten[data, 1][[;; 4 (nSl*nEch)]], nSl nEch];
-						vox = vox / {4, 1, 1};
-						data[[4]] = data[[4]]/1000.;
-						info = KeyDrop[info, "EchoTime"];
-						,
-						nEch = (nEch - 5)/4;
-						data = Partition[#, nEch] & /@ Partition[Flatten[Transpose[data], 1][[;; 4 (nSl*nEch)]], nSl nEch];
-						(*mag, real, imag, phase*)
-						data = {1000. data[[1]]/2047., 1000. (data[[2]] - 2047.)/2047., 1000. (data[[3]] - 2047.)/2047., Pi (data[[4]] - 2047.)/2047.};
-					];
-					(*-----*)AddToLog[{"Slices:", nSl, "; Echos:", nEch}, 4];
-
-					echo = datType["Process", "EchoTime"];
-					infoExtra = Join[infoExtra, <|
-						"EchoNumber" -> Range[nEch], 
-						"EchoTime" -> (echo[[1]] + Range[0, nEch - 1] echo[[2]])/1000.,
-						"FourthDimension"->"EchoTime",
-						"DataClass"->class
-					|>];
-
-					Table[
-						{i, suffix} = Switch[dixType, "Mixed", {1, ""}, "Phase", {4, "ph"}, "Real", {2, "real"}, "Imaginary", {3, "imag"}];
-						(*export to the correct folder*)
-						outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
-							"suf"->Flatten@{datType["Suffix"], suffix}|>];
-						(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-						ExportNii[data[[i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-						Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
-
-					, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}];
-
-					(*Delete used files*)
-					DelFiles[files[[posIn]], del];
-					,
-					"Dixon-A",
-					(*scanner maps and source echoes of any vendor, each file of the protocol gets its role from the ImageType*)
-					posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-					roles = DixonImageRole /@ json[[posIn]];
-					found = Select[Join[dixonMapRoles, dixonSourceRoles], MemberQ[roles, #]&];
-					debugBids[{"Dixon-A roles: ", roles}];
-
-					(*report the files that are not used*)
-					If[found === {},
-						(*-----*)AddToLog[{"No Dixon images found with label ", nameIn, " skipping conversion"}, 4]
-					];
-					If[MemberQ[roles, _Missing],
-						(*-----*)AddToLog[{"Not used, no Dixon ImageType:", FileBaseName /@ files[[Pick[posIn, roles, _Missing]]]}, 4]
-					];
-
-					(*loop over the roles and export them*)
-					Table[
-						pos = Pick[posIn, roles, role];
-
-						If[MemberQ[dixonMapRoles, role],
-							(*scanner map, the last file if the map is repeated*)
-							pos = CheckPos[pos];
-							(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn, role}, 4];
-							info = json[[pos]];
-							{data, vox} = ImportNii[ConvertExtension[files[[pos]], ".nii"], NiiScaling -> False]
-							,
-							(*source echoes sorted by echo time, the last series if an echo time is repeated*)
-							echo = GroupBy[pos, Lookup[json[[#]], "EchoTime", #]&, Last];
-							If[Length[echo] < Length[pos],
-								(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Repeated echo times, using the last series, not used:",
-									FileBaseName /@ files[[Complement[pos, Values[echo]]]], "!!!!!!!!!!!!!!!!!!!"}, 4]
-							];
-							pos = Values@KeySort@echo;
-							(*-----*)AddToLog[{"Importing", Length[pos], "datasets with properties: ", {nameIn, Replace[role, "" -> "mag"]}}, 4];
-							info = Join[MergeJSON[json[[pos]]], <|"FourthDimension"->"EchoTime", "DataClass"->class|>];
-							{data, vox} = Transpose[ImportNii[#, NiiScaling -> False]& /@ ConvertExtension[files[[pos]], ".nii"]];
-							vox = First@vox;
-
-							(*scale to magnitude, radians, real and imaginary*)
-							siemens = SiemensQ[info];
-							If[siemens && role =!= "",
-								(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Siemens", role, "scaling is not tested !!!!!!!!!!!!!!!!!!!"}, 4]
-							];
-							data = DixonSourceScale[Transpose[data], role, siemens]
-						];
-						aff = BidsAffine[files[[pos]]];
-						(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-
-						(*export to the correct folder*)
-						outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
-							"suf"->Flatten@{datType["Suffix"], role}|>];
-						(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-						ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-						Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-
-						(*delete used files*)
-						DelFiles[files[[pos]], del];
-					, {role, found}];(*close loop over roles*)
-					,
-					"Dixon",
-					(*default script with bids standard of each echo in one file*)
-					(*get the position of the files needed loop over dixon data types*)
-					Table[
-						(*get the position of the files needed*)
-						pos = GetJSONPosition[json, {{"ProtocolName", nameIn}, {"ImageType", dixType}}, "EchoNumber"];
-
-						(*-----*)AddToLog[{"Importing", Length[pos], "datasets with properties: ", {nameIn, dixType}}, 4];
-						debugBids["Converting Dix data of type ", dixType, ", json position: ", pos];
-
-						If[pos==={},
-							(*-----*)AddToLog[{"No json files found with label ", nameIn , " and type ", dixType, " skipping conversion"}, 4],
-							(*if json files found import them*)
-							info = MergeJSON[json[[pos]]];
-							{data, vox} = Transpose[ImportNii[#]&/@ConvertExtension[files[[pos]], ".nii"]];
-							aff = None;
-
-							If[ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
-								(*philips release 12*)
-								Which[
-									(*data export of GE echo data (MOTION)*)
-									First[info["ImageType"]] === "ORIGINAL",
-									data = Partition[Flatten[data, 1], Length[data]];
-									,
-									(*data export of DIXON echo data (MOTOR/TWITCH)*)
-									First[info["ImageType"]] === "DERIVED",
-									{e, s} = info /@ {"EchoTrainLength", "PhaseEncodingStepsOutOfPlane"};
-
-									debugBids["!!!!!! 12.3 Derived: data dimensions:", Dimensions@data];
-									debugBids["Echo / Slices:", {e, s, e/2, s/2}];
-									
-									Switch[dixType, 
-										"Mixed",
-										data = Partition[Flatten[data, 1], e];
-										Table[data[[i]] = RotateRight[data[[i]]], {i, 1, s, e/2}];
-										info["EchoTime"] = Sort[info["EchoTime"]];
-										,
-										"Phase",
-										phase1 = Partition[Flatten[Flatten[data, {1, e/2}][[Range[1, e, 2]]], 1], e];
-										Table[phase1[[i]] = RotateRight[phase1[[i]]], {i, 2, s/2, e/2}];
-										phase2 = Partition[Flatten[Flatten[data, {1, e/2}][[Range[2, e, 2]]], 1], e];
-										Table[phase2[[i]] = RotateRight[phase2[[i]]], {i, 2, s/2, e/2}];
-										data = Join[phase1, phase2];
-									]
-								];
-								, 
-								(*philips older release*)
-								data = Transpose[data];
-								aff = BidsAffine[files[[pos]]];
-							];
-
-							vox = First@vox;
-							(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-
-							(*correct data for different types*)
-							{data, suffix} = Switch[dixType,
-								"Mixed", {1000. data / 2047.,""},
-								"Phase", {Pi (data - 2047.) / 2047.,"ph"},
-								"Real", {1000.(data - 2047.) / 2047.,"real"},
-								"Imaginary", {1000. (data - 2047.) / 2047.,"imag"}
-							];
-
-							(*make the additional mandatory bids json values*)
-							infoExtra = Join[infoExtra, <|
-								"FourthDimension"->"EchoTime",
-								"DataClass"->class
-							|>];
-
-							(*export to the correct folder*)
-							outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
-								"suf"->Flatten@{datType["Suffix"], suffix}|>];
-							(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-							ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-							Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-
-							(*Delete used files*)
-							DelFiles[files[[pos]], del];
-						]
-					(*Close loop over dixon data types*)
-					, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}]
-				],
-
-				(*-------------------------------------------*)
-				(*---------- DWI conversion script ----------*)
-				(*-------------------------------------------*)
 				"dwi",
+				BidsConvertDwi[{fol, parts}, {nameIn, stkName}, {files, json}, datType, infoExtra, del],
 
-				noFiles = False; 
-
-				Switch[class,
-					"Volumes",
-					(*if volumes get the position of the files needed*)
-					pos = posIn = GetJSONPosition[json, {{"ProtocolName", #}}] & /@ nameIn;
-					debugBids["Converting DWI data ", nameIn, ", json position: ", pos];
-					
-					If[Flatten[pos]==={}, 
-						noFiles = True;
-						(*-----*)AddToLog[{"No json files found with label ", nameIn , " skipping conversion"}, 4],
-
-						(*get the json and data*)
-						(*-----*)AddToLog[{"Importing datasets with properties: ", nameIn}, 4];
-						posIn = Flatten[posIn];
-						pos = CheckPos/@pos;
-						info = json[[First@pos]];
-						diffFile = ConvertExtension[files[[#]],".nii"]&/@pos;
-						hdr = Last@ImportNii[First@diffFile, NiiMethod -> "header"];
-
-						hasBval = (FileExistsQ[ConvertExtension[#,".bval"]]&&FileExistsQ[ConvertExtension[#,".bvec"]])&/@diffFile;
-						hasBval = AllTrue[hasBval, # === True &];
-
-						If[hasBval, 
-							{data, grad, val, vox} = Transpose[ImportNiiDiff[#, FlipBvec->False]&/@ diffFile];
-							{data, grad, val, vox} = ConcatenateDiffusionData[data, grad, val, vox];
-							,
-							(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
-						]
-					];
-
-					,_ ,
-					(*get the position of the files needed*)
-					sel = If[First[json]["Manufacturer"]==="Siemens",
-						{{"SeriesDescription", nameIn}},
-						{{"ProtocolName", nameIn}}
-					];
-					pos = posIn = GetJSONPosition[json, sel];
-					debugBids["Converting DWI data ", nameIn, ", json position: ", pos];
-
-					If[pos==={}, 
-						noFiles = True;
-						(*-----*)AddToLog[{"No json files found with label ", nameIn , " skipping conversion"}, 4],
-
-						(*get the json and data*)
-						(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
-						pos = CheckPos[pos];
-						info = json[[pos]];
-						diffFile = ConvertExtension[files[[pos]],".nii"];
-						hdr = Last@ImportNii[diffFile, NiiMethod -> "header"];
-						
-						hasBval = FileExistsQ[ConvertExtension[diffFile,".bval"]] && FileExistsQ[ConvertExtension[diffFile,".bvec"]];
-
-						If[hasBval, 
-							{data, grad, val, vox} = ImportNiiDiff[diffFile, FlipBvec->False],
-							(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
-						];
-						(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-					]
-				];
-
-				If[!noFiles,
-					(*get the offset to add to header*)
-					{vz, vy, vx} = vox;
-					{sz, sy, sx} = vox Dimensions@data[[All, 1]];
-					{dz, dy, dx} = {"qOffsetZ", "qOffsetY", "qOffsetX"} /. hdr;
-					off = -{(sz - vz)/2, (dy + sy) - vy, dx};
-					aff = BidsAffine[diffFile];
-
-					(*make the additional mandatory bids json values*)
-					infoExtra = Join[infoExtra, <|
-						"Offset"->off,
-						"FourthDimension"->"Diffusion",
-						"DataClass"->class
-					|>];
-
-					If[class==="Volumes",
-						files = Flatten[files];
-						pos = Flatten[pos];
-						nameIn = First@nameIn;
-					];
-
-					(*export to the correct folder*)
-					debugBids[{parts, type, GetClassName[class, stkName], datType["Suffix"]}];
-					outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
-						"suf"->{datType["Suffix"]}|>];
-					(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
-					If[hasBval,
-						ExportBval[val, ConvertExtension[outFile, ".bval"]];
-						ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
-					];
-					ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-
-					(*Delete used files*)
-					DelFiles[files[[posIn]], del];
-				],
-
-				(*-------------------------------------------*)
-				(*----------- T2 conversion script ----------*)
-				(*-------------------------------------------*)
 				"mese",
+				BidsConvertMese[{fol, parts}, {nameIn, stkName}, {files, json}, datType, infoExtra, del],
 
-				(*skip when no json has exactly this protocol name*)
-				If[GetJSONPosition[json, {{"ProtocolName", nameIn}}] === {},
-				(*-----*)AddToLog[{"No json with protocol name ", nameIn, " found, skipping conversion"}, 4],
-
-				(*newer dcm2niix writes one file per echo in the same layout for every release, older ones need the old handling*)
-				noFiles = False;
-				consistent = BidsDcmConsistentQ[json[[GetJSONPosition[json, {{"ProtocolName", nameIn}}]]]];
-				debugBids["dcm2niix with consistent output: ", consistent];
-
-				Which[
-(*TODO
-I have to properly implement the logic that figures out if its siemens of Philips and if its individual files of 4D and if the correct 
-echo time is in the json. and then spit out warnings and skip when things are going wrong
-*)
-					(*if echo time exists assume 4D nii without correct echo times, only older dcm2niix writes 4D nii*)
-					KeyExistsQ[Lookup[datType, "Process", <||>], "EchoTime"] && !consistent,
-
-					pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
-					debugBids["Converting MESE data, json position: ", pos];
-
-					(*get the json and data*)
-					(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
-					pos = CheckPos[pos];
-					(*echo times - get the echo time from the data json if present*)
-					info = json[[pos]];
-
-					If[KeyExistsQ[info, "EchoTime"] && KeyExistsQ[info, "EchoTrainLength"] || info["Manufacturer"]==="Siemens",
-						{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"]];
-						,
-						{data, fit, vox} = ImportNiiT2[ConvertExtension[files[[pos]],".nii"]];
-					];
-					(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-					(*echo = Lookup[info, "EchoTime", datType["Process", "EchoTime"]/1000.];*)
-					echo = datType["Process", "EchoTime"]/1000.;
-					nEch = Lookup[info, "EchoTrainLength", Length[data[[1]]]];
-					info = KeyDrop[info, "EchoTime"];
-					echo = <|
-						"EchoNumber" -> Range[nEch], 
-						"EchoTime" -> (echo + Range[0, nEch - 1] echo)
-					|>;
-					debugBids[echo];
-
-					,
-					(*Else its a list of single echo nii files*)
-					True,
-
-					If[consistent && KeyExistsQ[Lookup[datType, "Process", <||>], "EchoTime"],
-						(*-----*)AddToLog[{"The EchoTime of the config is ignored, the echo times are in the json files"}, 4]
-					];
-
-					(*get the position of the files needed*)
-					pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}, "EchoNumber"];
-					debugBids["Converting MESE data ", nameIn, ", json position: ", pos];
-					info = MergeJSON[json[[pos]]];
-
-					(*select only echos*)
-					len = info["AcquisitionNumber"];
-					len = If[ListQ[len], Max[len], Lookup[info, "EchoTrainLength", Length[pos]]];
-					pos = pos[[;; Min[len, Length[pos]]]];
-					info = MergeJSON[json[[pos]]];
-
-					(*-----*)AddToLog[{"Importing ", Length[pos], "dataset with properties: ", nameIn}, 4];
-
-					(*get the json and data*)
-					{data, vox} = Transpose[ImportNii /@ ConvertExtension[files[[pos]],".nii"]];
-
-					(*files of the newer dcm2niix have to be complete and in order: all echos, equal sizes and increasing echo times*)
-					noFiles = consistent && !And[
-						Length[pos] === Lookup[info, "EchoTrainLength", Length[pos]],
-						Length[DeleteDuplicates[Dimensions /@ data]] === 1,
-						OrderedQ[Flatten[{Lookup[info, "EchoTime", {}]}], Less]
-					];
-
-					If[noFiles,
-						(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - INCOMPLETE OR UNORDERED ECHO FILES, convert the dicom data again !!!!!!!!!!!!!!!!!!!"}, 4];
-						debugBids["!!!!!!!!!!!!! Echo files: ", Length[pos], Dimensions /@ data, info["EchoTime"]];
-						,
-						(*older dcm2niix writes release 12 data in another order, newer always one file per echo*)
-						data = If[!consistent && ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
-							AssociateTo[info, "EchoTime" -> Sort[info["EchoTime"]]];
-							Partition[Flatten[data, 1], Length@data],(*philips release 12*)
-							aff = BidsAffine[files[[pos]]];
-							Transpose[data](*philips older release*)];
-						vox = First@vox;
-						(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-					];
-
-					echo = <||>;
-				];
-
-				If[!noFiles,
-
-				(*make the additional mandatory bids json values*)
-				infoExtra = Join[infoExtra, echo, <|
-					"FourthDimension"->"EchoTime",
-					"DataClass"->class
-				|>];
-
-				(*export to the correct folder*)
-				outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
-					"suf"->{datType["Suffix"]}|>];
-				(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
-				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
-
-				(*Delete used files*)
-				DelFiles[files[[posIn]], del];
-				];
-				]
-
-				,
-
-				(*-------------------------------------------*)
-				(*-------- Other processing script ----------*)
-				(*-------------------------------------------*)
 				_,
-				(*-----*)AddToLog["Unknown datatype for conversion", 4];
-
-			(*Close Type switch*)
+				(*-----*)AddToLog["Unknown datatype for conversion", 4]
 			];
 		(*close file check*)	
 		];
@@ -3875,6 +3384,562 @@ echo time is in the json. and then spit out warnings and skip when things are go
 
 	(*compress the nii files if compression during ExportNii -> False*)
 	If[!compress, CompressNiiFiles[fol]];
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsConvertDixon*)
+
+
+BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, extra_, del_] := Block[{
+		type, infoExtra, pos, posIn, info, data, vox, suffix, outFile, echo, nEch, class, types, nSl, labs, roles,
+		found, siemens, e, s, phase1, phase2, aff, i
+	},
+
+	{type, class} = datType /@ {"Type", "Class"};
+	infoExtra = extra;
+
+	(*warn when data from a consistent dcm2niix is not converted with Dixon-A*)
+	pos = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+	If[MemberQ[{"Dixon", "Dixon-B", "Dixon-P", "Dixon-S"}, datType["Process", "Method"]] && pos =!= {} && BidsDcmConsistentQ[json[[pos]]],
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Data from dcm2niix own or 20261029+ with Method",
+			datType["Process", "Method"], ", Dixon-A is advised !!!!!!!!!!!!!!!!!!!"}, 4]
+	];
+
+	Switch[datType["Process", "Method"],
+		"Dixon-P",
+		(*philips data with online recon*)
+		suffix = datType["Process", "Types"];
+		debugBids[suffix];
+
+		If[ListQ[suffix]&&!MatrixQ[suffix],
+			(*data is a 4D dataset and the order is in types*)
+
+			pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+			debugBids["Converting Dix data, json position: ", pos];
+
+			If[pos=!={},
+				pos = CheckPos[pos];
+				
+				(*get the json and data*)
+				(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
+				info = json[[pos]];
+				{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+				aff = BidsAffine[files[[pos]]];
+				(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+
+				(*loop over types and export them*)
+				Table[(*export to the correct folder*)
+					outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
+						"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
+					(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+					ExportNii[data[[All, i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data[[All, i]]]}]];
+				,{i, 1, Length[suffix]}];
+
+				(*export used files*)
+				DelFiles[files[[posIn]], del];
+			];
+		];
+
+		If[ListQ[suffix]&&MatrixQ[suffix],
+			(*data is multiple files and the order and extension is in types*)
+			{suffix, types} = Transpose[suffix];
+			
+			pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+			debugBids["Converting Dix data, json position: ", pos];
+			(*get the json and data*)
+			(*-----*)AddToLog[{"Importing ", Length[pos], "dataset with properties: ", nameIn}, 4];
+
+			(*file tags only of the files with the exact protocol name*)
+			labs = Last[StringSplit[FileBaseName[#], "_"]] & /@ files[[posIn]];
+			debugBids["File labels: ", labs];
+
+			(*loop over types and export them*)
+			Table[(*export to the correct folder*)
+				pos = posIn[[Flatten[Position[labs, types[[i]]]]]];
+
+				If[pos=!={},
+					pos = CheckPos[pos];
+					outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+						"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
+					(*-----*)AddToLog[{"Importing:", files[[pos]]}, 4];
+					info = json[[pos]];
+					{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+					aff = BidsAffine[files[[pos]]];
+					(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+					ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+					(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+				]
+			, {i, 1, Length[suffix]}];
+
+			(*export used files*)
+			DelFiles[files[[posIn]], del];
+		];
+
+		,
+		"Dixon-S",
+		(*siemens data with online recon*)
+
+		{suffix, types} = Transpose@datType["Process", "Types"];
+
+		debugBids[types];
+
+		Table[
+			pos = posIn = GetJSONPosition[json, {{"SeriesDescription", nameIn<>"_"<>types[[i]]}}];
+			If[pos=!={},
+				debugBids[{"Dixon-S", nameIn<>"_"<>types[[i]], pos}];
+				(*-----*)AddToLog[{"Importing dataset with properties: ", {nameIn, i}}, 4];
+				(*get the json and data*)
+				pos = CheckPos[pos];
+				info = json[[pos]];
+				{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+				aff = BidsAffine[files[[pos]]];
+
+				(*export to the correct folder*)
+				outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
+					"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
+				debugBids[{outFile, GetClassName[class, stkName]}];
+				(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+				
+				(*export used files*)
+				DelFiles[files[[posIn]], del];
+			]
+		, {i, Length@types}];
+
+		,
+		"Dixon-B",
+
+		(*non default with data with 4D nii, where data correction is needed*)
+		pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+		debugBids["Converting Dix data, json position: ", pos];
+		(*get the json and data*)
+		(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
+
+		(*get the json and data*)
+		pos = CheckPos[pos];
+		info = json[[pos]];
+		{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"], NiiScaling->False];
+		(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+
+		(*assuming data has source and echos figure out the echos and slices*)
+		{nSl, nEch} = Dimensions[data][[1 ;; 2]];
+		
+		debugBids[Last[info["ImageType"]]];
+		(*extract and convert the relevant data*)
+		(*check for data with only B0 (SMA AMC)*)
+		If[Last[info["ImageType"]] === "FFE",
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"}, 4];
+			nEch = (nEch - 1)/4;
+			data = Partition[#, nEch] & /@ Partition[Flatten[data, 1][[;; 4 (nSl*nEch)]], nSl nEch];
+			vox = vox / {4, 1, 1};
+			data[[4]] = data[[4]]/1000.;
+			info = KeyDrop[info, "EchoTime"];
+			,
+			nEch = (nEch - 5)/4;
+			data = Partition[#, nEch] & /@ Partition[Flatten[Transpose[data], 1][[;; 4 (nSl*nEch)]], nSl nEch];
+			(*mag, real, imag, phase*)
+			data = {1000. data[[1]]/2047., 1000. (data[[2]] - 2047.)/2047., 1000. (data[[3]] - 2047.)/2047., Pi (data[[4]] - 2047.)/2047.};
+		];
+		(*-----*)AddToLog[{"Slices:", nSl, "; Echos:", nEch}, 4];
+
+		echo = datType["Process", "EchoTime"];
+		infoExtra = Join[infoExtra, <|
+			"EchoNumber" -> Range[nEch], 
+			"EchoTime" -> (echo[[1]] + Range[0, nEch - 1] echo[[2]])/1000.,
+			"FourthDimension"->"EchoTime",
+			"DataClass"->class
+		|>];
+
+		Table[
+			{i, suffix} = Switch[dixType, "Mixed", {1, ""}, "Phase", {4, "ph"}, "Real", {2, "real"}, "Imaginary", {3, "imag"}];
+			(*export to the correct folder*)
+			outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+				"suf"->Flatten@{datType["Suffix"], suffix}|>];
+			(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+			ExportNii[data[[i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
+			Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+
+		, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}];
+
+		(*Delete used files*)
+		DelFiles[files[[posIn]], del];
+		,
+		"Dixon-A",
+		(*scanner maps and source echoes of any vendor, each file of the protocol gets its role from the ImageType*)
+		posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+		roles = DixonImageRole /@ json[[posIn]];
+		found = Select[Join[dixonMapRoles, dixonSourceRoles], MemberQ[roles, #]&];
+		debugBids[{"Dixon-A roles: ", roles}];
+
+		(*report the files that are not used*)
+		If[found === {},
+			(*-----*)AddToLog[{"No Dixon images found with label ", nameIn, " skipping conversion"}, 4]
+		];
+		If[MemberQ[roles, _Missing],
+			(*-----*)AddToLog[{"Not used, no Dixon ImageType:", FileBaseName /@ files[[Pick[posIn, roles, _Missing]]]}, 4]
+		];
+
+		(*loop over the roles and export them*)
+		Do[
+			pos = Pick[posIn, roles, role];
+
+			If[MemberQ[dixonMapRoles, role],
+				(*scanner map, the last file if the map is repeated*)
+				pos = CheckPos[pos];
+				(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn, role}, 4];
+				info = json[[pos]];
+				{data, vox} = ImportNii[ConvertExtension[files[[pos]], ".nii"], NiiScaling -> False]
+				,
+				(*source echoes sorted by echo time, the last series if an echo time is repeated*)
+				echo = GroupBy[pos, Lookup[json[[#]], "EchoTime", #]&, Last];
+				If[Length[echo] < Length[pos],
+					(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Repeated echo times, using the last series, not used:",
+						FileBaseName /@ files[[Complement[pos, Values[echo]]]], "!!!!!!!!!!!!!!!!!!!"}, 4]
+				];
+				pos = Values@KeySort@echo;
+				(*-----*)AddToLog[{"Importing", Length[pos], "datasets with properties: ", {nameIn, Replace[role, "" -> "mag"]}}, 4];
+				info = Join[MergeJSON[json[[pos]]], <|"FourthDimension"->"EchoTime", "DataClass"->class|>];
+				{data, vox} = Transpose[ImportNii[#, NiiScaling -> False]& /@ ConvertExtension[files[[pos]], ".nii"]];
+				vox = First@vox;
+
+				(*scale to magnitude, radians, real and imaginary*)
+				siemens = SiemensQ[info];
+				If[siemens && role =!= "",
+					(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Siemens", role, "scaling is not tested !!!!!!!!!!!!!!!!!!!"}, 4]
+				];
+				data = DixonSourceScale[Transpose[data], role, siemens]
+			];
+			aff = BidsAffine[files[[pos]]];
+			(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+
+			(*export to the correct folder*)
+			outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
+				"suf"->Flatten@{datType["Suffix"], role}|>];
+			(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+			ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+			Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+
+			(*delete used files*)
+			DelFiles[files[[pos]], del];
+		, {role, found}];(*close loop over roles*)
+		,
+		"Dixon",
+		(*default script with bids standard of each echo in one file*)
+		(*get the position of the files needed loop over dixon data types*)
+		Table[
+			(*get the position of the files needed*)
+			pos = GetJSONPosition[json, {{"ProtocolName", nameIn}, {"ImageType", dixType}}, "EchoNumber"];
+
+			(*-----*)AddToLog[{"Importing", Length[pos], "datasets with properties: ", {nameIn, dixType}}, 4];
+			debugBids["Converting Dix data of type ", dixType, ", json position: ", pos];
+
+			If[pos==={},
+				(*-----*)AddToLog[{"No json files found with label ", nameIn , " and type ", dixType, " skipping conversion"}, 4],
+				(*if json files found import them*)
+				info = MergeJSON[json[[pos]]];
+				{data, vox} = Transpose[ImportNii[#]&/@ConvertExtension[files[[pos]], ".nii"]];
+				aff = None;
+
+				If[ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
+					(*philips release 12*)
+					Which[
+						(*data export of GE echo data (MOTION)*)
+						First[info["ImageType"]] === "ORIGINAL",
+						data = Partition[Flatten[data, 1], Length[data]];
+						,
+						(*data export of DIXON echo data (MOTOR/TWITCH)*)
+						First[info["ImageType"]] === "DERIVED",
+						{e, s} = info /@ {"EchoTrainLength", "PhaseEncodingStepsOutOfPlane"};
+
+						debugBids["!!!!!! 12.3 Derived: data dimensions:", Dimensions@data];
+						debugBids["Echo / Slices:", {e, s, e/2, s/2}];
+						
+						Switch[dixType, 
+							"Mixed",
+							data = Partition[Flatten[data, 1], e];
+							Table[data[[i]] = RotateRight[data[[i]]], {i, 1, s, e/2}];
+							info["EchoTime"] = Sort[info["EchoTime"]];
+							,
+							"Phase",
+							phase1 = Partition[Flatten[Flatten[data, {1, e/2}][[Range[1, e, 2]]], 1], e];
+							Table[phase1[[i]] = RotateRight[phase1[[i]]], {i, 2, s/2, e/2}];
+							phase2 = Partition[Flatten[Flatten[data, {1, e/2}][[Range[2, e, 2]]], 1], e];
+							Table[phase2[[i]] = RotateRight[phase2[[i]]], {i, 2, s/2, e/2}];
+							data = Join[phase1, phase2];
+						]
+					];
+					, 
+					(*philips older release*)
+					data = Transpose[data];
+					aff = BidsAffine[files[[pos]]];
+				];
+
+				vox = First@vox;
+				(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+
+				(*correct data for different types*)
+				{data, suffix} = Switch[dixType,
+					"Mixed", {1000. data / 2047.,""},
+					"Phase", {Pi (data - 2047.) / 2047.,"ph"},
+					"Real", {1000.(data - 2047.) / 2047.,"real"},
+					"Imaginary", {1000. (data - 2047.) / 2047.,"imag"}
+				];
+
+				(*make the additional mandatory bids json values*)
+				infoExtra = Join[infoExtra, <|
+					"FourthDimension"->"EchoTime",
+					"DataClass"->class
+				|>];
+
+				(*export to the correct folder*)
+				outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+					"suf"->Flatten@{datType["Suffix"], suffix}|>];
+				(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
+				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+
+				(*Delete used files*)
+				DelFiles[files[[pos]], del];
+			]
+		(*Close loop over dixon data types*)
+		, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}]
+	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsConvertDwi*)
+
+
+BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, extra_, del_] := Block[{
+		type, infoExtra, pos, posIn, info, data, vox, grad, val, outFile, class, vx, vy, vz, dx, dy, dz, sx, sy, sz,
+		off, diffFile, hasBval, hdr, noFiles, sel, aff
+	},
+
+	{type, class} = datType /@ {"Type", "Class"};
+	infoExtra = extra;
+
+	noFiles = False;
+
+	Switch[class,
+		"Volumes",
+		(*if volumes get the position of the files needed*)
+		pos = posIn = GetJSONPosition[json, {{"ProtocolName", #}}] & /@ nameIn;
+		debugBids["Converting DWI data ", nameIn, ", json position: ", pos];
+		
+		If[Flatten[pos]==={}, 
+			noFiles = True;
+			(*-----*)AddToLog[{"No json files found with label ", nameIn , " skipping conversion"}, 4],
+
+			(*get the json and data*)
+			(*-----*)AddToLog[{"Importing datasets with properties: ", nameIn}, 4];
+			posIn = Flatten[posIn];
+			pos = CheckPos/@pos;
+			info = json[[First@pos]];
+			diffFile = ConvertExtension[files[[#]],".nii"]&/@pos;
+			hdr = Last@ImportNii[First@diffFile, NiiMethod -> "header"];
+
+			hasBval = (FileExistsQ[ConvertExtension[#,".bval"]]&&FileExistsQ[ConvertExtension[#,".bvec"]])&/@diffFile;
+			hasBval = AllTrue[hasBval, # === True &];
+
+			If[hasBval, 
+				{data, grad, val, vox} = Transpose[ImportNiiDiff[#, FlipBvec->False]&/@ diffFile];
+				{data, grad, val, vox} = ConcatenateDiffusionData[data, grad, val, vox];
+				,
+				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
+			]
+		];
+
+		,_ ,
+		(*get the position of the files needed*)
+		sel = If[First[json]["Manufacturer"]==="Siemens",
+			{{"SeriesDescription", nameIn}},
+			{{"ProtocolName", nameIn}}
+		];
+		pos = posIn = GetJSONPosition[json, sel];
+		debugBids["Converting DWI data ", nameIn, ", json position: ", pos];
+
+		If[pos==={}, 
+			noFiles = True;
+			(*-----*)AddToLog[{"No json files found with label ", nameIn , " skipping conversion"}, 4],
+
+			(*get the json and data*)
+			(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
+			pos = CheckPos[pos];
+			info = json[[pos]];
+			diffFile = ConvertExtension[files[[pos]],".nii"];
+			hdr = Last@ImportNii[diffFile, NiiMethod -> "header"];
+			
+			hasBval = FileExistsQ[ConvertExtension[diffFile,".bval"]] && FileExistsQ[ConvertExtension[diffFile,".bvec"]];
+
+			If[hasBval, 
+				{data, grad, val, vox} = ImportNiiDiff[diffFile, FlipBvec->False],
+				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
+			];
+			(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+		]
+	];
+
+	If[!noFiles,
+		(*get the offset to add to header*)
+		{vz, vy, vx} = vox;
+		{sz, sy, sx} = vox Dimensions@data[[All, 1]];
+		{dz, dy, dx} = {"qOffsetZ", "qOffsetY", "qOffsetX"} /. hdr;
+		off = -{(sz - vz)/2, (dy + sy) - vy, dx};
+		aff = BidsAffine[diffFile];
+
+		(*make the additional mandatory bids json values*)
+		infoExtra = Join[infoExtra, <|
+			"Offset"->off,
+			"FourthDimension"->"Diffusion",
+			"DataClass"->class
+		|>];
+
+		(*export to the correct folder*)
+		debugBids[{parts, type, GetClassName[class, stkName], datType["Suffix"]}];
+		outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+			"suf"->{datType["Suffix"]}|>];
+		(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
+		If[hasBval,
+			ExportBval[val, ConvertExtension[outFile, ".bval"]];
+			ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
+		];
+		ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+		Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+
+		(*Delete used files*)
+		DelFiles[files[[posIn]], del];
+	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsConvertMese*)
+
+
+BidsConvertMese[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, extra_, del_] := Block[{
+		type, infoExtra, pos, posIn, info, data, vox, outFile, echo, nEch, fit, class, len, noFiles, consistent, aff
+	},
+
+	{type, class} = datType /@ {"Type", "Class"};
+	infoExtra = extra;
+
+	(*no scanner geometry unless the path sets it*)
+	aff = None;
+
+	(*skip when no json has exactly this protocol name*)
+	If[GetJSONPosition[json, {{"ProtocolName", nameIn}}] === {},
+	(*-----*)AddToLog[{"No json with protocol name ", nameIn, " found, skipping conversion"}, 4],
+
+	(*newer dcm2niix writes one file per echo in the same layout for every release, older ones need the old handling*)
+	noFiles = False;
+	consistent = BidsDcmConsistentQ[json[[GetJSONPosition[json, {{"ProtocolName", nameIn}}]]]];
+	debugBids["dcm2niix with consistent output: ", consistent];
+
+	Which[
+(*TODO
+I have to properly implement the logic that figures out if its siemens of Philips and if its individual files of 4D and if the correct 
+echo time is in the json. and then spit out warnings and skip when things are going wrong
+*)
+		(*if echo time exists assume 4D nii without correct echo times, only older dcm2niix writes 4D nii*)
+		KeyExistsQ[Lookup[datType, "Process", <||>], "EchoTime"] && !consistent,
+
+		pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+		debugBids["Converting MESE data, json position: ", pos];
+
+		(*get the json and data*)
+		(*-----*)AddToLog[{"Importing dataset with properties: ", nameIn}, 4];
+		pos = CheckPos[pos];
+		(*echo times - get the echo time from the data json if present*)
+		info = json[[pos]];
+
+		If[KeyExistsQ[info, "EchoTime"] && KeyExistsQ[info, "EchoTrainLength"] || info["Manufacturer"]==="Siemens",
+			{data, vox} = ImportNii[ConvertExtension[files[[pos]],".nii"]];
+			,
+			{data, fit, vox} = ImportNiiT2[ConvertExtension[files[[pos]],".nii"]];
+		];
+		(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+		(*echo = Lookup[info, "EchoTime", datType["Process", "EchoTime"]/1000.];*)
+		echo = datType["Process", "EchoTime"]/1000.;
+		nEch = Lookup[info, "EchoTrainLength", Length[data[[1]]]];
+		info = KeyDrop[info, "EchoTime"];
+		echo = <|
+			"EchoNumber" -> Range[nEch], 
+			"EchoTime" -> (echo + Range[0, nEch - 1] echo)
+		|>;
+		debugBids[echo];
+
+		,
+		(*Else its a list of single echo nii files*)
+		True,
+
+		If[consistent && KeyExistsQ[Lookup[datType, "Process", <||>], "EchoTime"],
+			(*-----*)AddToLog[{"The EchoTime of the config is ignored, the echo times are in the json files"}, 4]
+		];
+
+		(*get the position of the files needed*)
+		pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}, "EchoNumber"];
+		debugBids["Converting MESE data ", nameIn, ", json position: ", pos];
+		info = MergeJSON[json[[pos]]];
+
+		(*select only echos*)
+		len = info["AcquisitionNumber"];
+		len = If[ListQ[len], Max[len], Lookup[info, "EchoTrainLength", Length[pos]]];
+		pos = pos[[;; Min[len, Length[pos]]]];
+		info = MergeJSON[json[[pos]]];
+
+		(*-----*)AddToLog[{"Importing ", Length[pos], "dataset with properties: ", nameIn}, 4];
+
+		(*get the json and data*)
+		{data, vox} = Transpose[ImportNii /@ ConvertExtension[files[[pos]],".nii"]];
+
+		(*files of the newer dcm2niix have to be complete and in order: all echos, equal sizes and increasing echo times*)
+		noFiles = consistent && !And[
+			Length[pos] === Lookup[info, "EchoTrainLength", Length[pos]],
+			Length[DeleteDuplicates[Dimensions /@ data]] === 1,
+			OrderedQ[Flatten[{Lookup[info, "EchoTime", {}]}], Less]
+		];
+
+		If[noFiles,
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - INCOMPLETE OR UNORDERED ECHO FILES, convert the dicom data again !!!!!!!!!!!!!!!!!!!"}, 4];
+			debugBids["!!!!!!!!!!!!! Echo files: ", Length[pos], Dimensions /@ data, info["EchoTime"]];
+			,
+			(*older dcm2niix writes release 12 data in another order, newer always one file per echo*)
+			data = If[!consistent && ToExpression[First@StringSplit[info["SoftwareVersions"], "\\" | "."]] >= 12,
+				AssociateTo[info, "EchoTime" -> Sort[info["EchoTime"]]];
+				Partition[Flatten[data, 1], Length@data],(*philips release 12*)
+				aff = BidsAffine[files[[pos]]];
+				Transpose[data](*philips older release*)];
+			vox = First@vox;
+			(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+		];
+
+		echo = <||>;
+	];
+
+	If[!noFiles,
+
+	(*make the additional mandatory bids json values*)
+	infoExtra = Join[infoExtra, echo, <|
+		"FourthDimension"->"EchoTime",
+		"DataClass"->class
+	|>];
+
+	(*export to the correct folder*)
+	outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
+		"suf"->{datType["Suffix"]}|>];
+	(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
+	ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+	Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+
+	(*Delete used files*)
+	DelFiles[files[[posIn]], del];
+	];
+	]
 ]
 
 
@@ -3893,13 +3958,25 @@ DelFiles[files_, del_]:=Quiet@If[del,
 ];
 
 
+(*header geometry of the nii files, a header that can not be read is logged*)
+BidsFileGeometry[files_] := Block[{geo, bad},
+	geo = NiiFileGeometry /@ files;
+	bad = Pick[files, geo[[All, 2]], None];
+	If[bad =!= {},
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Can not read the header of", FileNameTake /@ bad, "!!!!!!!!!!!!!!!!!!!"}, 4]
+	];
+	geo
+]
+
+
 BidsAffine[files_] := Block[{affs},
 	(*scanner geometry of each nii file*)
-	affs = QMRITools`NiftiTools`Private`NiiFileAffine /@ Flatten[{files}];
+	affs = First /@ BidsFileGeometry[Flatten[{files}]];
 
 	Which[
 		(*no geometry in one of the files*)
 		affs === {} || MemberQ[affs, None],
+		(*-----*)AddToLog[{"No scanner position in the header, the output has no geometry"}, 4];
 		None,
 		(*files at different positions*)
 		Max[Abs[# - First[affs]] & /@ affs] > 0.01,
@@ -3913,22 +3990,35 @@ BidsAffine[files_] := Block[{affs},
 
 
 BidsGeometry[aff_, data_] := If[MatrixQ[aff] && ArrayQ[data],
-	<|"Geometry" -> QMRITools`NiftiTools`Private`GeometryInfo[aff, Dimensions[data]]|>,
+	<|"Geometry" -> GeometryInfo[aff, Dimensions[data]]|>,
 	<||>
 ]
 
 
-BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, over, warn, d, names},
+(*the value most stacks have, the first of them when tied*)
+BidsCommonVox[vox_] := Block[{v},
+	v = Round[vox, 0.001];
+	vox[[First@FirstPosition[v, First@MaximalBy[v, Count[v, #] &]]]]
+]
+
+
+(*stacks with another voxel size are rescaled to the common one*)
+BidsRescaleStacks[dat_, vox_, voxC_] := MapThread[If[Max[Abs[#2 - voxC]] < 0.001, #1, RescaleData[#1, {#2, voxC}]] &, {dat, vox}]
+
+
+BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, st, nzR, first, last, order, raw, over, warn, d, names},
 	(*scanner geometry and number of slices of each stack, no geometry gives the config path*)
-	geo = QMRITools`NiftiTools`Private`NiiFileGeometry /@ files;
-	If[!AllTrue[geo[[All, 1]], MatrixQ], Return[<||>, Block]];
+	geo = BidsFileGeometry[files];
+	names = BidsStackLabel /@ files;
+	If[!AllTrue[geo[[All, 1]], MatrixQ], Return[<|"NoPosition" -> Pick[names, MatrixQ /@ geo[[All, 1]], False]|>, Block]];
 	affs = geo[[All, 1]];
 	nz = geo[[All, 2, 1]];
-	names = Lookup[PartitionBidsName[FileBaseName[ConvertExtension[#, ".nii"]]], "stk", FileBaseName[#]] & /@ files;
 
-	(*slice direction and step of the first stack*)
+	(*slice direction of the first stack, the slice step of most stacks and the slices at that step*)
 	n = Normalize[affs[[1, 1 ;; 3, 1]]];
-	dz = Norm[affs[[1, 1 ;; 3, 1]]];
+	st = Norm /@ affs[[All, 1 ;; 3, 1]];
+	dz = BidsCommonVox[st];
+	nzR = Round[nz st/dz];
 
 	(*position of the first and last slice of each stack along the slice direction*)
 	first = n . (#[[1 ;; 3]] . {1, 1, 1, 1}) & /@ affs;
@@ -3936,11 +4026,11 @@ BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, 
 
 	(*order along the slice direction and the overlap in slices per pair*)
 	order = Ordering[first];
-	raw = (last[[Most[order]]] - first[[Rest[order]]])/dz + 1;
+	raw = (last[[Most[order]]] - first[[Rest[order]]] + (st[[Most[order]]] + st[[Rest[order]]])/2)/dz;
 	over = Round[raw];
 
 	(*a gap or a stack inside another can not be joined*)
-	If[AnyTrue[over, Negative] || AnyTrue[Transpose[{over, nz[[Most[order]]], nz[[Rest[order]]]}], #[[1]] >= Min[#[[2 ;;]]] &],
+	If[AnyTrue[over, Negative] || AnyTrue[Transpose[{over, nzR[[Most[order]]], nzR[[Rest[order]]]}], #[[1]] >= Min[#[[2 ;;]]] &],
 		Return[<|"Error" -> StringJoin["stacks ", ToString[names[[order]]], " overlap ", ToString[Round[raw, 0.1]], " slices: gap or stack inside another"]|>, Block]
 	];
 
@@ -3950,7 +4040,7 @@ BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, 
 	(*warnings for what the joining can not correct*)
 	warn = {
 		If[Max[Abs[raw - over], 0] > 0.1, StringJoin["overlap ", ToString[Round[raw, 0.01]], " slices is not a whole number, rounded to ", ToString[over]], Nothing],
-		If[Max[Abs[#[[1 ;; 3, 1 ;; 3]] - affs[[1, 1 ;; 3, 1 ;; 3]]] & /@ affs] > 0.01, "stacks differ in orientation or voxel size", Nothing],
+		If[Max[Abs[Transpose[Normalize /@ Transpose[#[[1 ;; 3, 1 ;; 3]]]] - Transpose[Normalize /@ Transpose[affs[[1, 1 ;; 3, 1 ;; 3]]]]] & /@ affs] > 0.01, "stacks differ in orientation", Nothing],
 		If[d > 0.5, StringJoin["stacks are shifted in plane by up to ", ToString[Round[d, 0.1]], " mm"], Nothing]
 	};
 
@@ -3958,6 +4048,7 @@ BidsStackOrder[files_] := Block[{geo, affs, nz, n, dz, first, last, order, raw, 
 		"Order" -> order,
 		"Overlap" -> over,
 		"Slices" -> nz[[order]],
+		"SlicesRescaled" -> nzR[[order]],
 		"Affine" -> affs[[First[order]]],
 		"Affines" -> affs[[order]],
 		"Warnings" -> warn,
@@ -4075,26 +4166,11 @@ SourceJSON[file_] := If[FileExistsQ[#], ImportJSON[#], <||>]&@ConvertExtension[f
 
 
 MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
-		con, fol, parts, type, files, sets, diffFile, nfile, keys, dixFiles, jsonFile, nFiles, phbpt, dbond,
-		outFile, json, echos, mag, ph, real, imag, dixVox, magM, B0mask, pos, e1, e2, b0i,
-		t2stari, watfr, fatfr, wat, fat, inph, outph, b0, t2star, r2star, phi, itt, res, outTypes, preProc, 
-		niiFileP, jsonFileP, data, grad, val, diffVox, mask, den, sig, snr, snr0, reg, mean, 
-		s0i, fri, adci, pD, tens, s0, out, l1, l2, l3, md, fa, rd, t2vox, t2w, t2f, b1, n, 
-		angle, ex, ref, thk, phii, phbpi, phbp, ta, filt, field, settingPre, settingPro, regF, coil, off, 
-		int, dint, suffix, types, flip, per, magph, split, ivim, shift, t2, pulse, cal,
-		fasc, fascm, fbval, sel, norm, rdim, raw, rmet, rician, sigI, bv, init, exist,
-		denOpts, dixOpts, epgOpts, phaseEchoes, phaseOpts, procInfo, precRatio, precResult,
-		t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo, regOpts, ivimOpts, tensOpts, fascOpts,
-		prec, fixT2, aniso, calib, epgOut, mcomp, recOut, scanOut, recSet, recJson, recVox,
-		dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff, recAff, diffAff, t2Aff, bp, bpt, phs
+		fol, parts, type, keys, procInfo, mcomp, files, sets, ta, io, info, pre
 	},
 
 	debugBids["Starting MuscleBidsProcessI"];
 	debugBids[{folIn, folOut}];
-
-	(*get the context for exporting*)
-	con = Context[con];
-	outTypes = {};
 
 	(*get the information needed for processing, e.g. session|repetition*)
 	{fol, parts} = PartitionBidsFolderName[folIn];
@@ -4124,781 +4200,841 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 	debugBids[Column@files];
 	debugBids[Column@sets];
 
-	(*loop over sets*)
+	(*folders and the json info every worker needs*)
+	io = {fol, folOut};
+	info = {keys, procInfo, mcomp};
+
+	(*loop over sets, one worker per data type*)
 	Table[
 		(*-----*)AddToLog[dataToLog@set, 2];
 		debugBids[{set, type, datType["Process", "Method"]}];
-		(*see which data type is expected*)
 		Switch[type,
-
 			"megre" | "tse",
-
-			(*-------------------------------------------*)
-			(*-------- Dixon processing scripts ---------*)
-			(*-------------------------------------------*)
-
-			Switch[datType["Process", "Method"],
-				"Dixon-S" | "Dixon-P" | "Dixon" | "Dixon-B" | "Dixon-A",
-
-				outFile = GenerateBidsFileName[folOut, set];
-				debugBids[outFile];
-
-				(*check if files are already done*)
-				If[CheckFile[outFile, "done", verCheck],
-					(*if check file has label done and version is recent skip*)
-					(*-----*)AddToLog["Processing already done for: ", True, 3];
-					(*-----*)AddToLog[outFile, 4],
-
-					(*-----*)AddToLog["Starting processing for data:", 3, True];
-					outTypes = {};
-					scanOut = {};
-					echos = {};
-					phaseOpts = {};
-					settingPro = <||>;
-					corr = <||>;
-					dixAff = None;
-
-					(*----------------------------------------------*)
-					(*-------- TSE/GE online recon scripts ---------*)
-					(*----------------------------------------------*)
-
-					(*branch 1: data with online reconstruction, default to the standard dixon types if not configured*)
-					(*results get overwritten by branch 2 if dixon processing is feasible.*)
-					If[MemberQ[{"Dixon-S", "Dixon-P", "Dixon-A"}, datType["Process", "Method"]],
-						(*Dixon-A without Types takes the scanner maps that are there*)
-						auto = datType["Process", "Method"] === "Dixon-A" && !KeyExistsQ[datType["Process"], "Types"];
-						suffix = If[auto,
-							dixonMapRoles,
-							Lookup[datType["Process"], "Types", {"wat", "fat", "inph", "outph"}]
-						];
-						If[MatrixQ[suffix], {suffix, types} = Transpose@suffix];
-
-						dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]&/@suffix;
-						nFiles = ConvertExtension[dixFiles, ".nii"];
-						(*-----*)AddToLog[First@dixFiles, 4];
-
-						exist = NiiFileExistQ /@ nFiles;
-						If[!Or@@exist,
-							(*-----*)AddToLog[{"Could not find any of the ", First@dixFiles}, 4],
-							If[!auto && !AllTrue[exist, TrueQ], (*-----*)AddToLog[{"Missing types for ", set, ": ", Pick[suffix, exist, False]}, 4]];
-							{suffix, nFiles} = {Pick[suffix, exist], Pick[nFiles, exist]};
-
-							(*-----*)AddToLog["Importing the data", 4];
-							{data, dixVox} = Transpose[ImportNii/@nFiles];
-							dixVox = First@dixVox;
-							dixAff = BidsAffine[nFiles];
-							json = ImportJSON[ConvertExtension[First[nFiles], ".json"]];
-
-							pos = Flatten[Position[suffix, #] & /@ {"inph", "outph", "fat", "wat"}];
-							debugBids[pos];
-							mask = If[pos==={}, 1,
-								Mask[NormalizeMeanData[Transpose[NormalizeData /@ data[[pos]]]], 15,
-									MaskSmoothing -> True, MaskComponents -> mcomp, MaskClosing -> 2, MaskDilation -> 1]
-							];
-							debugBids[{Dimensions@mask, Dimensions@data}];
-
-							If[MemberQ[suffix, "wat"], wat = mask data[[Position[suffix, "wat"][[1,1]]]]];
-							If[MemberQ[suffix, "fat"], fat = mask data[[Position[suffix, "fat"][[1,1]]]]];
-							If[MemberQ[suffix, "inph"], inph = mask data[[Position[suffix, "inph"][[1,1]]]]];
-							If[MemberQ[suffix, "outph"], outph = mask data[[Position[suffix, "outph"][[1,1]]]]];
-							If[MemberQ[suffix, "gof"], gof = mask data[[Position[suffix, "gof"][[1,1]]]] / 1000.];
-
-							If[MemberQ[suffix, "t2star"],
-								t2star = mask data[[Position[suffix, "t2star"][[1,1]]]] / 10000.;
-								r2star = DivideNoZero[1, t2star];
-								AppendTo[suffix, "r2star"]];
-							If[MemberQ[suffix, "fatfr"],
-								fatfr = mask data[[Position[suffix, "fatfr"][[1,1]]]] / 1000.;
-								If[!MemberQ[suffix, "watfr"], watfr = mask - fatfr; AppendTo[suffix, "watfr"]];
-							];
-
-							If[!MemberQ[suffix, "fatfr"] && MemberQ[suffix, "wat"] && MemberQ[suffix, "fat"],
-								{watfr, fatfr} = MaskData[DixonToPercent[wat, fat], mask];
-								AppendTo[suffix, "fatfr"];
-								If[!MemberQ[suffix, "watfr"], AppendTo[suffix, "watfr"]];
-							];
-
-							outTypes = suffix;
-							settingPro = <|"DixonSource" -> "ScannerRecon"|>;
-						];
-					(*close branch 1*)
-					];
-
-					(*-------------------------------------------*)
-					(*-------- GE offline recon scripts ---------*)
-					(*-------------------------------------------*)
-
-					(*branch 2: philips data with offline reconstruction not tested for Siemens*)
-					If[MemberQ[{"Dixon", "Dixon-B", "Dixon-A"}, datType["Process", "Method"]],
-						(*keep the scanner maps of branch 1, exported with the suffix scan when the fit below succeeds*)
-						recOut = Table[t -> ToExpression[con<>t], {t, outTypes}];
-						{recSet, recJson, recVox, recAff} = {settingPro, json, dixVox, dixAff};
-
-						(*input file names*)
-						dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]& /@ {"real", "imag"};
-						jsonFile = ConvertExtension[First@dixFiles, ".json"];
-						nFiles = ConvertExtension[dixFiles, ".nii"];
-						magph = False;
-
-						(*if not real imag check for mag phase*)
-						If[!FileExistsQ[jsonFile],
-							dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]& /@ {"", "ph"};
-							jsonFile = ConvertExtension[First@dixFiles, ".json"];
-							nFiles = ConvertExtension[dixFiles, ".nii"];
-							magph = True;
-						];
-
-						(*-----*)AddToLog[First@dixFiles, 4];
-
-						(*Check if needed json Exist*)
-						If[!FileExistsQ[jsonFile],
-							(*-----*)AddToLog["Could not find the needed JSON file", 4];
-							,
-							(*Check if needed nii Exist*)
-							If[!AllTrue[nFiles, NiiFileExistQ],
-								(*-----*)AddToLog[{"Could not find all the ", First@dixFiles}, 4];
-								,
-								(*-----*)AddToLog["Importing the data", 4];
-
-								(*import the data*)
-								json = ImportJSON[jsonFile];
-								{echos, field} = json /@ {"EchoTime", "MagneticFieldStrength"};
-
-								If[magph,
-									{{mag, ph}, dixVox} = Transpose[ImportNii/@nFiles];
-									real = mag Cos[ph];
-									imag = mag Sin[ph];
-									,
-									{{real, imag}, dixVox} = Transpose[ImportNii/@nFiles];
-									{mag, ph} = Through[{Abs, Arg}[real + I imag]];
-								];
-								dixVox = First@dixVox;
-								dixAff = BidsAffine[nFiles];
-								debugBids[{Length[echos], Dimensions[real]}];
-
-								(*check if number of echos matches number of volumes*)
-								If[Length[echos] =!= Dimensions[real][[2]],
-									(*-----*)AddToLog[{"!!!!! Dimensions echos not match !!!!! echos:", Length[echos], "volumes:", Dimensions[real][[2]], "- skipping Dixon fit"}, 4],
-
-									(*Apply background mask*)
-									magM = NormalizeMeanData@mag;
-									B0mask = Mask[magM, 15, MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2, MaskDilation->1];
-									{real, imag} = MaskData[#, B0mask] &/@ {real, imag};
-
-									(*-----*)AddToLog["Starting denoising and SNR calculation", 4, True];
-									denOpts = {PCAKernel -> 5, Method -> "Patch", PCAComplex -> True};
-									{{real, imag}, sig} = PCADeNoise[{real, imag}, Sequence @@ denOpts];
-									{mag, ph} = Through[{Abs, Arg}[real + I imag]];
-									snr = SNRCalc[Mean@Transpose@mag, sig];
-									prec = ConfigLookup[datType, "Process", "DixonPrecessions"];
-
-									Switch[datType["Process", "Method"],
-										(*Dixon processing scrip for multi echo gradient echo complex data as used in motion study*)
-										"Dixon" | "Dixon-A",
-
-										(*see if there are dixon flips*)
-										(*{{mag, ph, real, imag}, pos} = FixDixonFlips[{mag, ph, real, imag}];
-										(*-----*)If[pos=!={}, AddToLog[{"Found complex flips in volumes: ", pos}, 4]];*)
-
-										(*calculated field maps*)
-										(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
-										phaseOpts = {DixonFieldStrength -> field, DixonPrecessions -> prec,
-											DixonGraphCut -> ConfigLookup[datType, "Process", "DixonGraphCut"]};
-										{{b0i, t2stari, phii, phbpi}, {e1, e2, n}} = DixonPhase[{real, imag}, echos, Sequence @@ phaseOpts];
-										phaseEchoes = {e1, e2};
-										(*-----*)AddToLog[{"used echo ", ToString[e1], "(", 1000 echos[[e1]],"ms ) and", ToString[e2], "(", 1000 echos[[e2]], "ms )"}, 5];
-
-										(*perform the IDEAL dixon fit, with double bond fat model if enough echos*)
-										(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
-										fixT2 = ConfigLookup[datType, "Process", "DixonFixT2"];
-										(*with few echoes the bipolar phase terms are not fitted*)
-										{bp, bpt} = {Length[echos] > 3, Length[echos] > 4};
-										(*-----*)If[!bpt, AddToLog[{"!! Only", Length[echos], "echoes:", If[bp, "the bipolar phase time term is", "the bipolar phases are"],
-											"not fitted (no", If[bp, "phbpt", "phbp and phbpt"], "output)"}, 5]];
-										dixOpts = {
-											DixonPrecessions -> prec, DixonPhases -> {True, True, bp, True, bpt},
-											DixonFixT2 -> fixT2, DixonFieldStrength -> field,
-											DixonAmplitudes -> If[Length[echos] > 6, "CallDB", "Fixed"], DixonTolerance -> 1,
-											DixonPhaseCorrection -> ConfigLookup[datType, "Process", "DixonPhaseCorrection"],
-											DixonFixBonds -> If[Length[echos] > 6, ConfigLookup[datType, "Process", "DixonFixBonds"], False]
-										};
-
-										dixOut = DixonReconstruct[{real, imag}, echos, {b0i, t2stari, phii, phbpi}, Sequence @@ dixOpts,
-											DixonGeometry -> If[dixAff === None, dixVox, dixAff]];
-										{{watfr, fatfr}, sigs, {inph, outph}, {phs, {t2star, r2star}}, itt, res} = dixOut[[1 ;; 6]];
-										b0 = First[phs];
-										phbp = If[bp, phs[[2]], 0. b0];
-										phi = phs[[If[bp, 3, 2]]];
-										If[bpt, phbpt = phs[[4]]];
-										{wat, fat} = sigs[[1 ;; 2]];
-										corr = If[Length[dixOut] > 6, dixOut[[7]], <||>];
-										If[KeyExistsQ[corr, "PhaseCorrectionInfo"],
-											(*-----*)AddToLog[If[corr["PhaseCorrectionInfo", "Corrected"],
-												{"Echo phase correction:", corr["PhaseCorrectionInfo", "Voxels"], "low fat voxels,",
-													corr["PhaseCorrectionInfo", "Coordinates"], "coordinates"},
-												{"Echo phase correction skipped:", corr["PhaseCorrectionInfo", "Reason"]}
-											], 5]
-										];
-										If[KeyExistsQ[corr, "BondFitInfo"],
-											(*-----*)AddToLog[{"Fixed double bond:", Round[corr["BondFitInfo", "ReferenceDB"], 0.01], "from",
-												corr["BondFitInfo", "ReferenceVoxels"], "voxels (", corr["BondFitInfo", "ReferenceSource"], ")"}, 5]
-										];
-										outTypes = {If[bp, "phbp", Nothing], "phi", If[bpt, "phbpt", Nothing], "phii", "phbpi"};
-
-										(*double bond map, with fixed bonds dbond is the fitted map and dbondw the one used*)
-										If[Length[sigs] > 2,
-											If[KeyExistsQ[corr, "BondFit"],
-												{dbond, dbondw} = {corr["BondFit"], sigs[[3]]};
-												outTypes = Join[{"dbond", "dbondw"}, outTypes];
-												,
-												dbond = sigs[[3]];
-												PrependTo[outTypes, "dbond"];
-											]
-										];
-
-										(*echo phase correction map*)
-										If[KeyExistsQ[corr, "PhaseCorrection"],
-											phcal = corr["PhaseCorrection"];
-											PrependTo[outTypes, "phcal"];
-										];
-
-										(*with fixed T2 the fit gives R2', R2* adds the intrinsic water and fat R2 weighted by the fat fraction*)
-										t2sInfo = If[fixT2,
-											{t2prime, r2prime} = {t2star, r2star};
-											{rel, amp} = {DixonRelaxivity, DixonAmplitudes} /. Options[DixonReconstruct];
-											{r2w, r2f} = {1000. / rel[[1, 1]], 1000. Total[amp[[2]] / rel[[2]]] / Total[amp[[2]]]};
-											ffc = Clip[fatfr, {0, 1}];
-											r2star = Unitize[r2prime] (r2prime + (1 - ffc) r2w + ffc r2f);
-											t2star = DivideNoZero[1., r2star];
-											outTypes = Join[{"t2prime", "r2prime"}, outTypes];
-											<|"InitEcho" -> n, "R2Water [1/s]" -> r2w, "R2Fat [1/s]" -> r2f,
-												"Definition" -> "R2* = R2' + (1 - FF) R2Water + FF R2Fat, with R2' the fitted relaxation at fixed T2"|>
-											,
-											<|"InitEcho" -> n, "Definition" -> "fitted R2*"|>
-										];
-
-										,
-										(*Dixon processing scrip for multi echo gradient echo complex data as used in Bochum cohort*)
-										"Dixon-B",
-
-										(*uwrap and convert B0 to hz*)
-										(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
-										(*split unwrap assumes two legs, switch off for single limb data*)
-										b0i = ph[[All, -1]] - ph[[All, 1]];
-										b0i = If[ConfigLookup[datType, "Process", "DixonUnwrapSplit"] =!= False,
-											UnwrapSplit[b0i, mag, UnwrapDimension -> "3D", MonitorUnwrap -> False],
-											Unwrap[b0i, UnwrapDimension -> "3D", MonitorUnwrap -> False]
-										];
-										b0i = b0i/(2 Pi (Last[echos] - First[echos]));
-										phaseEchoes = {1, Length[echos]};
-										t2sInfo = <|"Init" -> "T2Fit of the magnitude", "Definition" -> "fitted R2*"|>;
-										(*calculate the t2 star from the two in phase images*)
-										t2stari = T2Fit[mag, echos][[2]];
-
-										debugBids[Dimensions/@{real,imag, b0i, t2stari}];
-										debugBids[echos];
-
-										(*perform the IDEAL dixon fit*)
-										(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
-										dixOpts = {DixonClipFraction -> True, DixonFieldStrength -> field, DixonPrecessions -> prec};
-										{{watfr, fatfr}, {wat, fat}, {inph, outph},
-											{{b0}, {t2star, r2star}}, itt, res} = DixonReconstruct[
-												{real, imag}, echos, {b0i, t2stari}, Sequence @@ dixOpts];
-									];
-
-									(*check the precession sense of the fat model on the fitted data*)
-									{precRatio, precResult} = DixonPrecessionCheck[{real, imag}, echos, fatfr,
-										If[datType["Process", "Method"] === "Dixon-B", 0., phbp],
-										DixonFieldStrength -> field, DixonPrecessions -> prec];
-									(*-----*)AddToLog[{"Precession check:", precResult, "- residual ratio", Round[precRatio, 0.01]}, 5];
-
-									(*settings used for the fit, exported with the data*)
-									settingPro = <|
-										"DixonSource" -> "QMRITools", "Denoise" -> OptionsToJSON[denOpts],
-										"DixonPhaseEchos" -> phaseEchoes, "DixonPhaseSettings" -> OptionsToJSON[phaseOpts],
-										"DixonSettings" -> OptionsToJSON[dixOpts], "DixonT2Star" -> JSONSafe[t2sInfo],
-										"DixonPrecessionCheck" -> <|"Ratio" -> Round[precRatio, 0.001], "Result" -> precResult|>,
-										"DixonCorrection" -> JSONSafe[KeyDrop[corr, {"PhaseCorrection", "BondFit"}]]
-									|>;
-
-									(*correct water and fat*)
-									{wat, fat} = Abs[{wat, fat}];
-
-									(*add outtypes present in both branches of dixon fitting*)
-									outTypes = Join[{"real", "imag", "mag", "ph", "b0i", "t2stari",
-										"b0", "t2star", "r2star", "inph", "outph", "wat", "fat",
-										"watfr", "fatfr", "itt", "res", "snr", "sig"}, outTypes];
-									scanOut = recOut;
-								] (*close echo check*)
-							] (*close nii check*)
-						] (*close json check*)
-					];(*close branch 2*)
-
-					(*export the calculated data, check file and compress once, for whichever branch(es) produced data*)
-					If[outTypes == {},
-						(*no data to process found*)
-						(*-----*)AddToLog[{"No data found for either branch, skipping: ", set}, 4]
-						,
-						(*data was found and processing done export what is needed *)
-						(*-----*)AddToLog["Exporting the calculated data to:", 4];
-						(*-----*)AddToLog[outFile,5];
-						(
-							ExportNii[ToExpression[con<>#], dixVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> dixAff];
-							Export[ConvertExtension[outFile <> "_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]]
-						) & /@ outTypes;
-
-						(*scanner maps next to the fit*)
-						Table[
-							ExportNii[Last[out], recVox, outFile<>"_"<>First[out]<>"scan.nii", CompressNii -> compress, NiiOffset -> recAff];
-							Export[ConvertExtension[outFile<>"_"<>First[out]<>"scan", ".json"], MergeJSON[{recJson, procInfo, recSet}]]
-						, {out, scanOut}];
-
-						MakeCheckFile[outFile, Sort@Join[
-							{"Check"->"done", "Outputs" -> Join[outTypes, (First[#]<>"scan")& /@ scanOut], "SetProperties"->set},
-							If[echos=!={}, {"EchoTimes"->echos}, {}]
-						]];
-
-						If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
-					];
-
-					(*-----*)AddToLog["Finished processing", 3, True];
-				];(*close dixon processing*)
-			,
-
-				_,
-				(*-------------------------------------------*)
-				(*-------------- Unknown megre --------------*)
-				(*-------------------------------------------*)
-				(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", type}, True, 3];
-			],
+			BidsProcessDixon[set, io, datType, verCheck, info],
 
 			"dwi",
+			(*processing is redone when the pre-processing ran*)
+			pre = BidsProcessDwiPrep[set, io, datType, verCheck, info];
+			BidsProcessDti[set, io, datType, verCheck, info, pre],
+
+			"mese",
+			BidsProcessMese[set, io, datType, verCheck, info],
+
+			_,
+			(*-----*)AddToLog["Unknown datatype for processing", 4]
+		]
+	, {set, sets}]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsProcessDixon*)
+
+
+BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcomp_}] := Block[{
+		con, dixFiles, jsonFile, nFiles, phbpt, dbond, outFile, json, echos, mag, ph, real, imag, dixVox, magM, B0mask,
+		pos, e1, e2, b0i, t2stari, watfr, fatfr, wat, fat, inph, outph, b0, t2star, r2star, phi, itt, res, outTypes,
+		data, mask, sig, snr, n, phii, phbpi, phbp, field, settingPro, suffix, types, magph, exist, denOpts,
+		dixOpts, phaseEchoes, phaseOpts, precRatio, precResult, t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo,
+		prec, fixT2, recOut, scanOut, recSet, recJson, recVox, dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff,
+		recAff, bp, bpt, phs
+	},
+
+	(*get the context for exporting*)
+	con = Context[con];
+
+	Switch[datType["Process", "Method"],
+		"Dixon-S" | "Dixon-P" | "Dixon" | "Dixon-B" | "Dixon-A",
+
+		outFile = GenerateBidsFileName[folOut, set];
+		debugBids[outFile];
+
+		(*check if files are already done*)
+		If[CheckFile[outFile, "done", verCheck],
+			(*if check file has label done and version is recent skip*)
+			(*-----*)AddToLog["Processing already done for: ", True, 3];
+			(*-----*)AddToLog[outFile, 4],
+
+			(*-----*)AddToLog["Starting processing for data:", 3, True];
+			outTypes = {};
+			scanOut = {};
+			echos = {};
+			phaseOpts = {};
+			settingPro = <||>;
+			corr = <||>;
+			dixAff = None;
+
+			(*----------------------------------------------*)
+			(*-------- TSE/GE online recon scripts ---------*)
+			(*----------------------------------------------*)
+
+			(*branch 1: data with online reconstruction, default to the standard dixon types if not configured*)
+			(*results get overwritten by branch 2 if dixon processing is feasible.*)
+			If[MemberQ[{"Dixon-S", "Dixon-P", "Dixon-A"}, datType["Process", "Method"]],
+				(*Dixon-A without Types takes the scanner maps that are there*)
+				auto = datType["Process", "Method"] === "Dixon-A" && !KeyExistsQ[datType["Process"], "Types"];
+				suffix = If[auto,
+					dixonMapRoles,
+					Lookup[datType["Process"], "Types", {"wat", "fat", "inph", "outph"}]
+				];
+				If[MatrixQ[suffix], {suffix, types} = Transpose@suffix];
+
+				dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]&/@suffix;
+				nFiles = ConvertExtension[dixFiles, ".nii"];
+				(*-----*)AddToLog[First@dixFiles, 4];
+
+				exist = NiiFileExistQ /@ nFiles;
+				If[!Or@@exist,
+					(*-----*)AddToLog[{"Could not find any of the ", First@dixFiles}, 4],
+					If[!auto && !AllTrue[exist, TrueQ], (*-----*)AddToLog[{"Missing types for ", set, ": ", Pick[suffix, exist, False]}, 4]];
+					{suffix, nFiles} = {Pick[suffix, exist], Pick[nFiles, exist]};
+
+					(*-----*)AddToLog["Importing the data", 4];
+					{data, dixVox} = Transpose[ImportNii/@nFiles];
+					dixVox = First@dixVox;
+					dixAff = BidsAffine[nFiles];
+					json = ImportJSON[ConvertExtension[First[nFiles], ".json"]];
+
+					pos = Flatten[Position[suffix, #] & /@ {"inph", "outph", "fat", "wat"}];
+					debugBids[pos];
+					mask = If[pos==={}, 1,
+						Mask[NormalizeMeanData[Transpose[NormalizeData /@ data[[pos]]]], 15,
+							MaskSmoothing -> True, MaskComponents -> mcomp, MaskClosing -> 2, MaskDilation -> 1]
+					];
+					debugBids[{Dimensions@mask, Dimensions@data}];
+
+					If[MemberQ[suffix, "wat"], wat = mask data[[Position[suffix, "wat"][[1,1]]]]];
+					If[MemberQ[suffix, "fat"], fat = mask data[[Position[suffix, "fat"][[1,1]]]]];
+					If[MemberQ[suffix, "inph"], inph = mask data[[Position[suffix, "inph"][[1,1]]]]];
+					If[MemberQ[suffix, "outph"], outph = mask data[[Position[suffix, "outph"][[1,1]]]]];
+					If[MemberQ[suffix, "gof"], gof = mask data[[Position[suffix, "gof"][[1,1]]]] / 1000.];
+
+					If[MemberQ[suffix, "t2star"],
+						t2star = mask data[[Position[suffix, "t2star"][[1,1]]]] / 10000.;
+						r2star = DivideNoZero[1, t2star];
+						AppendTo[suffix, "r2star"]];
+					If[MemberQ[suffix, "fatfr"],
+						fatfr = mask data[[Position[suffix, "fatfr"][[1,1]]]] / 1000.;
+						If[!MemberQ[suffix, "watfr"], watfr = mask - fatfr; AppendTo[suffix, "watfr"]];
+					];
+
+					If[!MemberQ[suffix, "fatfr"] && MemberQ[suffix, "wat"] && MemberQ[suffix, "fat"],
+						{watfr, fatfr} = MaskData[DixonToPercent[wat, fat], mask];
+						AppendTo[suffix, "fatfr"];
+						If[!MemberQ[suffix, "watfr"], AppendTo[suffix, "watfr"]];
+					];
+
+					outTypes = suffix;
+					settingPro = <|"DixonSource" -> "ScannerRecon"|>;
+				];
+			(*close branch 1*)
+			];
+
 			(*-------------------------------------------*)
-			(*--------- dwi processing script -----------*)
+			(*-------- GE offline recon scripts ---------*)
 			(*-------------------------------------------*)
 
-			(*input file names*)
-			diffFile = GenerateBidsFileName[fol, set];
-			jsonFile = ConvertExtension[diffFile, ".json"];
-			nfile = ConvertExtension[diffFile, ".nii"];
+			(*branch 2: philips data with offline reconstruction not tested for Siemens*)
+			If[MemberQ[{"Dixon", "Dixon-B", "Dixon-A"}, datType["Process", "Method"]],
+				(*keep the scanner maps of branch 1, exported with the suffix scan when the fit below succeeds*)
+				recOut = Table[t -> ToExpression[con<>t], {t, outTypes}];
+				{recSet, recJson, recVox, recAff} = {settingPro, json, dixVox, dixAff};
 
-			(*output file names*)
-			outFile = GenerateBidsFileName[folOut, set];
-			debugBids[outFile];
+				(*input file names*)
+				dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]& /@ {"real", "imag"};
+				jsonFile = ConvertExtension[First@dixFiles, ".json"];
+				nFiles = ConvertExtension[dixFiles, ".nii"];
+				magph = False;
 
-			(*default settings*)
-			settingPre = settingPro = <||>;
-
-			(*-------------------------------------------*)
-			(*------- dwi pre -processing script --------*)
-			(*-------------------------------------------*)
-
-			(*check if pre-processing is already done*)
-			preProc = False;
-			If[CheckFile[outFile<>"_prep", "done", verCheck],
-				(*if check file has label done and version is recent skip*)
-				(*-----*)AddToLog["Pre-processing already done for: ", True, 3];
-				(*-----*)AddToLog[outFile, 4],
-				(*-----*)AddToLog["Starting pre-processing for data:", 3, True];
-				(*-----*)AddToLog[diffFile, 4];
-
+				(*if not real imag check for mag phase*)
 				If[!FileExistsQ[jsonFile],
-					(*-----*)AddToLog["Could not find the needed JSON file",4],
+					dixFiles = GenerateBidsFileName[fol, <|set, "suf"->{datType["Suffix"], #}|>]& /@ {"", "ph"};
+					jsonFile = ConvertExtension[First@dixFiles, ".json"];
+					nFiles = ConvertExtension[dixFiles, ".nii"];
+					magph = True;
+				];
+
+				(*-----*)AddToLog[First@dixFiles, 4];
+
+				(*Check if needed json Exist*)
+				If[!FileExistsQ[jsonFile],
+					(*-----*)AddToLog["Could not find the needed JSON file", 4];
+					,
 					(*Check if needed nii Exist*)
-					If[!(NiiFileExistQ[nfile] && FileExistsQ[ConvertExtension[nfile,".bval"]] && 
-						FileExistsQ[ConvertExtension[nfile,".bvec"]]),
-						(*-----*)AddToLog[{"Skipping, could not find .nii, .bval and .bvec"}, 4],
+					If[!AllTrue[nFiles, NiiFileExistQ],
+						(*-----*)AddToLog[{"Could not find all the ", First@dixFiles}, 4];
+						,
 						(*-----*)AddToLog["Importing the data", 4];
 
 						(*import the data*)
 						json = ImportJSON[jsonFile];
-						{raw, grad, val, diffVox} = ImportNiiDiff[nfile, FlipBvec->False];
-						diffAff = BidsAffine[nfile];
-						{raw, grad, val} = SortDiffusionData[NormalizeData[raw], grad, val];
-						debugBids[{"Raw data dimensions", Dimensions[raw]}];
+						{echos, field} = json /@ {"EchoTime", "MagneticFieldStrength"};
 
-						(*gradient flip correction*)
-						{flip, per} = ConfigLookup[datType, "Process", "FlipPermute"];
-						settingPre = MergeConfig[settingPre, <| "FlipPermute" -> {flip, per} |>];
-						(*-----*)AddToLog[{"Gradient flips used: ", flip, per}, 4];
-						grad = FlipGradientOrientation[grad, flip, per];
+						If[magph,
+							{{mag, ph}, dixVox} = Transpose[ImportNii/@nFiles];
+							real = mag Cos[ph];
+							imag = mag Sin[ph];
+							,
+							{{real, imag}, dixVox} = Transpose[ImportNii/@nFiles];
+							{mag, ph} = Through[{Abs, Arg}[real + I imag]];
+						];
+						dixVox = First@dixVox;
+						dixAff = BidsAffine[nFiles];
+						debugBids[{Length[echos], Dimensions[real]}];
 
-						(*Denoise and SNR*)
-						(*-----*)AddToLog["Starting dwi denoising", 4];
-						mask = Mask[NormalizeMeanData[raw], ConfigLookup[datType, "Process", "Masking"], 
-							MaskSmoothing->True, MaskComponents -> mcomp, MaskDilation->1];
-						rician = ConfigLookup[datType, "Process", "RicianCorrection"];
-						settingPre = MergeConfig[settingPre, <| "RicianCorrection" -> rician |>];
-						denOpts = {Method -> "Similarity", PCAKernel -> 5, PCATolerance -> 0, PCARicianCorrect -> rician};
-						settingPre = MergeConfig[settingPre, <| "Denoise" -> OptionsToJSON[denOpts] |>];
-						{den, sig} = PCADeNoise[raw, mask, PCAOutput -> False, Sequence @@ denOpts];
-						snr = SNRCalc[den, sig];
-						snr0 = Mean@Transpose@First@SelectBvalueData[{snr, val}, {0, Max[{2, Min[val]}]}];
-						debugBids[{"de-noised data dimensions", Dimensions[den]}];
+						(*check if number of echos matches number of volumes*)
+						If[Length[echos] =!= Dimensions[real][[2]],
+							(*-----*)AddToLog[{"!!!!! Dimensions echos not match !!!!! echos:", Length[echos], "volumes:", Dimensions[real][[2]], "- skipping Dixon fit"}, 4],
 
-						(*register data - 2D or 3D - each side separate*)
-						(*-----*)AddToLog["Starting dwi motion and eddy correction", 4];
-						rdim = ConfigLookup[datType, "Process", "RegistrationDimension"];
-						rmet = ConfigLookup[datType, "Process", "RegistrationMethod"];
-						split = ConfigLookup[datType, "Process", "SplitRegistration"];
+							(*Apply background mask*)
+							magM = NormalizeMeanData@mag;
+							B0mask = Mask[magM, 15, MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2, MaskDilation->1];
+							{real, imag} = MaskData[#, B0mask] &/@ {real, imag};
 
-						settingPre = MergeConfig[settingPre, <|
-							"RegistrationDimension" -> rdim,
-							"RegistrationMethod" -> rmet,
-							"SplitRegistration" -> split
-						|>];
-						split = ConfigLookup[datType, "Process", "SplitRegistration"];
-						regF = If[rdim==="2D", split = False; RegisterCardiacData, 
-							If[split, RegisterDiffusionDataSplit, RegisterDiffusionData]];
-						
+							(*-----*)AddToLog["Starting denoising and SNR calculation", 4, True];
+							denOpts = {PCAKernel -> 5, Method -> "Patch", PCAComplex -> True};
+							{{real, imag}, sig} = PCADeNoise[{real, imag}, Sequence @@ denOpts];
+							{mag, ph} = Through[{Abs, Arg}[real + I imag]];
+							snr = SNRCalc[Mean@Transpose@mag, sig];
+							prec = ConfigLookup[datType, "Process", "DixonPrecessions"];
 
-						debugBids[{"Registration function", regF}];
-						regOpts = {Iterations -> 300, NumberSamples -> 5000, MethodReg -> rmet, InterpolationOrderReg -> 1,
-							BsplineSpacing -> {30, 30, 30}, BsplineDirections -> {0, 1, 1}};
-						settingPre = MergeConfig[settingPre, <| "Registration" -> <|"Function" -> SymbolName[regF], "Settings" -> OptionsToJSON[regOpts]|> |>];
-						reg = regF[{den, mask, diffVox}, PrintTempDirectory -> False, Sequence @@ regOpts];
+							Switch[datType["Process", "Method"],
+								(*Dixon processing scrip for multi echo gradient echo complex data as used in motion study*)
+								"Dixon" | "Dixon-A",
 
-						(*anisotropic filtering*)
-						aniso = ConfigLookup[datType, "Process", "AnisotropicFilter"];
-						(*-----*)AddToLog[If[aniso, "Starting anisotropic data smoothing", "No anisotropic data smoothing"], 4];
-						filt = If[aniso, Unitize[reg] P2SDenoise[reg, mask], reg];
-						settingPre = MergeConfig[settingPre, <| "AnisotropicFilter" -> If[aniso, "P2SDenoise", "None"] |>];
+								(*see if there are dixon flips*)
+								(*{{mag, ph, real, imag}, pos} = FixDixonFlips[{mag, ph, real, imag}];
+								(*-----*)If[pos=!={}, AddToLog[{"Found complex flips in volumes: ", pos}, 4]];*)
+
+								(*calculated field maps*)
+								(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
+								phaseOpts = {DixonFieldStrength -> field, DixonPrecessions -> prec,
+									DixonGraphCut -> ConfigLookup[datType, "Process", "DixonGraphCut"]};
+								{{b0i, t2stari, phii, phbpi}, {e1, e2, n}} = DixonPhase[{real, imag}, echos, Sequence @@ phaseOpts];
+								phaseEchoes = {e1, e2};
+								(*-----*)AddToLog[{"used echo ", ToString[e1], "(", 1000 echos[[e1]],"ms ) and", ToString[e2], "(", 1000 echos[[e2]], "ms )"}, 5];
+
+								(*perform the IDEAL dixon fit, with double bond fat model if enough echos*)
+								(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
+								fixT2 = ConfigLookup[datType, "Process", "DixonFixT2"];
+								(*with few echoes the bipolar phase terms are not fitted*)
+								{bp, bpt} = {Length[echos] > 3, Length[echos] > 4};
+								(*-----*)If[!bpt, AddToLog[{"!! Only", Length[echos], "echoes:", If[bp, "the bipolar phase time term is", "the bipolar phases are"],
+									"not fitted (no", If[bp, "phbpt", "phbp and phbpt"], "output)"}, 5]];
+								dixOpts = {
+									DixonPrecessions -> prec, DixonPhases -> {True, True, bp, True, bpt},
+									DixonFixT2 -> fixT2, DixonFieldStrength -> field,
+									DixonAmplitudes -> If[Length[echos] > 6, "CallDB", "Fixed"], DixonTolerance -> 1,
+									DixonPhaseCorrection -> ConfigLookup[datType, "Process", "DixonPhaseCorrection"],
+									DixonFixBonds -> If[Length[echos] > 6, ConfigLookup[datType, "Process", "DixonFixBonds"], False]
+								};
+
+								dixOut = DixonReconstruct[{real, imag}, echos, {b0i, t2stari, phii, phbpi}, Sequence @@ dixOpts,
+									DixonGeometry -> If[dixAff === None, dixVox, dixAff]];
+								{{watfr, fatfr}, sigs, {inph, outph}, {phs, {t2star, r2star}}, itt, res} = dixOut[[1 ;; 6]];
+								b0 = First[phs];
+								phbp = If[bp, phs[[2]], 0. b0];
+								phi = phs[[If[bp, 3, 2]]];
+								If[bpt, phbpt = phs[[4]]];
+								{wat, fat} = sigs[[1 ;; 2]];
+								corr = If[Length[dixOut] > 6, dixOut[[7]], <||>];
+								If[KeyExistsQ[corr, "PhaseCorrectionInfo"],
+									(*-----*)AddToLog[If[corr["PhaseCorrectionInfo", "Corrected"],
+										{"Echo phase correction:", corr["PhaseCorrectionInfo", "Voxels"], "low fat voxels,",
+											corr["PhaseCorrectionInfo", "Coordinates"], "coordinates"},
+										{"Echo phase correction skipped:", corr["PhaseCorrectionInfo", "Reason"]}
+									], 5]
+								];
+								If[KeyExistsQ[corr, "BondFitInfo"],
+									(*-----*)AddToLog[{"Fixed double bond:", Round[corr["BondFitInfo", "ReferenceDB"], 0.01], "from",
+										corr["BondFitInfo", "ReferenceVoxels"], "voxels (", corr["BondFitInfo", "ReferenceSource"], ")"}, 5]
+								];
+								outTypes = {If[bp, "phbp", Nothing], "phi", If[bpt, "phbpt", Nothing], "phii", "phbpi"};
+
+								(*double bond map, with fixed bonds dbond is the fitted map and dbondw the one used*)
+								If[Length[sigs] > 2,
+									If[KeyExistsQ[corr, "BondFit"],
+										{dbond, dbondw} = {corr["BondFit"], sigs[[3]]};
+										outTypes = Join[{"dbond", "dbondw"}, outTypes];
+										,
+										dbond = sigs[[3]];
+										PrependTo[outTypes, "dbond"];
+									]
+								];
+
+								(*echo phase correction map*)
+								If[KeyExistsQ[corr, "PhaseCorrection"],
+									phcal = corr["PhaseCorrection"];
+									PrependTo[outTypes, "phcal"];
+								];
+
+								(*with fixed T2 the fit gives R2', R2* adds the intrinsic water and fat R2 weighted by the fat fraction*)
+								t2sInfo = If[fixT2,
+									{t2prime, r2prime} = {t2star, r2star};
+									{rel, amp} = {DixonRelaxivity, DixonAmplitudes} /. Options[DixonReconstruct];
+									{r2w, r2f} = {1000. / rel[[1, 1]], 1000. Total[amp[[2]] / rel[[2]]] / Total[amp[[2]]]};
+									ffc = Clip[fatfr, {0, 1}];
+									r2star = Unitize[r2prime] (r2prime + (1 - ffc) r2w + ffc r2f);
+									t2star = DivideNoZero[1., r2star];
+									outTypes = Join[{"t2prime", "r2prime"}, outTypes];
+									<|"InitEcho" -> n, "R2Water [1/s]" -> r2w, "R2Fat [1/s]" -> r2f,
+										"Definition" -> "R2* = R2' + (1 - FF) R2Water + FF R2Fat, with R2' the fitted relaxation at fixed T2"|>
+									,
+									<|"InitEcho" -> n, "Definition" -> "fitted R2*"|>
+								];
+
+								,
+								(*Dixon processing scrip for multi echo gradient echo complex data as used in Bochum cohort*)
+								"Dixon-B",
+
+								(*uwrap and convert B0 to hz*)
+								(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
+								(*split unwrap assumes two legs, switch off for single limb data*)
+								b0i = ph[[All, -1]] - ph[[All, 1]];
+								b0i = If[ConfigLookup[datType, "Process", "DixonUnwrapSplit"] =!= False,
+									UnwrapSplit[b0i, mag, UnwrapDimension -> "3D", MonitorUnwrap -> False],
+									Unwrap[b0i, UnwrapDimension -> "3D", MonitorUnwrap -> False]
+								];
+								b0i = b0i/(2 Pi (Last[echos] - First[echos]));
+								phaseEchoes = {1, Length[echos]};
+								t2sInfo = <|"Init" -> "T2Fit of the magnitude", "Definition" -> "fitted R2*"|>;
+								(*calculate the t2 star from the two in phase images*)
+								t2stari = T2Fit[mag, echos][[2]];
+
+								debugBids[Dimensions/@{real,imag, b0i, t2stari}];
+								debugBids[echos];
+
+								(*perform the IDEAL dixon fit*)
+								(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
+								dixOpts = {DixonClipFraction -> True, DixonFieldStrength -> field, DixonPrecessions -> prec};
+								{{watfr, fatfr}, {wat, fat}, {inph, outph},
+									{{b0}, {t2star, r2star}}, itt, res} = DixonReconstruct[
+										{real, imag}, echos, {b0i, t2stari}, Sequence @@ dixOpts];
+							];
+
+							(*check the precession sense of the fat model on the fitted data*)
+							{precRatio, precResult} = DixonPrecessionCheck[{real, imag}, echos, fatfr,
+								If[datType["Process", "Method"] === "Dixon-B", 0., phbp],
+								DixonFieldStrength -> field, DixonPrecessions -> prec];
+							(*-----*)AddToLog[{"Precession check:", precResult, "- residual ratio", Round[precRatio, 0.01]}, 5];
+
+							(*settings used for the fit, exported with the data*)
+							settingPro = <|
+								"DixonSource" -> "QMRITools", "Denoise" -> OptionsToJSON[denOpts],
+								"DixonPhaseEchos" -> phaseEchoes, "DixonPhaseSettings" -> OptionsToJSON[phaseOpts],
+								"DixonSettings" -> OptionsToJSON[dixOpts], "DixonT2Star" -> JSONSafe[t2sInfo],
+								"DixonPrecessionCheck" -> <|"Ratio" -> Round[precRatio, 0.001], "Result" -> precResult|>,
+								"DixonCorrection" -> JSONSafe[KeyDrop[corr, {"PhaseCorrection", "BondFit"}]]
+							|>;
+
+							(*correct water and fat*)
+							{wat, fat} = Abs[{wat, fat}];
+
+							(*add outtypes present in both branches of dixon fitting*)
+							outTypes = Join[{"real", "imag", "mag", "ph", "b0i", "t2stari",
+								"b0", "t2star", "r2star", "inph", "outph", "wat", "fat",
+								"watfr", "fatfr", "itt", "res", "snr", "sig"}, outTypes];
+							scanOut = recOut;
+						] (*close echo check*)
+					] (*close nii check*)
+				] (*close json check*)
+			];(*close branch 2*)
+
+			(*export the calculated data, check file and compress once, for whichever branch(es) produced data*)
+			If[outTypes == {},
+				(*no data to process found*)
+				(*-----*)AddToLog[{"No data found for either branch, skipping: ", set}, 4]
+				,
+				(*data was found and processing done export what is needed *)
+				(*-----*)AddToLog["Exporting the calculated data to:", 4];
+				(*-----*)AddToLog[outFile,5];
+				(
+					ExportNii[ToExpression[con<>#], dixVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> dixAff];
+					Export[ConvertExtension[outFile <> "_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]]
+				) & /@ outTypes;
+
+				(*scanner maps next to the fit*)
+				Table[
+					ExportNii[Last[out], recVox, outFile<>"_"<>First[out]<>"scan.nii", CompressNii -> compress, NiiOffset -> recAff];
+					Export[ConvertExtension[outFile<>"_"<>First[out]<>"scan", ".json"], MergeJSON[{recJson, procInfo, recSet}]]
+				, {out, scanOut}];
+
+				MakeCheckFile[outFile, Sort@Join[
+					{"Check"->"done", "Outputs" -> Join[outTypes, (First[#]<>"scan")& /@ scanOut], "SetProperties"->set},
+					If[echos=!={}, {"EchoTimes"->echos}, {}]
+				]];
+
+				If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
+			];
+
+			(*-----*)AddToLog["Finished processing", 3, True];
+		];(*close dixon processing*)
+	,
+
+		_,
+		(*-------------------------------------------*)
+		(*-------------- Unknown megre --------------*)
+		(*-------------------------------------------*)
+		(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", datType["Type"]}, True, 3];
+	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsProcessDwiPrep*)
+
+
+BidsProcessDwiPrep[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
+		con, diffFile, nfile, jsonFile, outFile, json, outTypes, grad, val, diffVox, mask, den, sig, snr, snr0, reg,
+		filt, settingPre, regF, flip, per, split, rdim, raw, rmet, rician, denOpts, regOpts, aniso, diffAff, preProc
+	},
+
+	(*get the context for exporting*)
+	con = Context[con];
+
+	(*input file names*)
+	diffFile = GenerateBidsFileName[fol, set];
+	jsonFile = ConvertExtension[diffFile, ".json"];
+	nfile = ConvertExtension[diffFile, ".nii"];
+
+	(*output file names*)
+	outFile = GenerateBidsFileName[folOut, set];
+	debugBids[outFile];
+
+	(*default settings*)
+	settingPre = <||>;
+
+	(*-------------------------------------------*)
+	(*------- dwi pre -processing script --------*)
+	(*-------------------------------------------*)
+
+	(*check if pre-processing is already done*)
+	preProc = False;
+	If[CheckFile[outFile<>"_prep", "done", verCheck],
+		(*if check file has label done and version is recent skip*)
+		(*-----*)AddToLog["Pre-processing already done for: ", True, 3];
+		(*-----*)AddToLog[outFile, 4],
+		(*-----*)AddToLog["Starting pre-processing for data:", 3, True];
+		(*-----*)AddToLog[diffFile, 4];
+
+		If[!FileExistsQ[jsonFile],
+			(*-----*)AddToLog["Could not find the needed JSON file",4],
+			(*Check if needed nii Exist*)
+			If[!(NiiFileExistQ[nfile] && FileExistsQ[ConvertExtension[nfile,".bval"]] && 
+				FileExistsQ[ConvertExtension[nfile,".bvec"]]),
+				(*-----*)AddToLog[{"Skipping, could not find .nii, .bval and .bvec"}, 4],
+				(*-----*)AddToLog["Importing the data", 4];
+
+				(*import the data*)
+				json = ImportJSON[jsonFile];
+				{raw, grad, val, diffVox} = ImportNiiDiff[nfile, FlipBvec->False];
+				diffAff = BidsAffine[nfile];
+				{raw, grad, val} = SortDiffusionData[NormalizeData[raw], grad, val];
+				debugBids[{"Raw data dimensions", Dimensions[raw]}];
+
+				(*gradient flip correction*)
+				{flip, per} = ConfigLookup[datType, "Process", "FlipPermute"];
+				settingPre = MergeConfig[settingPre, <| "FlipPermute" -> {flip, per} |>];
+				(*-----*)AddToLog[{"Gradient flips used: ", flip, per}, 4];
+				grad = FlipGradientOrientation[grad, flip, per];
+
+				(*Denoise and SNR*)
+				(*-----*)AddToLog["Starting dwi denoising", 4];
+				mask = Mask[NormalizeMeanData[raw], ConfigLookup[datType, "Process", "Masking"], 
+					MaskSmoothing->True, MaskComponents -> mcomp, MaskDilation->1];
+				rician = ConfigLookup[datType, "Process", "RicianCorrection"];
+				settingPre = MergeConfig[settingPre, <| "RicianCorrection" -> rician |>];
+				denOpts = {Method -> "Similarity", PCAKernel -> 5, PCATolerance -> 0, PCARicianCorrect -> rician};
+				settingPre = MergeConfig[settingPre, <| "Denoise" -> OptionsToJSON[denOpts] |>];
+				{den, sig} = PCADeNoise[raw, mask, PCAOutput -> False, Sequence @@ denOpts];
+				snr = SNRCalc[den, sig];
+				snr0 = Mean@Transpose@First@SelectBvalueData[{snr, val}, {0, Max[{2, Min[val]}]}];
+				debugBids[{"de-noised data dimensions", Dimensions[den]}];
+
+				(*register data - 2D or 3D - each side separate*)
+				(*-----*)AddToLog["Starting dwi motion and eddy correction", 4];
+				rdim = ConfigLookup[datType, "Process", "RegistrationDimension"];
+				rmet = ConfigLookup[datType, "Process", "RegistrationMethod"];
+				split = ConfigLookup[datType, "Process", "SplitRegistration"];
+
+				settingPre = MergeConfig[settingPre, <|
+					"RegistrationDimension" -> rdim,
+					"RegistrationMethod" -> rmet,
+					"SplitRegistration" -> split
+				|>];
+				split = ConfigLookup[datType, "Process", "SplitRegistration"];
+				regF = If[rdim==="2D", split = False; RegisterCardiacData, 
+					If[split, RegisterDiffusionDataSplit, RegisterDiffusionData]];
+				
+
+				debugBids[{"Registration function", regF}];
+				regOpts = {Iterations -> 300, NumberSamples -> 5000, MethodReg -> rmet, InterpolationOrderReg -> 1,
+					BsplineSpacing -> {30, 30, 30}, BsplineDirections -> {0, 1, 1}};
+				settingPre = MergeConfig[settingPre, <| "Registration" -> <|"Function" -> SymbolName[regF], "Settings" -> OptionsToJSON[regOpts]|> |>];
+				reg = regF[{den, mask, diffVox}, PrintTempDirectory -> False, Sequence @@ regOpts];
+
+				(*anisotropic filtering*)
+				aniso = ConfigLookup[datType, "Process", "AnisotropicFilter"];
+				(*-----*)AddToLog[If[aniso, "Starting anisotropic data smoothing", "No anisotropic data smoothing"], 4];
+				filt = If[aniso, Unitize[reg] P2SDenoise[reg, mask], reg];
+				settingPre = MergeConfig[settingPre, <| "AnisotropicFilter" -> If[aniso, "P2SDenoise", "None"] |>];
+
+				(*export all the calculated data*)
+				(*-----*)AddToLog["Exporting the calculated data to:", 4];
+				(*-----*)AddToLog[outFile, 5];
+				outTypes = {"raw", "den", "reg", "filt", "sig", "snr0", "snr"};
+
+				(
+					ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
+					If[MemberQ[{"reg", "filt"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
+					Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPre}]];
+				) & /@ outTypes;
+
+				(*export the check file*)
+				MakeCheckFile[outFile<>"_prep", Sort@Join[
+					{"Check"->"done", "Bvalue" -> val, "Gradient" -> grad, 
+					"Outputs" -> outTypes, "SetProperties"->set},
+					Normal@KeyTake[json, keys]
+				]];
+
+				(*compress the nii files if compression during ExportNii -> False*)
+				If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
+
+				(*-----*)AddToLog["Finished pre-processing", 3, True];
+
+				(*Set pre processing true, overrules check file for processing*)
+				preProc = True;
+			]
+		]
+	(*close preprocessing*)
+	];
+
+	preProc
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsProcessDti*)
+
+
+BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}, preProc_] := Block[{
+		con, outFile, json, res, outTypes, niiFileP, jsonFileP, data, grad, val, diffVox, mask, reg, mean, s0i, fri,
+		adci, pD, tens, s0, out, l1, l2, l3, md, fa, rd, field, settingPro, coil, off, int, dint, ivim, fasc, fascm,
+		fbval, sel, norm, sigI, bv, init, ivimOpts, tensOpts, fascOpts, diffAff
+	},
+
+	(*get the context for exporting*)
+	con = Context[con];
+
+	(*output file name and default settings*)
+	outFile = GenerateBidsFileName[folOut, set];
+	settingPro = <||>;
+
+	Switch[datType["Process", "Method"],
+
+		"DTI",
+		(*-------------------------------------------*)
+		(*---------- dwi processing script ----------*)
+		(*-------------------------------------------*)
+
+		(*input file for processing*)
+		niiFileP = ConvertExtension[GenerateBidsFileName[folOut, <|set, "suf"->{datType["Suffix"], "filt"}|>],".nii"];
+		jsonFileP = ConvertExtension[niiFileP, ".json"];
+
+		(*check if processing is already done, redo is prep is done*)					
+		If[If[!preProc, CheckFile[outFile, "done", verCheck], False],
+			(*if check file has label done and version is recent skip*)
+			(*-----*)AddToLog["Processing already done for: ", True, 3];
+			(*-----*)AddToLog[outFile, 4],
+			(*-----*)AddToLog["Starting processing for data:", 3, True];
+			(*-----*)AddToLog[niiFileP, 4];
+			outTypes = {};
+
+			If[!FileExistsQ[jsonFileP],
+				(*-----*)AddToLog["Could not find the needed JSON file", 4];,
+
+				(*Check if the needed nii files exist*)
+				If[!(NiiFileExistQ[niiFileP]&&FileExistsQ[ConvertExtension[niiFileP,".bval"]]&&FileExistsQ[ConvertExtension[niiFileP,".bvec"]]),
+					(*-----*)AddToLog[{"Skipping, could not find .nii, .bval and .bvec"}, 4],
+					(*-----*)AddToLog["Importing the data", 4];
+
+					(*import the data*)
+					json = ImportJSON[jsonFileP];
+					{data, grad, val, diffVox} = ImportNiiDiff[niiFileP, FlipBvec->False];
+					diffAff = BidsAffine[niiFileP];
+					mask = Mask[NormalizeMeanData[data], ConfigLookup[datType, "Process", "Masking"], 
+						MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2];
+					data = MaskData[data, mask];
+
+					(*perform gradient nonlinearity correction*)
+					coil = ConfigLookup[datType, "Process", "GradientCorrection"];
+					settingPro = Join[settingPro, <|"GradientCorrection"->coil|>];
+					off = Lookup[json, "Offset", False];
+					If[!StringQ[coil], coil = False,
+						(*-----*)AddToLog[{"Using Gradient correction: ", coil}, 4];
+						If[!VectorQ[off], coil = False;
+							(*-----*)AddToLog["No offset defined in json, skipping grad correction" , 5],
+							{int, dint} = MakeGradientDerivatives[diffVox, coil];
+							coil = {diffVox, off, dint};
+							outTypes = Join[{"field"}, outTypes];
+						];
+					];
+
+					(*perform ivim correction*)
+					ivim = ConfigLookup[datType, "Process", "IVIMCorrection"];
+					settingPro = Join[settingPro, <|"IVIMCorrection"->ivim|>];
+					If[ivim, (*-----*)AddToLog["Starting ivim calculation", 4];
+						(*make initial guess for ivim*)
+						{mean, bv} = MeanBvalueSignal[data, val];
+						sigI = MeanSignal[mean];
+						init = IVIMCalc[sigI, bv, {1, .05, .0015, .015}, IVIMFixed -> False, IVIMConstrained -> False];
+						debugBids[{"IVIM Init", init}];
+						(*actual ivim fitting*)
+						ivimOpts = {IVIMConstrained -> True, IVIMFixed -> True};
+						settingPro = Join[settingPro, <|"IVIMSettings" -> Join[OptionsToJSON[ivimOpts], <|"Init {S0, f, D, D*}" -> init|>]|>];
+						{s0i, fri, adci, pD} = If[coil === False,
+							(*use normal b-value*)
+							IVIMCalc[data, val, init, Parallelize -> True, Sequence @@ ivimOpts],
+							(*use gradient field corrected b-value*)
+							IVIMCalc[data, {val, grad}, init, coil, Parallelize -> True, Sequence @@ ivimOpts]
+						];
+						debugBids[{"IVIM fit results", MinMax/@{s0i, fri, adci, pD}}];
+						data = First@IVIMCorrectData[data, {s0i, fri, pD}, val, FilterMaps->False];
+						adci = 1000 adci;
+						outTypes = Join[{"mean", "adci", "fri", "s0i"}, outTypes];
+					];
+
+					(*perform the actual tensor calculation*)
+					(*-----*)AddToLog["Starting tensor calculation", 4];
+					tensOpts = {Method -> "iWLLS", RobustFit -> True};
+					settingPro = Join[settingPro, <|"TensorSettings" -> OptionsToJSON[tensOpts]|>];
+					{tens, s0, out} = Quiet@TensorCalc[data, grad, val, coil, FullOutput -> True,
+						Parallelize -> True, MonitorCalc -> False, Sequence @@ tensOpts];
+					If[coil === False, {out, res} = out, {out, res, field} = out];
+					out = Total@Transpose@out;
+					(*calculate tensor parameters*)
+					{l1, l2, l3, md, fa} = ParameterCalc[tens];
+					rd = Mean[{l2, l3}];
+
+					(*perform fasciculation analysis*)
+					fasc = ConfigLookup[datType, "Process", "FasciculationDetection"];
+					settingPro = Join[settingPro, <|"FasciculationDetection"->fasc|>];
+					If[fasc,
+						(*-----*)AddToLog["Starting fasciculation analysis", 4];
+						(*normalize the diffusion data based on the tensor, only volumes with b >= FasciculationBvalue {data, val, grad}*)
+						fbval = ConfigLookup[datType, "Process", "FasciculationBvalue"];
+						settingPro = Join[settingPro, <|"FasciculationBvalue"->fbval|>];
+						reg = First@ImportNii[StringReplace[niiFileP, "filt" -> "reg"]];
+						sel = SelectBvalueData[{reg, val, grad}, fbval];
+						norm = NormalizeFasciculationData[sel[[1]], mask, {tens, sel[[3]], sel[[2]]}];
+						(*perform activation analysis*)
+						fascOpts = {IgnoreSlices -> {0, 0}, ActivationThreshold -> {3., .6}, ActivationIterations -> 10, ActivationBackground -> 10};
+						settingPro = Join[settingPro, <|"FasciculationSettings" -> Join[OptionsToJSON[fascOpts], <|"ActivationSize" -> 4, "SizeMethod" -> "Voxels"|>]|>];
+						fasc = First@FindActivations[norm, Sequence @@ fascOpts];
+						{fasc, fascm} = SelectActivations[fasc, ActivationSize -> 4, SizeMethod -> "Voxels"];
+						outTypes = Join[{"fasc", "fascm", "norm"}, outTypes];
+					];
+
+					(*export all the calculated data*)
+					(*-----*)AddToLog["Exporting the calculated data to:", 4];
+					(*-----*)AddToLog[outFile, 5];
+					debugBids[Column[{json, settingPro}]];
+					
+					tens = Transpose[tens];
+					outTypes = Join[{"data", "tens", "res", "out", "s0", 
+						"l1", "l2", "l3", "md", "fa", "rd"}, outTypes];
+
+					(
+						ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
+						If[MemberQ[{"data"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
+						Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
+					) & /@ outTypes;
+
+					(*export the check file*)
+					MakeCheckFile[outFile, Sort@Join[
+						{"Check"->"done", "Bvalue" -> val, "Gradient" -> grad, 
+							"Outputs" -> outTypes, "SetProperties"->set},
+						Normal@KeyTake[json, keys]
+					]];
+
+					(*compress the nii files if compression during ExportNii -> False*)
+					If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
+
+					(*-----*)AddToLog["Finished processing", 3, True];				
+				]
+			]
+		(*close dti processing*)
+		],
+
+		_,
+		(*-------------------------------------------*)
+		(*--------------- Unknown dti ---------------*)
+		(*-------------------------------------------*)
+		(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", datType["Type"]}, True, 3];
+	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsProcessMese*)
+
+
+BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
+		con, diffFile, nfile, jsonFile, outFile, json, echos, fatfr, wat, fat, res, outTypes, data, mask, sig, snr, s0,
+		t2vox, t2w, t2f, b1, angle, ex, ref, thk, field, settingPro, shift, t2, pulse, cal, denOpts, epgOpts, calib,
+		epgOut, t2Aff
+	},
+
+	(*get the context for exporting*)
+	con = Context[con];
+
+	Switch[datType["Process", "Method"],				
+
+		"EPGT2"|"Exp",
+		(*-------------------------------------------*)
+		(*---------- EPG processing script ----------*)
+		(*-------------------------------------------*)
+
+		(*input file names*)
+		diffFile = GenerateBidsFileName[fol, set];
+		jsonFile = ConvertExtension[diffFile, ".json"];
+		nfile = ConvertExtension[diffFile, ".nii"];
+
+		(*output file names*)
+		outFile = GenerateBidsFileName[folOut, set];
+
+		(*check if files are already done*)
+		If[CheckFile[outFile, "done", verCheck],
+			(*if check file has label done and version is recent skip*)
+			(*-----*)AddToLog["Processing already done for: ", True, 3];
+			(*-----*)AddToLog[outFile, 4],
+			(*-----*)AddToLog["Starting processing for data:", 3, True];
+			(*-----*)AddToLog[diffFile, 4];
+
+			(*Check if needed json Exist*)
+			If[!FileExistsQ[jsonFile],
+				(*-----*)AddToLog[{"Could not find the needed JSON file of", jsonFile}, 4];,
+				(*Check if needed nii Exist*)
+				If[!NiiFileExistQ[nfile],
+					(*-----*)AddToLog[{"Could not find the data of", diffFile}, 4],
+					(*-----*)AddToLog["Importing the data", 4];
+
+					(*import the data*)
+					json = ImportJSON[jsonFile];
+					echos = json["EchoTime"];
+					debugBids["importing: ", nfile];
+					{data, t2vox} = ImportNii[nfile];
+					t2Aff = BidsAffine[nfile];
+
+					If[ArrayDepth[data]=!=4,
+						(*-----*)AddToLog["!!!!!!!!!!!!!!! SKIPPING - WRONG DATA DIMENSIONS !!!!!!!!!!!!!!!!!!!", 4];	
+						debugBids["!!!!!!!!!!!!! Wrong data dimensions: ", Dimensions@data];
+						,
+
+						(*mask the background*)
+						mask = Mask[NormalizeMeanData[data], ConfigLookup[datType, "Process", "Masking"], MaskSmoothing -> True, MaskComponents -> mcomp, MaskClosing -> 2];
+
+						(*denoise and correct the Rician noise bias before the fit, the patch method gives an unbiased sigma*)
+						(*-----*)AddToLog["Starting denoising and Rician bias correction", 4];
+						denOpts = {PCAKernel -> 5, Method -> "Patch", PCARicianCorrect -> True};
+						{data, sig} = PCADeNoise[MaskData[data, mask], mask, Sequence @@ denOpts];
+						snr = SNRCalc[data[[All, 1]], sig];
+						(*-----*)AddToLog[{"Median sigma and first echo SNR: ", Round[Median[Select[Flatten[sig], # > 0 &]], 0.01], Round[Median[Select[Flatten[snr], # > 0 &]], 0.1]}, 5];
+						data = NormalizeData@data;
+						settingPro = <|"Denoise" -> OptionsToJSON[denOpts]|>;
+
+						Switch[datType["Process", "Method"],
+
+							"EPGT2",
+
+							(*determine the pulse profiles*)
+							(*-----*)AddToLog["Calculating the slice profiles", 4];	
+							{ex, ref} = ConfigLookup[datType, "Process", "Settings"];
+							debugBids[{ex, ref, echos}];
+							(*check if the profiles are given as numbers or as files*)
+							angle = If[NumberQ[ex] && NumberQ[ref],
+								shift = 0.;
+								settingPro = Join[settingPro, <|"SliceProfile" -> "none, fixed flip angles"|>];
+								{ex, ref},
+								thk = json["SliceThickness"];
+								(*field strength for the fat shift, zero if no shift*)
+								field = If[ConfigLookup[datType, "Process", "Shift"] === True,
+									Lookup[json, "MagneticFieldStrength", 3.],
+									0.
+								];
+								pulse = GetPulseProfile[ex, ref,
+									SliceRange -> 3 thk, SliceRangeSamples -> 6 thk, FatFieldStrength -> field
+								];
+								(*fat shift in profile samples, only given with a field strength*)
+								shift = If[field > 0, pulse[[3]], 0.];
+								settingPro = Join[settingPro, <|"SliceProfile" -> <|"SliceRange [mm]" -> 3 thk, "SliceRangeSamples" -> 6 thk, "FatFieldStrength [T]" -> field|>|>];
+								If[shift != 0,
+									(*-----*)AddToLog[{"Shifting fat profile with: ", shift, " samples at ", field, " T"}, 4]
+								];
+								pulse[[1;;2]]
+							];
+
+							debugBids[Dimensions/@{data, t2vox}];
+
+							(*calculate the water t2 map, the fit settings are exported with the data*)
+							(*-----*)AddToLog["Starting EPG T2 calculation", 4];
+							calib = ConfigLookup[datType, "Process", "EPGCalibrate"];
+							epgOpts = {
+								DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> calib,
+								EPGFitPoints -> 100, EPGFatShift -> shift,
+								DictT2fValue -> ConfigLookup[datType, "Process", "EPGFatT2"], DictT2fRange -> {150, 250, 5},
+								DictB1Range -> {0.3, 1.4, 0.02}, DictT2Range -> {10, 60, 0.2},
+								EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.]
+							};
+							(*without calibration the fit uses the fixed fat T2 and gives no calibration output*)
+							epgOut = EPGT2Fit[data, 1000 echos, angle, MonitorCalc -> False, OutputCalibration -> True, Sequence @@ epgOpts];
+							{{{t2w, t2f, b1}, {wat, fat, fatfr}, res}, cal} = If[calib, epgOut, {epgOut, "None, fixed fat T2"}];
+							(*-----*)AddToLog[If[calib, {"Calibrated fat T2 and B1: ", cal}, {"Fixed fat T2: ", DictT2fValue /. epgOpts}], 4];
+							settingPro = Join[settingPro, <|"EPGSettings" -> OptionsToJSON[epgOpts], "EPGCalibration" -> cal|>];
+
+							outTypes = {"data", "t2w", "t2f", "b1", "wat", "fat", "fatfr", "res", "sig", "snr"};
+
+							,
+							"Exp",
+
+							(*-----*)AddToLog["Starting exponential T2 fitting", 4];
+							{s0, t2} = T2Fit[data, 1000 echos];
+							settingPro = Join[settingPro, <|"T2FitSettings" -> OptionsToJSON[Options[T2Fit]]|>];
+
+							outTypes = {"data", "t2", "s0", "sig", "snr"};
+						];
 
 						(*export all the calculated data*)
 						(*-----*)AddToLog["Exporting the calculated data to:", 4];
-						(*-----*)AddToLog[outFile, 5];
-						outTypes = {"raw", "den", "reg", "filt", "sig", "snr0", "snr"};
+						(*-----*)AddToLog[outFile, 5];		
 
 						(
-							ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
-							If[MemberQ[{"reg", "filt"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
-							Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPre}]];
+							ExportNii[ToExpression[con<>#], t2vox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> t2Aff];
+							Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
 						) & /@ outTypes;
 
 						(*export the check file*)
-						MakeCheckFile[outFile<>"_prep", Sort@Join[
-							{"Check"->"done", "Bvalue" -> val, "Gradient" -> grad, 
-							"Outputs" -> outTypes, "SetProperties"->set},
+						MakeCheckFile[outFile, Sort@Join[
+							{"Check"->"done", "EchoTimes" -> echos, "Outputs" -> outTypes, "SetProperties"->set},
 							Normal@KeyTake[json, keys]
 						]];
 
 						(*compress the nii files if compression during ExportNii -> False*)
 						If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
 
-						(*-----*)AddToLog["Finished pre-processing", 3, True];
-
-						(*Set pre processing true, overrules check file for processing*)
-						preProc = True;
+						(*-----*)AddToLog["Finished processing", 3, True];
 					]
 				]
-			(*close preprocessing*)
-			];
+			]
+		(*close t2 processing*)
+		],
 
-			Switch[datType["Process", "Method"],
-
-				"DTI",
-				(*-------------------------------------------*)
-				(*---------- dwi processing script ----------*)
-				(*-------------------------------------------*)
-
-				(*input file for processing*)
-				niiFileP = ConvertExtension[GenerateBidsFileName[folOut, <|set, "suf"->{datType["Suffix"], "filt"}|>],".nii"];
-				jsonFileP = ConvertExtension[niiFileP, ".json"];
-
-				(*check if processing is already done, redo is prep is done*)					
-				If[If[!preProc, CheckFile[outFile, "done", verCheck], False],
-					(*if check file has label done and version is recent skip*)
-					(*-----*)AddToLog["Processing already done for: ", True, 3];
-					(*-----*)AddToLog[outFile, 4],
-					(*-----*)AddToLog["Starting processing for data:", 3, True];
-					(*-----*)AddToLog[niiFileP, 4];				
-
-					If[!FileExistsQ[jsonFileP],
-						(*-----*)AddToLog["Could not find the needed JSON file", 4];,
-
-						(*Check if the needed nii files exist*)
-						If[!(NiiFileExistQ[niiFileP]&&FileExistsQ[ConvertExtension[niiFileP,".bval"]]&&FileExistsQ[ConvertExtension[niiFileP,".bvec"]]),
-							(*-----*)AddToLog[{"Skipping, could not find .nii, .bval and .bvec"}, 4],
-							(*-----*)AddToLog["Importing the data", 4];
-
-							(*import the data*)
-							json = ImportJSON[jsonFileP];
-							{data, grad, val, diffVox} = ImportNiiDiff[niiFileP, FlipBvec->False];
-							diffAff = BidsAffine[niiFileP];
-							mask = Mask[NormalizeMeanData[data], ConfigLookup[datType, "Process", "Masking"], 
-								MaskSmoothing->True, MaskComponents -> mcomp, MaskClosing->2];
-							data = MaskData[data, mask];
-
-							(*perform gradient nonlinearity correction*)
-							coil = ConfigLookup[datType, "Process", "GradientCorrection"];
-							settingPro = Join[settingPro, <|"GradientCorrection"->coil|>];
-							off = Lookup[json, "Offset", False];
-							If[!StringQ[coil], coil = False,
-								(*-----*)AddToLog[{"Using Gradient correction: ", coil}, 4];
-								If[!VectorQ[off], coil = False;
-									(*-----*)AddToLog["No offset defined in json, skipping grad correction" , 5],
-									{int, dint} = MakeGradientDerivatives[diffVox, coil];
-									coil = {diffVox, off, dint};
-									outTypes = Join[{"field"}, outTypes];
-								];
-							];
-
-							(*perform ivim correction*)
-							ivim = ConfigLookup[datType, "Process", "IVIMCorrection"];
-							settingPro = Join[settingPro, <|"IVIMCorrection"->ivim|>];
-							If[ivim, (*-----*)AddToLog["Starting ivim calculation", 4];
-								(*make initial guess for ivim*)
-								{mean, bv} = MeanBvalueSignal[data, val];
-								sigI = MeanSignal[mean];
-								init = IVIMCalc[sigI, bv, {1, .05, .0015, .015}, IVIMFixed -> False, IVIMConstrained -> False];
-								debugBids[{"IVIM Init", init}];
-								(*actual ivim fitting*)
-								ivimOpts = {IVIMConstrained -> True, IVIMFixed -> True};
-								settingPro = Join[settingPro, <|"IVIMSettings" -> Join[OptionsToJSON[ivimOpts], <|"Init {S0, f, D, D*}" -> init|>]|>];
-								{s0i, fri, adci, pD} = If[coil === False,
-									(*use normal b-value*)
-									IVIMCalc[data, val, init, Parallelize -> True, Sequence @@ ivimOpts],
-									(*use gradient field corrected b-value*)
-									IVIMCalc[data, {val, grad}, init, coil, Parallelize -> True, Sequence @@ ivimOpts]
-								];
-								debugBids[{"IVIM fit results", MinMax/@{s0i, fri, adci, pD}}];
-								data = First@IVIMCorrectData[data, {s0i, fri, pD}, val, FilterMaps->False];
-								adci = 1000 adci;
-								outTypes = Join[{"mean", "adci", "fri", "s0i"}, outTypes];
-							];
-
-							(*perform the actual tensor calculation*)
-							(*-----*)AddToLog["Starting tensor calculation", 4];
-							tensOpts = {Method -> "iWLLS", RobustFit -> True};
-							settingPro = Join[settingPro, <|"TensorSettings" -> OptionsToJSON[tensOpts]|>];
-							{tens, s0, out} = Quiet@TensorCalc[data, grad, val, coil, FullOutput -> True,
-								Parallelize -> True, MonitorCalc -> False, Sequence @@ tensOpts];
-							If[coil === False, {out, res} = out, {out, res, field} = out];
-							out = Total@Transpose@out;
-							(*calculate tensor parameters*)
-							{l1, l2, l3, md, fa} = ParameterCalc[tens];
-							rd = Mean[{l2, l3}];
-
-							(*perform fasciculation analysis*)
-							fasc = ConfigLookup[datType, "Process", "FasciculationDetection"];
-							settingPro = Join[settingPro, <|"FasciculationDetection"->fasc|>];
-							If[fasc,
-								(*-----*)AddToLog["Starting fasciculation analysis", 4];
-								(*normalize the diffusion data based on the tensor, only volumes with b >= FasciculationBvalue {data, val, grad}*)
-								fbval = ConfigLookup[datType, "Process", "FasciculationBvalue"];
-								settingPro = Join[settingPro, <|"FasciculationBvalue"->fbval|>];
-								reg = First@ImportNii[StringReplace[niiFileP, "filt" -> "reg"]];
-								sel = SelectBvalueData[{reg, val, grad}, fbval];
-								norm = NormalizeFasciculationData[sel[[1]], mask, {tens, sel[[3]], sel[[2]]}];
-								(*perform activation analysis*)
-								fascOpts = {IgnoreSlices -> {0, 0}, ActivationThreshold -> {3., .6}, ActivationIterations -> 10, ActivationBackground -> 10};
-								settingPro = Join[settingPro, <|"FasciculationSettings" -> Join[OptionsToJSON[fascOpts], <|"ActivationSize" -> 4, "SizeMethod" -> "Voxels"|>]|>];
-								fasc = First@FindActivations[norm, Sequence @@ fascOpts];
-								{fasc, fascm} = SelectActivations[fasc, ActivationSize -> 4, SizeMethod -> "Voxels"];
-								outTypes = Join[{"fasc", "fascm", "norm"}, outTypes];
-							];
-
-							(*export all the calculated data*)
-							(*-----*)AddToLog["Exporting the calculated data to:", 4];
-							(*-----*)AddToLog[outFile, 5];
-							debugBids[Column[{json, settingPro}]];
-							
-							tens = Transpose[tens];
-							outTypes = Join[{"data", "tens", "res", "out", "s0", 
-								"l1", "l2", "l3", "md", "fa", "rd"}, outTypes];
-
-							(
-								ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
-								If[MemberQ[{"data"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
-								Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
-							) & /@ outTypes;
-
-							(*export the check file*)
-							MakeCheckFile[outFile, Sort@Join[
-								{"Check"->"done", "Bvalue" -> val, "Gradient" -> grad, 
-									"Outputs" -> outTypes, "SetProperties"->set},
-								Normal@KeyTake[json, keys]
-							]];
-
-							(*compress the nii files if compression during ExportNii -> False*)
-							If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
-
-							(*-----*)AddToLog["Finished processing", 3, True];				
-						]
-					]
-				(*close dti processing*)
-				],
-
-				_,
-				(*-------------------------------------------*)
-				(*--------------- Unknown dti ---------------*)
-				(*-------------------------------------------*)
-				(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", type}, True, 3];
-			],
-
-			"mese",
-			(*-------------------------------------------*)
-			(*-------- mese processing scripts ----------*)
-			(*-------------------------------------------*)
-
-			Switch[datType["Process", "Method"],				
-
-				"EPGT2"|"Exp",
-				(*-------------------------------------------*)
-				(*---------- EPG processing script ----------*)
-				(*-------------------------------------------*)
-
-				(*input file names*)
-				diffFile = GenerateBidsFileName[fol, set];
-				jsonFile = ConvertExtension[diffFile, ".json"];
-				nfile = ConvertExtension[diffFile, ".nii"];
-
-				(*output file names*)
-				outFile = GenerateBidsFileName[folOut, set];
-
-				(*check if files are already done*)
-				If[CheckFile[outFile, "done", verCheck],
-					(*if check file has label done and version is recent skip*)
-					(*-----*)AddToLog["Processing already done for: ", True, 3];
-					(*-----*)AddToLog[outFile, 4],
-					(*-----*)AddToLog["Starting processing for data:", 3, True];
-					(*-----*)AddToLog[diffFile, 4];
-
-					(*Check if needed json Exist*)
-					If[!FileExistsQ[jsonFile],
-						(*-----*)AddToLog[{"Could not find the needed JSON file of", jsonFile}, 4];,
-						(*Check if needed nii Exist*)
-						If[!NiiFileExistQ[nfile],
-							(*-----*)AddToLog[{"Could not find the data of", diffFile}, 4],
-							(*-----*)AddToLog["Importing the data", 4];
-
-							(*import the data*)
-							json = ImportJSON[jsonFile];
-							echos = json["EchoTime"];
-							debugBids["importing: ", nfile];
-							{data, t2vox} = ImportNii[nfile];
-							t2Aff = BidsAffine[nfile];
-
-							If[ArrayDepth[data]=!=4,
-								(*-----*)AddToLog["!!!!!!!!!!!!!!! SKIPPING - WRONG DATA DIMENSIONS !!!!!!!!!!!!!!!!!!!", 4];	
-								debugBids["!!!!!!!!!!!!! Wrong data dimensions: ", Dimensions@data];
-								,
-
-								(*mask the background*)
-								mask = Mask[NormalizeMeanData[data], ConfigLookup[datType, "Process", "Masking"], MaskSmoothing -> True, MaskComponents -> mcomp, MaskClosing -> 2];
-
-								(*denoise and correct the Rician noise bias before the fit, the patch method gives an unbiased sigma*)
-								(*-----*)AddToLog["Starting denoising and Rician bias correction", 4];
-								denOpts = {PCAKernel -> 5, Method -> "Patch", PCARicianCorrect -> True};
-								{data, sig} = PCADeNoise[MaskData[data, mask], mask, Sequence @@ denOpts];
-								snr = SNRCalc[data[[All, 1]], sig];
-								(*-----*)AddToLog[{"Median sigma and first echo SNR: ", Round[Median[Select[Flatten[sig], # > 0 &]], 0.01], Round[Median[Select[Flatten[snr], # > 0 &]], 0.1]}, 5];
-								data = NormalizeData@data;
-								settingPro = <|"Denoise" -> OptionsToJSON[denOpts]|>;
-
-								Switch[datType["Process", "Method"],
-
-									"EPGT2",
-
-									(*determine the pulse profiles*)
-									(*-----*)AddToLog["Calculating the slice profiles", 4];	
-									{ex, ref} = ConfigLookup[datType, "Process", "Settings"];
-									debugBids[{ex, ref, echos}];
-									(*check if the profiles are given as numbers or as files*)
-									angle = If[NumberQ[ex] && NumberQ[ref],
-										shift = 0.;
-										settingPro = Join[settingPro, <|"SliceProfile" -> "none, fixed flip angles"|>];
-										{ex, ref},
-										thk = json["SliceThickness"];
-										(*field strength for the fat shift, zero if no shift*)
-										field = If[ConfigLookup[datType, "Process", "Shift"] === True,
-											Lookup[json, "MagneticFieldStrength", 3.],
-											0.
-										];
-										pulse = GetPulseProfile[ex, ref,
-											SliceRange -> 3 thk, SliceRangeSamples -> 6 thk, FatFieldStrength -> field
-										];
-										(*fat shift in profile samples, only given with a field strength*)
-										shift = If[field > 0, pulse[[3]], 0.];
-										settingPro = Join[settingPro, <|"SliceProfile" -> <|"SliceRange [mm]" -> 3 thk, "SliceRangeSamples" -> 6 thk, "FatFieldStrength [T]" -> field|>|>];
-										If[shift != 0,
-											(*-----*)AddToLog[{"Shifting fat profile with: ", shift, " samples at ", field, " T"}, 4]
-										];
-										pulse[[1;;2]]
-									];
-
-									debugBids[Dimensions/@{data, t2vox}];
-
-									(*calculate the water t2 map, the fit settings are exported with the data*)
-									(*-----*)AddToLog["Starting EPG T2 calculation", 4];
-									calib = ConfigLookup[datType, "Process", "EPGCalibrate"];
-									epgOpts = {
-										DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> calib,
-										EPGFitPoints -> 100, EPGFatShift -> shift,
-										DictT2fValue -> ConfigLookup[datType, "Process", "EPGFatT2"], DictT2fRange -> {150, 250, 5},
-										DictB1Range -> {0.3, 1.4, 0.02}, DictT2Range -> {10, 60, 0.2},
-										EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.]
-									};
-									(*without calibration the fit uses the fixed fat T2 and gives no calibration output*)
-									epgOut = EPGT2Fit[data, 1000 echos, angle, MonitorCalc -> False, OutputCalibration -> True, Sequence @@ epgOpts];
-									{{{t2w, t2f, b1}, {wat, fat, fatfr}, res}, cal} = If[calib, epgOut, {epgOut, "None, fixed fat T2"}];
-									(*-----*)AddToLog[If[calib, {"Calibrated fat T2 and B1: ", cal}, {"Fixed fat T2: ", DictT2fValue /. epgOpts}], 4];
-									settingPro = Join[settingPro, <|"EPGSettings" -> OptionsToJSON[epgOpts], "EPGCalibration" -> cal|>];
-
-									outTypes = {"data", "t2w", "t2f", "b1", "wat", "fat", "fatfr", "res", "sig", "snr"};
-
-									,
-									"Exp",
-
-									(*-----*)AddToLog["Starting exponential T2 fitting", 4];
-									{s0, t2} = T2Fit[data, 1000 echos];
-									settingPro = Join[settingPro, <|"T2FitSettings" -> OptionsToJSON[Options[T2Fit]]|>];
-
-									outTypes = {"data", "t2", "s0", "sig", "snr"};
-								];
-
-								(*export all the calculated data*)
-								(*-----*)AddToLog["Exporting the calculated data to:", 4];
-								(*-----*)AddToLog[outFile, 5];		
-
-								(
-									ExportNii[ToExpression[con<>#], t2vox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> t2Aff];
-									Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
-								) & /@ outTypes;
-
-								(*export the check file*)
-								MakeCheckFile[outFile, Sort@Join[
-									{"Check"->"done", "EchoTimes" -> echos, "Outputs" -> outTypes, "SetProperties"->set},
-									Normal@KeyTake[json, keys]
-								]];
-
-								(*compress the nii files if compression during ExportNii -> False*)
-								If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
-
-								(*-----*)AddToLog["Finished processing", 3, True];
-							]
-						]
-					]
-				(*close t2 processing*)
-				],
-
-				_,
-				(*-------------------------------------------*)
-				(*--------------- Unknown mese ---------------*)
-				(*-------------------------------------------*)
-				(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", type}, True, 3];
-			],
-			(*-------------------------------------------*)
-			(*------------------ Other ------------------*)
-			(*-------------------------------------------*)
-			_,
-			(*-----*)AddToLog["Unknown datatype for processing", 4];
-
-		(*Close Type switch*)
-		];
-
-	(*close loop over sets*)
-	, {set, sets}]
+		_,
+		(*-------------------------------------------*)
+		(*--------------- Unknown mese ---------------*)
+		(*-------------------------------------------*)
+		(*-----*)AddToLog[{"Unknown processing ", datType["Process"], "for datatype", datType["Type"]}, True, 3];
+	]
 ]
 
 
@@ -4938,13 +5074,13 @@ MuscleBidsMerge[datFol_?StringQ, merFol_?StringQ, datDis_?AssociationQ, opts:Opt
 
 MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		nonQuant, multDim, native, fol, parts, merge, fileCheck, 
-		outFile, tarFile, tarStack, movStack, nStack, files, sameType, inputs,
+		outFile, tarFile, tarStack, movStack, nStack, files, sameData, inputs,
 		process, processMD, processAll, nSet, processStacks,
-		overT, overM, pad, motion, reverse, split, metReg, settings,
-		target, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
+		overT, overM, pad, motion, reverse, split, metReg, settings, sup,
+		target, cover, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
 		posAll, posNat, posScale, voxTarR, voxF, json,
 		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
-		geoT, geoM, geo, cfg, same, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz, nWhole, whole
+		geoT, geoM, geo, cfg, same, noPos, odd, voxC, affTar, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz, nWhole, whole, top
 	},
 
 	(*get the input settings*)
@@ -5013,7 +5149,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*the check files of the input stacks*)
 	inputs = BidsStackChecks[outFile, DirectoryName[First@movStack]];
 	debugBids["input checks: ", Column@inputs];
-	If[!BidsInputsOkQ[outFile, inputs, datType], Return[]];
+	If[!BidsInputsUsable[outFile, inputs, datType], Return[]];
 	If[BidsDoneQ[outFile, "done", verCheck, inputs],
 		(*-----*)AddToLog[{"Processing already done."}, 3];
 		Return[]];
@@ -5027,6 +5163,12 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	reverse = ConfigLookup[datType, "Merging", "Reverse"];
 	split = ConfigLookup[datType, "Merging", "SplitRegistration"];
 
+	(*SplitRegistration is True, False or the number of top stacks kept whole*)
+	If[!(BooleanQ[split] || (IntegerQ[split] && split > 0)),
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING - SplitRegistration must be true, false or a positive integer, the value", split, "is taken as true !!!!!!!!!!!!!!!!!!!"}, 4];
+		split = True
+	];
+
 	If[pad > 0, 
 		(*-----*)AddToLog[{"Padding overlap with: ", pad}, 5]];
 
@@ -5034,11 +5176,12 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 
 	(*------------------ stack order and overlap from the scanner position ------------------*)
 
-	(*the target is the moving data or made from its own stacks, a merged target of another dataset keeps the config*)
-	sameType = tarStack === movStack;
+	(*the target is a contrast of the moving dataset when the stack names only differ in the contrast, a merged target of another dataset keeps the config*)
+	sameData = Length[tarStack] === nStack &&
+		StringDelete[tarStack, "_" <> Last[merge["Target"]] <> ".nii" ~~ EndOfString] === StringDelete[movStack, "_" <> merge["Moving"] <> ".nii" ~~ EndOfString];
 	geoM = BidsStackOrder[movStack];
 	geoT = Which[
-		sameType, geoM,
+		sameData, geoM,
 		NiiFileExistQ[tarFile], <||>,
 		True, BidsStackOrder[tarStack]
 	];
@@ -5047,24 +5190,32 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*stacks with a gap can not be merged*)
 	If[KeyExistsQ[geoM, "Error"] || KeyExistsQ[geoT, "Error"],
 		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING -", Lookup[geoM, "Error", geoT["Error"]], "!!!!!!!!!!!!!!!!!!!"}, 4];
+		MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
 		Return[]
 	];
 
-	(*scanner position of the merged data, not with padding*)
-	affT = Which[
-		pad > 0, None,
-		NiiFileExistQ[tarFile] && !sameType, BidsAffine[tarFile],
+	(*scanner position of the target*)
+	affTar = Which[
+		NiiFileExistQ[tarFile] && !sameData, BidsAffine[tarFile],
 		KeyExistsQ[geoT, "Affine"], geoT["Affine"],
 		True, None
 	];
 
+	(*with a scanner position in only the moving or only the target data the config is used*)
+	If[KeyExistsQ[geoM, "Order"] =!= MatrixQ[affTar],
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Only the", If[MatrixQ[affTar], "target", "moving"], "data has a scanner position, the config is used. Convert all data the same way. !!!!!!!!!!!!!!!!!!!"}, 4]
+	];
+
+	(*scanner position of the merged data, not with padding or without a position of the moving data*)
+	affT = If[pad > 0 || !KeyExistsQ[geoM, "Order"], None, affTar];
+
 	(*another contrast or dataset as target is cut per moving stack at the same scanner position*)
-	world = !sameType && KeyExistsQ[geoM, "Order"] && MatrixQ[affT];
+	world = !sameData && KeyExistsQ[geoM, "Order"] && MatrixQ[affT];
 
 	(*the scanner position wins over the config, the config is kept when it differs*)
 	geo = KeyExistsQ[geoM, "Order"] && (world || KeyExistsQ[geoT, "Order"] && Length[geoT["Order"]] === nStack);
 	cfg = <|
-		"Order" -> (Lookup[PartitionBidsName[FileBaseName[#]], "stk", FileBaseName[#]] & /@ movStack),
+		"Order" -> (BidsStackLabel /@ movStack),
 		"Overlap" -> {overT, overM},
 		"Reverse" -> reverse
 	|>;
@@ -5083,15 +5234,19 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 				AllTrue[overM, # === cfg[["Overlap", 2]] &]
 			]
 		];
-		(*-----*)AddToLog[{"Stacks from the scanner position:", geoM["Table"][[All, "Stack"]], "overlap", overM, If[sameType, "", {"target overlap", overT}]}, 4];
+		(*-----*)AddToLog[{"Stacks from the scanner position:", geoM["Table"][[All, "Stack"]], "overlap", overM, If[sameData, "", {"target overlap", overT}]}, 4];
 		If[!same,
 			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! The config differs, using the scanner position. Config order", cfg["Order"],
 				"overlap", cfg["Overlap"], "reverse", cfg["Reverse"], "!!!!!!!!!!!!!!!!!!!"}, 4]
 		];
-		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[geoM["Warnings"], If[sameType, {}, Lookup[geoT, "Warnings", {}]]]];
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!!", #, "!!!!!!!!!!!!!!!!!!!"}, 4] & /@ DeleteDuplicates[Join[geoM["Warnings"], If[sameData, {}, Lookup[geoT, "Warnings", {}]]]];
 		,
-		(*-----*)AddToLog[{"Stacks from the config,", If[NiiFileExistQ[tarFile] && !sameType,
-			"the target is a merged file of another dataset", "no scanner position in the files"]}, 4]
+		noPos = Join[Lookup[geoM, "NoPosition", {}], Lookup[geoT, "NoPosition", {}]];
+		(*-----*)AddToLog[{"Stacks from the config,", Which[
+			NiiFileExistQ[tarFile] && !sameData, "the target is a merged file of another dataset",
+			noPos =!= {}, {"no scanner position in the stacks", DeleteDuplicates[noPos]},
+			True, "the target stacks do not match the moving stacks"
+		]}, 4]
 	];
 	If[world,
 		(*-----*)AddToLog[{"The target is cut per stack at the scanner position of the stack"}, 4]
@@ -5100,7 +5255,10 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		(*-----*)AddToLog[{"No scanner position in the merged files with Padding"}, 4]
 	];
 
-	If[MatchQ[overT, 0 | {0 ..}], pad = 0; motion = False];
+	If[MatchQ[overT, 0 | {0 ..}],
+		pad = 0;
+		motion = False
+	];
 
 	(*registration settings*)
 	metReg = Switch[datType["InFolder"], 
@@ -5132,34 +5290,49 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*-----*)AddToLog[{"Importing and processing the target data"}, 4];
 
 	(*if target is same as moving never load target from disk*)
-	If[NiiFileExistQ[tarFile] && !sameType,
+	If[NiiFileExistQ[tarFile] && !sameData,
 		{target, voxTar} = ImportNii[tarFile];
 		(*-----*)AddToLog[{"Splitting the primary datatype that already existed"}, 4];
-		Which[
-			world, Null,
-			nStack=!=1,
-			target = SplitSets[target, nStack, overT, ReverseSets->reverse, PadOverlap->pad],
-			True, target = {target}
-		];
 		,
 		(*remake target*)
 		{target, vox} = Transpose[ImportNii /@ tarStack];
-		voxTar = First@vox;
+		voxTar = BidsCommonVox[vox];
+		odd = Max[Abs[# - voxTar]] >= 0.001 & /@ vox;
+		(*stacks with another voxel size and the target position are rescaled to the voxel size of most stacks*)
+		If[Or @@ odd,
+			(*-----*)AddToLog[{"Target stacks", BidsStackLabel /@ Pick[tarStack, odd], "are rescaled to", voxTar, "mm"}, 4];
+			target = BidsRescaleStacks[target, vox, voxTar];
+			affT = If[MatrixQ[affT], GeometryRescale[affT, Norm /@ Transpose[affT[[1 ;; 3, 1 ;; 3]]], voxTar], affT]
+		];
 		debugBids["voxel size per stack: ", {vox, voxTar}];
 		(* make data real valued*)
 		target = If[RealValuedNumberQ[target[[1, 1, 1, 1]]], target, Abs[target]];
 
 		(*-----*)AddToLog[{"Joining the primary datatype", If[motion,"with","without"], "motion correction"}, 4];
-		If[If[world, Length[tarStack], nStack]=!=1,
-			target = JoinSets[target, overT, voxTar, ReverseSets->reverse, MotionCorrectSets->motion,
-				NormalizeSets->True, NormalizeOverlap->True, MonitorCalc->False];
-			debugBids["target dimensions: ", Dimensions@target];
-			If[!world,
-				target = SplitSets[target, If[geo, geoT["Slices"], nStack], overT, ReverseSets->reverse, PadOverlap->pad]
-			];
-		];
 		(*one target stack is the full target*)
-		If[world && Length[tarStack]===1, target = First@target];
+		target = If[Length[tarStack] =!= 1,
+			JoinSets[target, overT, voxTar, ReverseSets->reverse, MotionCorrectSets->motion,
+				NormalizeSets->True, NormalizeOverlap->True, MonitorCalc->False],
+			First@target
+		];
+		debugBids["target dimensions: ", Dimensions@target];
+	];
+
+	(*the target per moving stack, a split that does not fit gives the last stack the remaining slices*)
+	If[!world && nStack === 1, target = {target}];
+	If[!world && nStack =!= 1,
+		cover = Quiet[Check[
+			target = SplitSets[target, If[geo, geoT["SlicesRescaled"], nStack], overT, ReverseSets->reverse, PadOverlap->pad];
+			True, False, SplitSets::cover], SplitSets::cover];
+		If[!cover,
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING - the target does not split evenly into", nStack, "stacks with overlap", overT, ", the last stack gets the remaining slices !!!!!!!!!!!!!!!!!!!"}, 4]];
+	];
+
+	(*target slices can not be split at all*)
+	If[target === $Failed,
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - the target can not be split into", nStack, "stacks with overlap", overT, "!!!!!!!!!!!!!!!!!!!"}, 4];
+		MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
+		Return[]
 	];
 	debugBids["target dimensions: ", Dimensions/@target];
 
@@ -5170,12 +5343,6 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	{moving, vox} = Transpose[(files=#; Transpose[ImportNii /@ files]) &/@ processStacks];
 
 	voxMov = First@vox; (*voxel size per stack*)
-	(*check voxel sizes of moving*)
-	If[!Equal@@voxMov,
-		(*-----*)AddToLog[{"********** The voxel size is not the same for all stacks **********"}, 0];
-		(*-----*)AddToLog[{"Voxel size per stack: ", voxMov}, 4];
-		(*-----*)AddToLog[{"", (Dimensions /@ First@moving) voxMov}, 4];
-	];
 
 	(*multi dim data has to be flattened*)
 	movingMD = If[processMD==={}, lengthMD=0; {},	
@@ -5189,6 +5356,15 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	moving = Join[moving[[;;length]], movingMD];
 	moving = If[RealValuedNumberQ[N@#[[1,1,1,1]]], #, Abs[#]] &/@ moving;
 
+	(*stacks with another voxel size are rescaled to the voxel size of most stacks*)
+	voxC = BidsCommonVox[voxMov];
+	odd = Max[Abs[# - voxC]] >= 0.001 & /@ voxMov;
+	If[Or @@ odd,
+		(*-----*)AddToLog[{"Moving stacks", BidsStackLabel /@ Pick[movStack, odd], "are rescaled to", voxC, "mm"}, 4];
+		moving = BidsRescaleStacks[#, voxMov, voxC] & /@ moving;
+		voxMov = ConstantArray[voxC, Length[voxMov]]
+	];
+
 	debugBids["moving dimensions: ", Dimensions/@{moving, moving[[;;length]], movingMD}];
 	debugBids["number of sets: ", {length, lengthMD}];
 	debugBids["names: ", names];
@@ -5201,7 +5377,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	voxF = If[MemberQ[native, names[[#]]], voxTarR, voxTar]&;
 
 	(*scanner position of the merged types, native types on the target rescaled to their voxel size*)
-	affN = If[MatrixQ[affT], QMRITools`NiftiTools`Private`GeometryRescale[affT, voxTar, voxTarR], None];
+	affN = If[MatrixQ[affT], GeometryRescale[affT, voxTar, voxTarR], None];
 	affF = If[MemberQ[native, names[[#]]], affN, affT]&;
 
 	(*cut the full target per moving stack at its scanner position*)
@@ -5209,7 +5385,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		(*the native grid is the full target rescaled, the voxel size of the resized grid gives its position*)
 		tarR = RescaleData[target, {voxTar, voxTarR}];
 		voxTarR = voxTar Dimensions[target]/Dimensions[tarR];
-		affN = QMRITools`NiftiTools`Private`GeometryRescale[affT, voxTar, voxTarR];
+		affN = GeometryRescale[affT, voxTar, voxTarR];
 		{nzT, nzN} = Length /@ {target, tarR};
 
 		(*target slices of each moving stack on both grids*)
@@ -5217,6 +5393,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		pcN = BidsTargetPieces[affN, nzN, geoM["Affines"], geoM["Slices"]];
 		If[KeyExistsQ[pcT, "Error"] || KeyExistsQ[pcN, "Error"],
 			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING -", Lookup[pcT, "Error", pcN["Error"]], "!!!!!!!!!!!!!!!!!!!"}, 4];
+			MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
 			Return[]
 		];
 		(*-----*)AddToLog[{"Target slices per stack:", Thread[geoM["Table"][[All, "Stack"]] -> pcT["Ranges"]]}, 4];
@@ -5242,10 +5419,10 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*------------------ performing registration to target for all contrasts ------------------*)
 
 	(*perform motion correction after target merging*)
-	(*If motion correction for joning is False and target is of same type no need for motion correction*)
-	debugBids["go into registration: ", {motion, sameType, !(!motion && sameType)}];
+	(*a target of the same dataset needs no registration, unless the stacks are motion corrected*)
+	debugBids["go into registration: ", {motion, sameData, !(!motion && sameData)}];
 
-	If[!(!motion && sameType), 
+	If[!(!motion && sameData), 
 		(*-----*)AddToLog[{"Performing the registration for the all the datasets"}, 4];
 		regTar = {Iterations -> 300, BsplineSpacing -> 20 voxTar, InterpolationOrderReg -> 1, NumberSamples -> 20000,
 			MethodReg -> metReg, HistogramBins -> 128};
@@ -5254,6 +5431,12 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		settings = Join[settings, <|"Merge Registration" -> <|"MovingToTarget" -> OptionsToJSON[regTar], "TargetToStacks" -> OptionsToJSON[regMov]|>|>];
 		im = First@FirstPosition[names, merge["Moving"]];
 		debugBids["location moving contrast: ", im];
+
+		(*the top stack and the number of top stacks registered whole*)
+		top = If[reverse, nStack, 1];
+		(*with a scanner position the whole stacks start at the superior end*)
+		sup = If[geo && geoM["Affine"][[3, 1]] < 0, 1, top];
+		nWhole = Which[split === False, nStack, IntegerQ[split], split, True, 1];
 
 		moving = Table[
 			(*-----*)AddToLog[{"Stack: ", i}, 5];
@@ -5268,17 +5451,16 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 			mskt = DilateMask[Mask[NormalizeData[target[[i]]], 5], 5];
 			msktR = DilateMask[Mask[NormalizeData[targetR], 5], 5];
 
-			(*only register if not the same contrast and not the first stack*)
-			debugBids["check for registration: ", {i===If[reverse, nStack, 1], sameType, i===If[reverse, nStack, 1]&& sameType}];
+			(*the top stack of the same dataset is the reference of the motion correction*)
+			debugBids["check for registration: ", {i === top, sameData, i === top && sameData}];
 			
-			If[i===If[reverse, nStack, 1] && sameType,
+			If[i === top && sameData,
 				(*just select data and do nothing*)
 				debugBids["no registration: ", i];
 				moving[[All, i]]
 				,
 				(*the top stacks are registered whole, the rest left and right separately*)
-				nWhole = Which[split === False, nStack, IntegerQ[split], split, True, 1];
-				whole = If[reverse, i > nStack - nWhole, i <= nWhole];
+				whole = Abs[i - sup] < nWhole;
 
 				(*move the target from anatomical to native space*)
 				func = If[whole, RegisterData, RegisterDataSplit];
@@ -5430,7 +5612,10 @@ BidsSegMethods[datType_] := ToString /@ Flatten[{ConfigLookup[datType, "Segment"
 (*run one network segmentation method, gives {seg, json info}, seg is not numeric on failure*)
 BidsSegmentRun["Automatic", {out_, vox_}, datType_] := Block[{segDim, location, segOpts, seg},
 	segDim = ConfigLookup[datType, "Segment", "Dimensions"];
-	If[segDim=!="2D" && segDim=!="3D", segDim="3D";];
+	If[!MemberQ[{"2D", "3D"}, segDim],
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING - Dimensions must be 2D or 3D, the value", segDim, "is taken as 3D !!!!!!!!!!!!!!!!!!!"}, 4];
+		segDim = "3D"
+	];
 	location = ConfigLookup[datType, "Segment", "Location"];
 	(*-----*)AddToLog[{"Segmenting location using dimensions: ", location, " - ", segDim}, 4];
 	debugBids[{segDim, location, vox}];
@@ -5501,7 +5686,7 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 		checkFile = ConvertExtension@BuildBidsNameFromConfig[{folOut, parts}, {datType, allType},
 			{datType["Key"], "seg", tag, datType["Type"]}];
 		debugBids[checkFile];
-		If[!BidsInputsOkQ[checkFile, inputs, datType], Continue[]];
+		If[!BidsInputsUsable[checkFile, inputs, datType], Continue[]];
 		If[BidsDoneQ[checkFile, "done", verCheck, inputs],
 			(*-----*)AddToLog[{"Segmentation already done for:", datType["Key"], "-", met}, 3];
 			Continue[]
@@ -5701,7 +5886,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 	(*the check files of the merged tensor and the segmentation*)
 	inputs = Join[{BidsCheckBase[datfile]}, If[ListQ[tractSeg], {BidsCheckBase[BidsCheckBase[segFile]]}, {}]];
 	debugBids["input checks: ", Column@inputs];
-	If[!BidsInputsOkQ[checkFile, inputs, datType], Return[]];
+	If[!BidsInputsUsable[checkFile, inputs, datType], Return[]];
 
 	(* If tractography and segmentation is already done, log the event *)
 	debugBids[Column@{outFile, datfile, Column@stopFile, segFile}];
@@ -5797,10 +5982,10 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 				(*-----*)AddToLog[{"Exporting the whole volume tractography"}, 4];
 				context = Context[context];
 				tensH = Transpose@tensH;
-				(
-					ExportNii[ToExpression[context<>#], vox, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> BidsAffine[datfile]];
+				With[{aff = BidsAffine[datfile]}, (
+					ExportNii[ToExpression[context<>#], vox, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> aff];
 					Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]]
-				)& /@ {"con", "amp", "tensH"};
+				)& /@ {"con", "amp", "tensH"}];
 				ExportTracts[outFile<>"_har.trk", tracts, vox, dim, seeds];
 				Export[outFile<>"_har.json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]];
 			];
@@ -5869,10 +6054,10 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 			(*-----*)AddToLog[{"Exporting the results and maps"}, 4];
 			(*export stuff*)
 			context = Context[context];
-			(
-				ExportNii[ToExpression[context<>#], voxSeg, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> BidsAffine[segFile]];
+			With[{aff = BidsAffine[segFile]}, (
+				ExportNii[ToExpression[context<>#], voxSeg, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> aff];
 				Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]]
-			)& /@ {"dens", "leng", "ang", "seed","curv"};
+			)& /@ {"dens", "leng", "ang", "seed","curv"}];
 			ExportTracts[outFile<>"_seg.trk", tracts, voxSeg, dims, seeds];
 			Export[outFile<>"_seg.json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]];
 
@@ -5916,15 +6101,21 @@ SyntaxInformation[MuscleBidsAnalysis] = {"ArgumentsPattern" -> {_, _., _., Optio
 MuscleBidsAnalysis[folder_?StringQ, opts:OptionsPattern[]] := MuscleBidsAnalysis[folder, GetConfig[folder], opts];
 
 
-MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]] := Block[{dir, bidsDerivedFolder},
+MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]] := Block[{dir, bidsDerivedFolder, ana, classes},
 	debugBids["starting MuscleBidsAnalysis"];
 	dir = Directory[]; SetDirectory[folder];
 	(*derived folder for the inputs of old merged check files*)
 	bidsDerivedFolder = ConfigLookup[config, "folders", "derivedData"];
+
+	(*the dataset classes give the key entity of the input files of a multiple analysis*)
+	classes = Lookup[#, "Class", "Volume"]& /@ Lookup[config, "datasets", <||>];
+	ana = config["analysis"];
+	ana = If[KeyExistsQ[ana, "Analysis"], ana, Association[#, "DataClass" -> classes]& /@ ana];
+
 	MuscleBidsAnalysis[
 		ConfigLookup[config, "folders", "mergeData"],(*the input folder for the data*)
 		ConfigLookup[config, "folders", "analysis"],(*the output folder for analysis*)
-		config["analysis"],(*what data for analysis*)
+		ana,(*what data for analysis*)
 		opts];
 	SetDirectory[dir];	
 ]
@@ -6032,7 +6223,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 
 	hasKey = !(datDis["Key"]==="Default");
 	{fol, parts} = PartitionBidsFolderName[folIn];
-	typeSuf = If[datDis["Analysis", "Class"] === "Stacks", "stk", "chunk"];
+	typeSuf = BidsKeyName[datDis["Analysis", "Class"]];
 	
 	partsO = If[hasKey, Join[<|typeSuf -> StringStrip@datDis["Key"]|>, parts], parts];
 	debugBids[{parts, partsO, hasKey, typeSuf}];
@@ -6041,9 +6232,11 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		(*-----*)AddToLog[{"Multiple analysis - starting:", datDis["Key"]}, 2, True];
 	];
 
-	(*file name functions*)
+	(*file name functions, the input key entity follows the class of its dataset*)
 	fileName = If[hasKey,
-		GenerateBidsFileName[fol, <|parts, typeSuf -> StringStrip@#[[1]], "type" -> StringStrip@#[[2]], "suf" -> #[[3;;]]|>]&,
+		GenerateBidsFileName[fol, <|parts,
+			BidsKeyName[Lookup[Lookup[datDis, "DataClass", <||>], #[[1]], datDis["Analysis", "Class"]]] -> StringStrip@#[[1]],
+			"type" -> StringStrip@#[[2]], "suf" -> #[[3;;]]|>]&,
 		GenerateBidsFileName[fol, <|parts, "type" -> First[#], "suf" -> Rest[#]|>]&
 	];
 	fileNameO = FileNameJoin[{GenerateBidsFolderName[folOut, #], GenerateBidsName[#]}]&;
@@ -6057,7 +6250,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 	(*the check files of all merged, segmentation and tractography data*)
 	inputs = StringDrop[#, -11]& /@ FileNames["*_check.json", folIn, Infinity];
 	debugBids["input checks: ", Column@inputs];
-	If[!BidsInputsOkQ[checkFileX, inputs, datDis, False], Return[Null, Block]];
+	If[!BidsInputsUsable[checkFileX, inputs, datDis, False], Return[Null, Block]];
 
 	anaSeg = datDis["Segmentation", "Type"];
 	(*the labels setting is a number, a word or both, anything else is a config error*)

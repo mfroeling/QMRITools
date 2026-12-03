@@ -167,7 +167,7 @@ flowchart LR
 %%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
     W1[BidsDcmToNiiI] --> DN["DcmToNii<br/>NiftiTools (dcm2niix)"]
-    W2[MuscleBidsConvertI] --> GJP[GetJSONPosition] --> CP["CheckPos<br/>pick last match"]
+    W2["MuscleBidsConvertI<br/>BidsConvertDixon, BidsConvertDwi, BidsConvertMese"] --> GJP[GetJSONPosition] --> CP["CheckPos<br/>pick last match"]
     W2 --> DCQ["BidsDcmConsistentQ<br/>dcm2niix build date → mese layout"]
     W2 --> IN["ImportNii, ImportNiiDiff, ImportNiiT2<br/>ExportNii, ExportBval/Bvec"]
     W2 --> CDD["ConcatenateDiffusionData<br/>TensorTools, Class Volumes"]
@@ -177,14 +177,14 @@ flowchart LR
     class DN,IN,CDD ext
 ```
 
-### Step 3: `MuscleBidsProcessI`, one branch per data type
+### Step 3: `MuscleBidsProcessI`, one worker per data type
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
-    P[MuscleBidsProcessI] --> DIX{megre / tse}
-    P --> DWI{dwi}
-    P --> MESE{mese}
+    P[MuscleBidsProcessI] --> DIX{"megre / tse<br/>BidsProcessDixon"}
+    P --> DWI{"dwi<br/>BidsProcessDwiPrep, BidsProcessDti"}
+    P --> MESE{"mese<br/>BidsProcessMese"}
 
     DIX --> D1["branch 1, scanner recon<br/>DixonToPercent, MaskData"]
     DIX --> D2["branch 2, complex fit"]
@@ -211,6 +211,7 @@ flowchart TD
   complex data exists, and each branch does nothing when its files are missing. This is on purpose (CodeStyle.md).
 - dwi prep and fit have their own check files (`_prep` and the main one), so a new `Method` reruns the fit without
   redoing the slow denoise and registration.
+- Each worker has its own `Block`, so nothing carries over between sets or between dwi prep and fit.
 - Outputs are written by name: a local variable called `fa` is exported as `<set>_fa.nii`. To add an output, add a
   variable with that name and add the name to `outTypes`.
 
@@ -225,6 +226,9 @@ flowchart LR
     M --> MK["Mask, DilateMask, NormalizeData<br/>registration masks"]
     M --> JS["JoinSets per output type<br/>ProcessingTools"]
     M --> RS["RescaleData<br/>native-resolution types (tens, fasc)"]
+    M --> SO["BidsStackOrder<br/>order and overlap from the<br/>scanner position (NiiFileGeometry)"]
+    M --> TP["BidsTargetPieces, BidsJoinPieces<br/>target cut per moving stack"]
+    M --> AF["BidsAffine, GeometryRescale, BidsGeometry<br/>header and json of the merged data"]
     classDef ext fill:#eeeeee,stroke:#666
     class RG,JS ext
 ```
@@ -232,13 +236,18 @@ flowchart LR
 - The target is joined and split again so that the moving stacks are registered stack by stack to the matching part
   of the target. Registering whole volumes would mix the motion of different stacks.
 - The registration type follows the input folder: `dix` rigid, `quant` rigid + affine, `dwi` adds a bspline.
+- When all stacks have a scanner position, `BidsStackOrder` decides the order and the overlaps, not the config. When the
+  target is another dataset, `BidsTargetPieces` cuts the full target per moving stack at its scanner position instead of
+  `SplitSets` (TUD: 7 DTI stacks on 6 Dixon stacks). The json gets `Merge Source`, `MergeStacks` and one `Geometry` block.
 
 ### Step 5 and 6: segmentation and tractography
 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart LR
-    S[MuscleBidsSegmentI] --> SD["SegmentData<br/>SegmentationTools (CNN)"]
+    S[MuscleBidsSegmentI] --> BSR["BidsSegmentRun<br/>one call per Method"]
+    BSR --> SD["Automatic: SegmentData<br/>SegmentationTools (CNN)"]
+    BSR --> MM["MuscleMap: RunMuscleMap<br/>FindMuscleMapEnv (conda)"]
     S --> SI["SegmentationInfo<br/>network names for the json"]
     S --> SR["Method Registration:<br/>RegisterDataTransform"]
 
@@ -249,7 +258,7 @@ flowchart LR
     ST --> PL["PlotSegmentedTracts<br/>→ _plot.wxf, used by Analysis"]
     T --> RSG["RescaleSegmentation, PadToDimensions<br/>segmentation to tensor space"]
     classDef ext fill:#eeeeee,stroke:#666
-    class SD,FT,HD,ST,MAPS,PL ext
+    class SD,MM,FT,HD,ST,MAPS,PL ext
 ```
 
 - Tractography keeps its state in one check file: none → `track` → `seg` → `done`. `BidsTractographyMethod` picks which
@@ -283,7 +292,8 @@ These read the config and the output folders and change nothing (except `ManageC
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false}}}%%
 flowchart TD
-    GUI[MuscleBidsGUI] --> BSS["BidsStartStep<br/>runs a step in a child kernel"]
+    GUI[MuscleBidsGUI] --> BQT["BidsQueueText<br/>confirm text of the queue"]
+    GUI --> BSS["BidsStartStep<br/>runs a step in a child kernel"]
     GUI --> BST["BidsStepStatus<br/>polls the newest log"]
     GUI --> MCF[MuscleBidsConfig]
     GUI --> MCK[MuscleBidsCheck]
@@ -347,3 +357,10 @@ Why it is built this way:
 | the classes of a problem (error, missing, ...) | `BidsCheckClass` | the Check tab and the report share it |
 | an option of a step | `BidsFolderLoop` options, `MuscleBidsGUI` controls, `BidsStartStep` | options pass through the loop and over the link |
 | a fit option list (`denOpts`, `dixOpts`, ...) | nothing | the same list is used for the call and the json |
+| the check-file `Date` or `Inputs` key | `BidsCheckDateString`, `BidsCheckDate`, `BidsCheckInputs`, `BidsCheckOutdatedQ`, `BidsDoneQ`, `BidsInputsUsable` | the date checks of Merge, Segment, Tractography and Analysis read them |
+| how Convert or Process writes the header position (`NiiOffset`) | `BidsAffine`, `BidsStackOrder`, the merge header and json | Merge orders and cuts the stacks by that position |
+| `NiiFileGeometry`, `GeometryRescale`, `GeometryInfo` (NiftiTools, public from 5.6.0) | `BidsFileGeometry`, Merge, `BidsGeometry` | public API: a change of output or arguments breaks Merge and user code |
+| `SegmentationInfo`, `FindMuscleMapEnv` (SegmentationTools, private) | the calls through their full context in Segment | a rename breaks Segment silently |
+| `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
+| `PackageLoadContext` (GeneralTools, private) | `BidsStartStep` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI child kernel and the training links |
+| the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |

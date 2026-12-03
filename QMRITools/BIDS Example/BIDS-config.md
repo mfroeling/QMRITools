@@ -2,7 +2,7 @@
 
 **QMRITools**
 
-Manual version: 2.3 · QMRITools version: 5.5 · Date: 2026-11-27 · Author: Martijn Froeling
+Manual version: 2.4 · QMRITools version: 5.6 · Date: 2026-12-03 · Author: Martijn Froeling
 
 This manual explains how to process a muscle MRI study with the Muscle BIDS pipeline of QMRITools: how to set up a study,
 how to write the `config.json` file that drives the pipeline, how to run each step, and how to check the results. You do
@@ -87,7 +87,7 @@ chapters on the config file explain every setting, and the appendix lists the se
 
 ## Muscle BIDS in QMRITools
 
-Muscle BIDS is the QMRITools way to organise and process muscle MRI studies. It follows the BIDS standard, a common folder and file naming scheme for neuroimaging data. For an introduction to BIDS, see <https://bids.neuroimaging.io/index.html>. For the full specification, see <https://bids-specification.readthedocs.io/en/stable/>.
+Muscle BIDS is the QMRITools way to organise and process muscle MRI studies. It follows the BIDS standard, a common folder and file naming scheme for neuroimaging data. For an introduction to BIDS, see <https://bids.neuroimaging.io/index.html>. For the full specification, see <https://bids-specification.readthedocs.io/en/stable/>. BIDS is described in Gorgolewski et al. 2016, Scientific Data, <https://doi.org/10.1038/sdata.2016.44>.
 
 QMRITools puts all your data in one study folder. The pipeline then converts, processes, merges, segments and analyses the data in a fixed order, with one command per step. Each step writes its results into its own folder, so you can always see what was made and where.
 
@@ -482,7 +482,11 @@ Change these values for your study:
 | `analysis.Segmentation.Labels` | `[799, "Body"]` for the default `Body` location. | The number is the highest muscle label (bones are 800 and up and are not analysed). The word selects the muscle names. See [Segmentation](#segmentation). |
 
 Also check `Merging.Overlap`. It is the number of slices that neighbouring stacks share. Use `0` if your stacks do not
-overlap. Then the stacks are joined without motion correction between them.
+overlap. Then the stacks are joined without motion correction between them. When the data files have a scanner
+position (data converted with QMRITools 5.6 or later), the order of the stacks and their overlap come from that
+position, and `Overlap` and `Reverse` are only used for older data. The log shows a line when your config says
+something else. A stack with another slice thickness or voxel size than the other stacks of the same data is resampled
+to the size of most stacks before joining, and the log names it.
 
 ## The config file
 
@@ -819,7 +823,7 @@ Rarely needed settings for this part: see [Process options](#process-options) in
 | `Target` | The map that defines the common space, written like a file name: type, suffix and map name, for example `["megre","dix","outph"]`. | none. Required |
 | `Moving` | The map of this dataset that is registered (aligned) to the target. Use one map name, for example `"wat"`. It must also be in `Process`. | none. Required |
 | `Process` | The maps that you want to keep after merging. Only these maps are used in the later steps. Use the suffixes that the processing created, for example `["fat","watfr","snr"]`. | none. Required |
-| `Overlap` | Number of slices that two chunks overlap. Set this to the real overlap of the acquisition. When it is above `0`, the overlapping slices are blended into one volume and the chunks are first aligned to each other. When it is `0`, the chunks are simply put after each other. | `0`. Also `[overTarget, overNative]` |
+| `Overlap` | Number of slices that two chunks overlap. Set this to the real overlap of the acquisition. When it is above `0`, the overlapping slices are blended into one volume and the chunks are first aligned to each other. When it is `0`, the chunks are simply put after each other. When the files have a scanner position, the overlap is taken from the position instead, and this value is only used for older data. | `0`. Also `[overTarget, overNative]` |
 
 **Example** (the `Merging` block of a Dixon dataset; the whole dataset is in the [minimal config](#minimal-config)):
 
@@ -834,7 +838,9 @@ Rarely needed settings for this part: see [Process options](#process-options) in
 
 If the `Target` comes from another dataset, all maps are moved to the space of that target. The diffusion tensor (`tens`, and `fasc`) is the exception: it is aligned too, but keeps its own voxel size, so that its directions stay correct. A list `[overTarget, overNative]` for `Overlap` gives the overlap in slices for the target resolution and for these maps.
 
-If the `Target` is the same map as `Moving` (the same dataset), the chunks are aligned to each other, with the first chunk as the reference. Set `Motion` to `false` to skip this.
+If the `Target` is a map of the same dataset (for example `outph` with `Moving` `wat`), the maps are already in the same space and are not registered. With `Motion` set to `true` the chunks are aligned to each other, with the first chunk as the reference.
+
+The scanner position is only used when both the moving and the target data have one. When only one of them has it, for example older data converted with an earlier version, the config is used, the merged file gets no position, and the log asks you to convert all data the same way.
 
 If two datasets have the same `Type` and `Suffix`, every `Target` starts with a dataset name; see [Dataset names and the `Key`](#dataset-names-and-the-key).
 
@@ -957,9 +963,9 @@ Rarely needed settings for this part: see [Tractography options](#tractography-o
 }
 ```
 
-The settings are merged with the main config for this subject only. The keys in your file replace the main settings; a list (such as `Stopping` or `Label`) is replaced as a whole. Other keys of the same dataset keep their main values.
+The settings are merged with the main config for this subject only. The keys in your file replace the main settings; a list (such as `Stopping` or `Label`) is replaced as a whole. Other keys of the same dataset keep their main values. A dataset name that is not in the main config is ignored, so check the spelling of the dataset names.
 
-The file is copied with the data to the later folders as `sub-<subject>_ses-<session>_config.json`, so it applies to all the steps from the conversion to the tractography. The analysis step does not use per-subject files. The log shows `Using custom config` when a subject has one. You can also name the file in the source folder this way, for example `sub-001_ses-2_config.json`; when both exist, `config.json` is used.
+The file is copied with the data to the later folders as `sub-<subject>_ses-<session>_config.json`, so it applies to all the steps from the conversion to the tractography. The analysis step does not use per-subject files. The log shows `Using custom config` when a subject has one. A custom config only changes datasets that are in your study config; the log names any other dataset it ignores, so check it for typos. You can also name the file in the source folder this way, for example `sub-001_ses-2_config.json`; when both exist, `config.json` is used.
 
 [CheckCustomConfigs](#checkcustomconfigs) shows which subjects have a per-subject config, what each one changes, and
 whether every step used it.
@@ -1254,7 +1260,7 @@ pipeline picked it up.
 **What you see:** a menu of the subjects that have a [per-subject config](#per-subject-settings). Each entry is a
 subject, and each row is one setting that the subject changes: the dataset, the setting (nested keys are joined with a
 dot, for example `Merging.Overlap`), the value of the subject and the value in your study config. A dataset that is not
-in your study config is marked `(not in config)`. A subject without a custom config is not listed.
+in your study config is marked `(not in config, ignored)`: the pipeline does not use it. A subject without a custom config is not listed.
 
 A custom config starts in the source folder and every step copies it along with the data, so the pipeline keeps using the
 same settings. The check compares these copies for each subject, from the source folder to `02_rawdata`, `03_derivatives`
@@ -1290,10 +1296,10 @@ them run again.
 
 **When:** when a step did not run and you want to know why, or when you want to force a step to run again.
 
-**What you see:** one tab per processing step: **Process**, **Merge**, **Segment**, **Tractography** and **Analysis**. Each
+**What you see:** one tab per processing step, listed on the left: **Process**, **Merge**, **Segment**, **Tractography** and **Analysis**. Each
 tab lists the check files that the step expects for each subject, with a status (`done`, `track`, `seg` or `error`), the
 version of QMRITools that made it, and the date. A file that does not exist yet is shown as `missing` in red, and a file
-that cannot be read as `unreadable` in red. Within a step there is a subtab per data type, and when there is more than
+that cannot be read as `unreadable` in red. Within a step there is a subtab per data type, also on the left, and when there is more than
 one data type, a last **All** subtab that lists all check files of that step together.
 
 - Tick a file to select it (only existing files have a tick box), or use **Select all** and **Deselect all**.
@@ -1370,11 +1376,13 @@ one button per step. Each button scans the study again, so the report is current
 
 **What you see:** three tabs.
 
-- **Run**: choose the subjects (**All subjects**, or untick it and pick subjects as in `SelectSubjects`). Each step of the
-  pipeline has a checkbox, with its own options beside it: `DeleteAfterConversion` for `MuscleBidsConvert`, `VersionCheck`
-  for the processing steps, `BidsTractographyMethod` for `MuscleBidsTractography` and `BidsOutputImages` for
-  `MuscleBidsAnalysis`. The options start at the default of the step. Tick the steps you want (or use **All steps**) and
-  press **Run selected steps**. Below are the status (a line for each step that has finished, then a moving bar, the
+- **Run**: choose the subjects (**All subjects**, or untick it and pick subjects as in `SelectSubjects`). The steps are
+  a table with a row per step: a checkbox to run it, the step name, the columns **Version check** (`VersionCheck`) and
+  **Date check** (`BidsDateCheck`), and **Other options**: **Delete after conversion** (`DeleteAfterConversion`) for
+  Convert, **Method** (`BidsTractographyMethod`) for Tractography and **Images** (`BidsOutputImages`) for Analysis. The
+  options start at the default of the step. Tick the steps you want (the checkbox in the header ticks all) and press
+  **Run selected steps**. The subjects and options are fixed when you confirm, and the options are greyed out while a
+  step runs. Below are the status (a line for each step that has finished, then a moving bar, the
   running step and its time, the steps still waiting, and how many subjects have started), a **Log** with the last lines
   of the log files, and the **Messages** of all steps of the run.
 - **Config**: the same as `MuscleBidsConfig[dir]`: the full config, the custom configs, the config labels and the protocol
@@ -1562,7 +1570,7 @@ Every key you leave out of `config.json` gets the value below. The blocks `Proce
 Notes:
 
 - `conversion.Version` is `"Own"` on Windows and `1` on macOS.
-- `Segment` also has the settings `VoxSize` and `Method`. They are not set by default, so they are left out above.
+- `Segment` also has the settings `VoxSize` and `Method`. They are not written in the default config, so they are left out above. Without `Method` the segmentation uses `"Automatic"`.
 - Settings without a default (`Label`, `Type`, `Suffix`, `Process.Method`, `Merging.Target`, `Merging.Moving`, `Merging.Process`, `Segment.Target`, `Tractography.Target`, `Tractography.Stopping`, `Settings` for `EPGT2`) must be written in your config. This section is only a reference: do not copy it as your `config.json`, because the blocks belong inside the datasets.
 
 ### Pipeline step options
@@ -1610,16 +1618,16 @@ Change these only when the defaults do not fit your data.
 | Key | What it is for | Default / allowed values |
 | --- | --- | --- |
 | `Padding` | Pads the overlap region with this many slices. Has no effect when `Overlap` is `0`. | `0` |
-| `Motion` | Set to `false` to skip the motion correction between the chunks, and the alignment of the chunks when the `Target` is the same map as `Moving`. | `true` |
-| `Reverse` | Use when the chunks were acquired in the reverse order, so that they are stacked from the other end. | `false` |
-| `SplitRegistration` | Registers the chunks separately for the left and right side, except the top chunks. `true` keeps the top chunk whole, a number `n` keeps the top `n` chunks whole (for example `2` when the pelvis is in the second chunk), `false` keeps all chunks whole. | `true` (= `1`) |
+| `Motion` | Set to `false` to skip the motion correction between the chunks, and the alignment of the chunks when the `Target` is a map of the same dataset. | `true` |
+| `Reverse` | Use when the chunks were acquired in the reverse order, so that they are stacked from the other end. Only used for data without a scanner position (converted before QMRITools 5.6); otherwise the order comes from the position. | `false` |
+| `SplitRegistration` | Registers the chunks separately for the left and right side, except the top chunks. When the data has a scanner position, top means the head end, also for feet-first scans. `true` keeps the top chunk whole, a number `n` keeps the top `n` chunks whole (for example `2` when the pelvis is in the second chunk), `false` keeps all chunks whole. Any other value gives a warning in the log and counts as `true`. | `true` (= `1`) |
 
 ### Segment options
 
 | Key | What it is for | Default / allowed values |
 | --- | --- | --- |
 | `Location` (other values) | Region-specific sets of the older models. Names ending in `Body` (`"LegsBody"`, `"LegsHipBody"`, `"HipBody"`, `"UpperLegsBody"`, `"LowerLegsBody"`, `"ShoulderBody"`) are parts of the full-body model. The older sets are `"Legs"`, `"LegsHip"`, `"UpperLegs"`, `"LowerLegs"`, `"Hip"`, `"Shoulder"` and `"Arm"`. The `Labels` to use in the analysis are in [Segmentation](#segmentation). | `"Body"` |
-| `Dimensions` | `"2D"` segments each slice on its own. `"3D"` uses the whole volume at once. Any other value is read as `"3D"`. | `"3D"` |
+| `Dimensions` | `"2D"` segments each slice on its own. `"3D"` uses the whole volume at once. Any other value gives a warning in the log and is read as `"3D"`. | `"3D"` |
 | `Device` | Where the neural network runs. Use `"GPU"` only when your computer has a suitable graphics card. | `"CPU"` |
 | `Method` | How the segmentation is made: `"Automatic"` (the QMRITools networks, saved as `seg_auto_…`), `"MuscleMap"` (saved as `seg_musclemap_…`) or `"Registration"` (saved as `seg_reg_…`). Give a list, for example `["Automatic", "MuscleMap"]`, to make several. `"Registration"` aligns an existing segmentation to your data instead of using a network. It uses the keys `Target`, `Moving`, `Segmentation` and `VoxSize` (voxel size to resample to). | `"Automatic"` |
 | `MuscleMapEnvironment` | The folder of the MuscleMap conda environment (the folder with `python.exe`). Only needed when it is not found in the usual conda places. | found automatically |
@@ -1643,6 +1651,6 @@ Change these only when the defaults do not fit your data.
 
 | Key | What it is for | Default / allowed values |
 | --- | --- | --- |
-| `Analysis.Class` | Set to `"Stacks"` if your datasets are stacks. This sets the `stk` part of the file names. For other data, the `chunk` part is used. Set it here, under `Analysis`. | Default: `chunk`. |
+| `Analysis.Class` | Sets the name part of the analysis result files: `"Stacks"` gives `stk`, anything else `chunk`. The input files are found by the `Class` of their own dataset, so this does not have to match. Set it here, under `Analysis`. | Default: `chunk`. |
 | `Analysis.UseFilter` | Adds the `_F` columns. Only voxels whose value in a second map is inside the range are used for them. Example: `[[0.0, 0.2], ["megre", "dix", "fatfr"]]`. | Default `"None"`. Otherwise `[[min, max], [map]]`, in the units of that map. |
 | `Segmentation.Labels`, second item | The path to your own label file, instead of `"Body"`, `"Legs"`, `"Shoulder"` or `"Arm"`. | An ITK-SNAP label description file: one line per label, starting with the label number and ending with the muscle name in quotes. Lines starting with `#` are ignored. A name ending in `Left` or `Right` (for example `"Vastus lateralis Left"`) sets the side; other names get the side `Both`. |

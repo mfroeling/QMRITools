@@ -120,6 +120,17 @@ CompressNiiFiles::usage =
 CompressNiiFiles[folder] compresses all nii files to .nii.gz files in folder."
 
 
+NiiFileGeometry::usage =
+"NiiFileGeometry[file] reads only the header of the nii file and gives {aff, dim}. aff is the 4x4 affine from the array index {z, y, x} of ImportNii to the scanner position in mm, dim the spatial size {z, y, x}.
+A file without a scanner position gives None for aff, a file that can not be read gives {None, None}."
+
+GeometryRescale::usage =
+"GeometryRescale[aff, vox1, vox2] gives the affine of the data after RescaleData[data, {vox1, vox2}], to use in ExportNii with NiiOffset."
+
+GeometryInfo::usage =
+"GeometryInfo[aff, dim] gives the voxel size, the origin, the axis directions and the extent in mm of data with dimensions dim and affine aff, as an association."
+
+
 (* ::Subsection::Closed:: *)
 (*Options*)
 
@@ -187,6 +198,8 @@ ImportNii::wht = "should be \"data\", \"dataTR\", \"header\", \"scaling\", \"hea
 
 ImportNii::notFound = "the file `1` does not exist."
 
+ImportNii::qform = "The file has only a q-form, the x orientation of the array follows the unused s-form values. Convert with dcm2niix or export with QMRITools to be sure."
+
 Import::niiHdr = "The file `1` has an invalid header.";
 
 Export::niiType= "The type of the specified data is incompatible with the specified `1`.";
@@ -200,6 +213,8 @@ Export::niiHdr="The given header is invalid.";
 Export::niiDim="`1` compatible with the dimensions of the input data.";
 
 ExportNii::type = "NiiDataType should be \"Integer\", \"Real\", \"Complex\", or \"Automatic\"."
+
+ExportNii::mirror = "The NiiOffset affine has the array x axis along world +x. The file is correct in world space, but ImportNii gives the array back mirrored in x with a matching affine."
 
 
 (* ::Section:: *)
@@ -302,7 +317,7 @@ DcmToNii[{inFol_?StringQ, outFol_?StringQ}, opt:OptionsPattern[]] := Block[{
 
 		command = Switch[$OperatingSystem,
 			"Windows",
-			First@FileNameSplit[dcm2niiFol]<>"\ncd "<>dcm2niiFol<>"\n"<>dcm2niiExe<>" -f %s_%t_%p -z "<>
+			First@FileNameSplit[dcm2niiFol]<>"\ncd "<>dcm2niiFol<>"\n"<>FileNameJoin[{".", dcm2niiExe}]<>" -f %s_%t_%p -z "<>
 			compress<>" -m "<>merge<>" -v y -o \""<>folOut<>"\" \""<> fileFolIn<>"\" > \""<>log<>"\nexit\n"
 			,
 			"Unix",
@@ -715,7 +730,7 @@ GetNiiInformation[hdr_] := Block[{type, size, dim, dDim, offSet, vox, voxU, tr, 
 
 Options[ImportNiiDefault] = {"Channel" -> Null, "ExtensionParsing" -> False, NiiScaling -> False, NiiInfo -> False, NiiFlip->True};
 
-ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder, dataInfo, info, scaling, flips},
+ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder, dataInfo, info, scaling, flipx},
 	hdr = ImportNiiHeader[file, opts];
 
 	byteOrder = "ByteOrder" /. hdr;
@@ -729,10 +744,11 @@ ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder,
 	data = ImportNiiData[file, dataInfo, byteOrder, opts];
 
 	(*flip dimensions, y always and x depending on the header*)
-	flips = NiiFlips[hdr, OptionValue[NiiFlip]];
+	flipx = NiiFlips[hdr, OptionValue[NiiFlip]];
+	If[OptionValue[NiiFlip] && ("sFormCode" /. hdr) === "None" && ("qFormCode" /. hdr) =!= "None", Message[ImportNii::qform]];
 	If[info[[8]] === 4, data = Transpose[data, {2, 1, 3, 4}]];
 	data = Map[Reverse[#] &, data, {info[[8]] - 2}];
-	If[First@flips, data = Map[Reverse[#] &, data, {info[[8]] - 1}]];
+	If[flipx, data = Map[Reverse[#] &, data, {info[[8]] - 1}]];
 
 	(*scale data*)
 	scaling = If[info[[1]] =!= {"Byte", "Byte", "Byte"}, info[[6]] + info[[5]] # &, Identity];
@@ -744,7 +760,7 @@ ImportNiiDefault[file_, opts : OptionsPattern[]] := Block[{hdr, data, byteOrder,
 			"VoxelSize" -> info[[1]],
 			"tr" -> info[[3]],
 			"RotationMatrix" -> info[[7]],
-			"Affine" -> NiiAffine[hdr, flips],
+			"Affine" -> NiiAffine[hdr, flipx],
 			"Units" -> info[[{2, 4}]],
 			"Scaling" -> info[[5 ;; 6]]
 		}
@@ -1118,6 +1134,9 @@ ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, o
 	leg = OptionValue[NiiLegacy];
 	sl = OptionValue[NiiSliceCode];
 
+	(*the import always gives the array x axis along world -x*)
+	If[MatrixQ[off, NumericQ] && Dimensions[off] === {4, 4} && off[[1, 3]] > 10^-10, Message[ExportNii::mirror]];
+
 	(*compress the file*)
 	If[OptionValue[NiiOffset]===Automatic,
 		If[OptionValue[CompressNii],
@@ -1142,8 +1161,8 @@ ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, o
 Options[ExportNiiDefault] = {NiiDataType -> Automatic, NiiLegacy->False, NiiSliceCode->0, NiiVersion -> 1, "Channel" -> Null, "ExtensionParsing" -> False}
 
 ExportNiiDefault[file_, rule_, opts : OptionsPattern[]] := Block[{ver, data, header, type, stream},
-	ver = Clip[OptionsPattern[NiiVersion], {1, 2}];
-	ver = If[NumberQ[ver], ver, 1];
+	(*only NIfTI-1 export, the NIfTI-2 header code is kept but not used*)
+	ver = 1;
 	(*make the nii header*)
 	header = MakeNiiHeader[rule, ver, opts];
 	If[header === $Failed, Return[$Failed, Block]];
@@ -1212,7 +1231,7 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 		(*geometry is given as the affine of the array index*)
 		MatrixQ[off, NumericQ] && Dimensions[off] === {4, 4},
 		(*nii affine of the exported voxel order, ArrangeData reverses x and y*)
-		smat = off . Inverse[NiiIndexMatrix[{dim[[-1]], dim[[-2]]}, {True, True}]];
+		smat = off . Inverse[NiiIndexMatrix[{dim[[-1]], dim[[-2]]}, True]];
 		{sx, sy, sz} = smat[[1 ;; 3]];
 		{xOffQ, yOffQ, zOffQ} = smat[[1 ;; 3, 4]];
 		(*q-form rotation, mirrored data gets qfac -1*)
@@ -1422,16 +1441,16 @@ MakeNiiOrientationQ[qRot_] := RotationMatrixToQuaternionVector[qRot[[1 ;; 3, 1 ;
 (*NiiFlips*)
 
 
-NiiFlips[hdr_, flip_] := {If[flip, Positive[("sRowx" /. hdr)[[1]] + 10^-10], True], True}
+NiiFlips[hdr_, flip_] := If[flip, Positive[("sRowx" /. hdr)[[1]] + 10^-10], True]
 
 
 (* ::Subsubsection::Closed:: *)
 (*NiiIndexMatrix*)
 
 
-NiiIndexMatrix[{nx_, ny_}, {fx_, fy_}] := N@{
+NiiIndexMatrix[{nx_, ny_}, fx_] := N@{
 	If[fx, {0, 0, -1, nx}, {0, 0, 1, -1}],
-	If[fy, {0, -1, 0, ny}, {0, 1, 0, -1}],
+	{0, -1, 0, ny},
 	{1, 0, 0, -1},
 	{0, 0, 0, 1}
 }
@@ -1441,7 +1460,7 @@ NiiIndexMatrix[{nx_, ny_}, {fx_, fy_}] := N@{
 (*NiiAffine*)
 
 
-NiiAffine[hdr_, flips_] := Block[{dim, pix, mat, rot, quat, qfac, old},
+NiiAffine[hdr_, flipx_] := Block[{dim, pix, mat, rot, quat, qfac, old},
 	dim = ("dim" /. hdr)[[2 ;; 4]];
 	pix = ("pixDim" /. hdr)[[2 ;; 4]];
 
@@ -1465,20 +1484,15 @@ NiiAffine[hdr_, flips_] := Block[{dim, pix, mat, rot, quat, qfac, old},
 	If[old, Return[None, Block]];
 
 	(*from the array index of the imported data to the world*)
-	N[mat . NiiIndexMatrix[dim[[1 ;; 2]], flips]]
+	N[mat . NiiIndexMatrix[dim[[1 ;; 2]], flipx]]
 ]
-
-
-(* ::Subsubsection::Closed:: *)
-(*NiiFileAffine*)
-
-
-NiiFileAffine[file_] := First@NiiFileGeometry[file]
 
 
 (* ::Subsubsection::Closed:: *)
 (*NiiFileGeometry*)
 
+
+SyntaxInformation[NiiFileGeometry] = {"ArgumentsPattern" -> {_}};
 
 NiiFileGeometry[file_] := Block[{fil, hdr},
 	(*the nii file of any file name, or its gz version*)
@@ -1495,20 +1509,10 @@ NiiFileGeometry[file_] := Block[{fil, hdr},
 
 
 (* ::Subsubsection::Closed:: *)
-(*GeometryShift*)
-
-
-GeometryShift[aff_, shift_] := Block[{mat},
-	(*new index 1 is old index 1 + shift, negative shift for padding*)
-	mat = IdentityMatrix[4];
-	mat[[1 ;; 3, 4]] = shift;
-	N[aff . mat]
-]
-
-
-(* ::Subsubsection::Closed:: *)
 (*GeometryRescale*)
 
+
+SyntaxInformation[GeometryRescale] = {"ArgumentsPattern" -> {_, _, _}};
 
 GeometryRescale[aff_, voxOld_, voxNew_] := Block[{sc, mat},
 	(*edge aligned as RescaleData*)
@@ -1522,6 +1526,8 @@ GeometryRescale[aff_, voxOld_, voxNew_] := Block[{sc, mat},
 (* ::Subsubsection::Closed:: *)
 (*GeometryInfo*)
 
+
+SyntaxInformation[GeometryInfo] = {"ArgumentsPattern" -> {_, _}};
 
 GeometryInfo[aff_, dims_] := Block[{dim, cols, corners, rnd},
 	(*spatial size {z, y, x}, also for 4D data*)
@@ -1648,11 +1654,12 @@ ExtractNiiFiles[lim_?(!OptionQ[#]&), opt:OptionsPattern[]] := ExtractNiiFiles[Fi
 ExtractNiiFiles[folder_?StringQ, lim_?(!OptionQ[#]&), OptionsPattern[]] := Block[{files, file},
 	files = FileNames["*.nii.gz", folder, lim];
 	If[OptionValue[MonitorCalc], PrintTemporary[Dynamic[file]]];
-	(file = #; ExtractNiiFile[#])& /@ files;
+	(*extract next to the archive and delete the archive*)
+	Do[Quiet[
+		ExtractArchive[file, StringDrop[DirectoryName[file], -1]];
+		DeleteFile[file];
+	], {file, files}];
 ]
-
-
-ExtractNiiFile[file_] := Quiet[ExtractArchive[file, StringDrop[DirectoryName[file], -1]];DeleteFile[file];]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -1672,11 +1679,13 @@ CompressNiiFiles[lim_?(!OptionQ[#]&), opt:OptionsPattern[]] := CompressNiiFiles[
 CompressNiiFiles[folder_?StringQ, lim_?(!OptionQ[#]&), OptionsPattern[]] := Block[{files, file},
 	files = FileNames["*.nii", folder, lim];
 	If[OptionValue[MonitorCalc], PrintTemporary[Dynamic[file]]];
-	(file = #; CompressNiiFile[#])& /@ files;
+	(*replace an old archive and delete the nii*)
+	Do[Quiet[
+		DeleteFile[file <> ".gz"];
+		CreateArchive[file, file <> ".gz"];
+		DeleteFile[file];
+	], {file, files}];
 ]
-
-
-CompressNiiFile[file_] := Quiet[DeleteFile[file <> ".gz"];CreateArchive[file, file <> ".gz"];DeleteFile[file];]
 
 
 (* ::Section:: *)

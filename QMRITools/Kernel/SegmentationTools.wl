@@ -239,7 +239,9 @@ It prompts the user to enter the paths for the input and output files, and allow
 
 RunMuscleMap::usage = 
 "RunMuscleMap[file] will run MuscleMap segmentation on the selected nii file. 
-RunMuscleMap[{data, vox}] will run MuscleMap segmentation of the data. Using TargetDevice \"GPU\" (default) or \"CPU\" the device is selected. Using Monitor -> True reports the steps while running."
+RunMuscleMap[{data, vox}] will run MuscleMap segmentation of the data. Using TargetDevice \"GPU\" (default) or \"CPU\" the device is selected. Using Monitor -> True reports the steps while running.
+
+RunMuscleMap[] is based on DOI: 10.3390/jimaging10110262."
 
 
 (* ::Subsection::Closed:: *)
@@ -1851,8 +1853,7 @@ LaunchTrainingKernels[parallel_, maxProducers_:Automatic] := Switch[parallel,
 		links = Table[LinkLaunch[First[$CommandLine] <> " -wstp"], nProducers];
 
 		(*load the package/bootstrap per link, then drain that response before sending anything else*)
-		load = If[StringContainsQ[First[PacletFind["QMRITools"]]["Location"], "workspace"],
-			"QMRIToolsDev`", "QMRITools`"];
+		load = QMRITools`GeneralTools`Private`PackageLoadContext[];
 		mx = QMRITools`SegmentationTools`Private`SetMXenvironment;
 		MonitorFunction[nProducers, "Starting link kernels: "];
 		With[{l = load, m = mx}, LinkWrite[#, Unevaluated[
@@ -1882,8 +1883,7 @@ LaunchTrainingKernels[parallel_, maxProducers_:Automatic] := Switch[parallel,
 	"Parallel",
 	With[{
 		setMX = SetMXenvironment,
-			load = If[StringContainsQ[First[PacletFind["QMRITools"]]["Location"], "workspace"],
-				"QMRIToolsDev`", "QMRITools`"]
+			load = QMRITools`GeneralTools`Private`PackageLoadContext[]
 		}, Block[{nKernels},
 			(*restart the kernel pool clean, then load the package on every kernel*)
 			CloseKernels[];

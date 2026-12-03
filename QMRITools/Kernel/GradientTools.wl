@@ -183,9 +183,6 @@ FlipAxes::usage =
 SwitchAxes::usage =
 "SwitchAxes is an option for GradSeq. Defaul value is {{1,2,3},{1,2,3}}. First three values are for diffusion gradients last three are for the acquisition gradients."
 
-FullGrad::usage = 
-"FullGrad is an option for Grad. Default is True. When true the gradient directions wil be loaded with the first gradient {0,0,0}."
-
 UseGrad::usage = 
 "UseGrad is an option for GradSeq. The default value is {0, 1, {1, 0}, 1} where {grex, gr180, {grepi1, grepi2}, grdiff, grflow}."
 
@@ -592,27 +589,31 @@ GradOptimize4C = Compile[{{points, _Real, 2}, {vel, _Real, 3}, {half, _Integer, 
 
 FlipSphere[shells_] := FlipSphere[shells, {}]
 
-FlipSphere[shells_, iso_] := Block[{all, n, lab, grp, mat, sign, gain, k, en, best, eBest, stall},
-	(*all directions, their shell label and group, isolated shells do not see the others*)
+FlipSphere[shells_, iso_] := Block[{all, n, lab, grp, same, mat, sign, g, gain, k, en, best, eBest, stall},
+	(*all directions, their shell label and group, the isolated shells form one group that does not see the other shells*)
 	all = N@Flatten[shells, 1];
 	n = Length[all];
 	lab = Flatten[MapIndexed[ConstantArray[First@#2, Length@#1] &, shells]];
 	grp = Boole[MemberQ[iso, #]] & /@ lab;
 
 	(*energy change of a pair when one is flipped, pairs in the same shell count double, epsilon for identical fixed directions*)
-	mat = (1 + Outer[Boole[#1 == #2] &, lab, lab]) Outer[Boole[#1 == #2] &, grp, grp] (1 - IdentityMatrix[n]) (1/(DistanceMatrix[all] + 10.^-3) - 1/(DistanceMatrix[all, -all] + 10.^-3));
+	(*1 where two directions have the same label, from the one-hot rows*)
+	same = With[{m = IdentityMatrix[Max[#] + 1][[# + 1]]}, m . Transpose[m]] &;
+	mat = (1 + same[lab]) same[grp] (1 - IdentityMatrix[n]) (1/(DistanceMatrix[all] + 10.^-3) - 1/(DistanceMatrix[all, -all] + 10.^-3));
 
 	(*bootstrap random half flips, stop after 50 restarts without a lower energy*)
 	eBest = Infinity;
 	stall = 0;
 	While[stall < 50,
 		sign = RandomSample[PadRight[ConstantArray[-1, Floor[n/2]], n, 1]];
-		(*flip single directions until no flip lowers the energy*)
-		While[Max[gain = sign mat . sign] > 0,
+		(*flip single directions until no flip lowers the energy, mat is symmetric so a flip of k only changes column k of mat . sign*)
+		g = mat . sign;
+		While[Max[gain = sign g] > 0,
 			k = First@Ordering[gain, -1];
+			g -= 2 sign[[k]] mat[[All, k]];
 			sign[[k]] = -sign[[k]]
 		];
-		en = sign . mat . sign;
+		en = sign . g;
 		If[en < eBest - 10.^-10,
 			best = sign;
 			eBest = en;

@@ -40,6 +40,8 @@ Output is de {data denoise, sigma map} by default if PCAOutput is Full then fitt
 If PCARicianCorrect is True the denoised data is corrected for the Rician noise bias using RicianBiasCorrect with the fitted sigma map.
 Kernel voxels that are exactly zero (e.g. outside the image or already masked) are not used for the fit. If less than a quarter of the kernel contains data the voxel is not denoised and its sigma is the given sigma (0 if not given).
 
+With Parallelize -> True each kernel gets only its part of the data: a slab of slices for Method \"Patch\", a random batch of voxels for Method \"Similarity\".
+
 PCADeNoise[] is based on DOI: 10.1016/j.neuroimage.2016.08.016 and 10.1002/mrm.26059."
 
 RicianBiasCorrect::usage =
@@ -142,10 +144,6 @@ PCANoiseSigma::usage =
 
 PCAComplex::usage = 
 "PCAComplex is an option of PCADeNoise and can be True of False. If set true the input data is expected to be {real, imag}."
-
-
-NNThreshold::usage = 
-"NNThreshold is an options for P2SDenoise and specifies the automated back ground masking value."
 
 
 AnisoStepTime::usage =
@@ -360,11 +358,11 @@ PCADeNoise[data_, opts : OptionsPattern[]] := PCADeNoise[data, 1, 0., opts];
 PCADeNoise[data_, mask_, opts : OptionsPattern[]] := PCADeNoise[data, mask, 0., opts];
 
 PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
-		weight, ker, tol, mon, data, min, max, maskd, mask, sigma, dim, zdim, ydim, xdim, dDim, 
+		weight, ker, tol, mon, data, min, max, maskd, mask, sigma, zdim, ydim, xdim, dDim, 
 		k, m, off, datao, weights, sigmat, sigmati, nmati, clip, comp, len,
 		output, j, sigi, zm, ym, xm, zp, yp, xp, fitdata, sigo, Nes, datn, 
-		weightFun, posV, length, nearPos, p, pi, pos, np, met, comps,
-		mid, pad, fun, par, dimv, coors, bias, x, y, z, mf, sel, ns, sz, cnt, slabs
+		weightFun, posV, length, nearPos, nb, bat, loc, p, pi, pos, np, met, comps,
+		mid, pad, fun, par, dimv, coors, bias, x, y, z, mf, sel, ns, sz, cnt, slabs, zMin, zMax, zs, ze
 	},
 
 	(*tollerane if>0 more noise components are kept*)
@@ -389,7 +387,7 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 	sigma = ToPackedArray[N@sigmai];
 
 	(*get data dimensions*)
-	dim = {zdim, dDim, ydim, xdim} = Dimensions[data];
+	{zdim, dDim, ydim, xdim} = Dimensions[data];
 	ker = If[EvenQ[ker] && met =!= "Similarity", ker - 1, ker];
 	k = Round[ker^3];
 	m = Min[dDim, k];
@@ -434,13 +432,22 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 				Partition[RandomSample[pos], np, np, {1, 1}, {}]
 			];
 
-			(*for each random batch find the nearest voxels and make pos array*)
+			(*for each random batch find the nearest voxels, packed per batch*)
 			If[mon, PrintTemporary["Preparing data similarity"]];
-			nearPos = Flatten[Nearest[sel[[#]] -> #, sel[[#]], 2 k,
+			nb = ToPackedArray@Nearest[sel[[#]] -> #, sel[[#]], 2 k,
 				DistanceFunction -> EuclideanDistance, Method -> "Scan",
-				WorkingPrecision -> MachinePrecision] & /@ pos, 1];
-			nearPos[[All, 1]] = Flatten[pos];
-			nearPos = Prepend[RandomSample[Rest@#, k - 1], First@#] & /@ Sort[nearPos];
+				WorkingPrecision -> MachinePrecision] & /@ pos;
+			sel = {};
+
+			(*per voxel itself and k - 1 random neighbours, filled in voxel order into one packed array*)
+			bat = loc = ConstantArray[0, length];
+			Do[
+				bat[[pos[[b]]]] = b;
+				loc[[pos[[b]]]] = Range[Length[pos[[b]]]]
+			, {b, Length[pos]}];
+			nearPos = ConstantArray[0, {length, k}];
+			Do[nearPos[[i]] = Prepend[RandomSample[Rest@nb[[bat[[i]], loc[[i]]]], k - 1], i], {i, length}];
+			nb = bat = loc = {};
 		];
 
 		(*perform denoising*)
@@ -483,18 +490,43 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 			
 			(*--------------no weighting allows parallel ---------------*)
 
-			fun = If[par, DistributeDefinitions[data, sigma, tol, par, PCADeNoiseRows]; ParallelMap, Map];
-			{datao, sigmat, sigmati, nmati} = Transpose@fun[(If[!par, j++];
-				p = #;
-				pi = First@p;
-				{sigo, Nes, datn} = PCADeNoiseRows[data[[p]], sigma[[pi]], tol];
-				{First@datn, sigo, sigo, Nes}
-			) &, nearPos];
+			(*jobs per batch, the similar voxels are in the same batch so each job gets only the rows of its batch*)
+			If[par && $KernelCount === 0, LaunchKernels[]];
+			ns = If[par, Ceiling[2 $KernelCount/Length[pos]], 1];
+			pos = Sort /@ pos;
+			cnt = ConstantArray[0, length];
+			Do[cnt[[p]] = Range[Length[p]], {p, pos}];
+			slabs = Flatten[Table[
+				sz = Ceiling[Length[p]/ns];
+				{data[[p]], sigma[[p]], #} & /@ Partition[ArrayReshape[cnt[[Flatten[nearPos[[p]]]]], {Length[p], k}], sz, sz, {1, 1}, {}]
+			, {p, pos}], 1];
+			(*the jobs hold all data that is needed*)
+			data = sigma = nearPos = {};
+
+			(*denoise one job, returns packed {center rows, sigma, number of components}*)
+			fun = With[{tol = tol, par = par}, Function[{dat, sig, rows}, Block[{so, ne, dn},
+				ToPackedArray /@ Transpose@Map[(
+					If[!par, j++];
+					{so, ne, dn} = PCADeNoiseRows[dat[[#]], sig[[First@#]], tol];
+					{First@dn, so, ne}
+				) &, rows]
+			]]];
+
+			output = If[par,
+				DistributeDefinitions[PCADeNoiseRows];
+				ParallelMap[Apply[fun], slabs, Method -> "FinestGrained"],
+				fun @@@ slabs
+			];
+			slabs = {};
+
+			(*back to the voxel order*)
+			cnt = Ordering[Flatten[pos]];
+			{datao, sigmat, nmati} = (Join @@ #)[[cnt]] & /@ Transpose[output];
 
 			(*make everything in arrays*)
 			datao = VectorToData[datao, posV];
 			sigmat = VectorToData[sigmat, posV];
-			output = {VectorToData[sigmati, posV], VectorToData[nmati, posV]};
+			output = {sigmat, VectorToData[nmati, posV]};
 		];
 
 		,
@@ -557,16 +589,18 @@ PCADeNoise[datai_, maski_, sigmai_, OptionsPattern[]] := Block[{
 			(*z-slabs, each kernel gets only its slab plus the kernel margin, never the whole data*)
 			If[par && $KernelCount === 0, LaunchKernels[]];
 			ns = If[par, 2 $KernelCount, 1];
-			{zm, zp} = MinMax[coors[[All, 1]]];
-			sz = Ceiling[(zp - zm + 1)/ns];
+			{zMin, zMax} = MinMax[coors[[All, 1]]];
+			sz = Ceiling[(zMax - zMin + 1)/ns];
 			(*coors are sorted on z, so each slab is a contiguous range of coors*)
-			cnt = Accumulate@Prepend[BinCounts[Quotient[coors[[All, 1]] - zm, sz] + 1, {1, ns + 1, 1}], 0];
+			cnt = Accumulate@Prepend[BinCounts[Quotient[coors[[All, 1]] - zMin, sz] + 1, {1, ns + 1, 1}], 0];
 			slabs = Table[If[cnt[[i]] === cnt[[i + 1]], Nothing,
-				z = zm + (i - 1) sz;
-				y = Min[zp, z + sz - 1];
-				{data[[z - off ;; y + off]], sigma[[z - off ;; y + off]],
-					Transpose[Transpose[coors[[cnt[[i]] + 1 ;; cnt[[i + 1]]]]] - {z - off - 1, 0, 0}]}
+				zs = zMin + (i - 1) sz;
+				ze = Min[zMax, zs + sz - 1];
+				{data[[zs - off ;; ze + off]], sigma[[zs - off ;; ze + off]],
+					Transpose[Transpose[coors[[cnt[[i]] + 1 ;; cnt[[i + 1]]]]] - {zs - off - 1, 0, 0}]}
 			], {i, ns}];
+			(*the slabs hold all data that is needed*)
+			data = sigma = {};
 
 			(*denoise one slab, returns packed {center rows, sigma, number of components}*)
 			fun = With[{k = k, dDim = dDim, mid = mid, off = off, tol = tol, par = par}, Function[{dat, sig, crs}, Block[{zi, yi, xi, so, ne, dn},

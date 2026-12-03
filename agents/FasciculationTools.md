@@ -51,8 +51,10 @@ Per voxel time series `t`, with `sc` (number of SDs) and `fr` (fraction of the m
 4. Final: `tr = Min[1 - sc SD(ti)/mn, fr]`, with SD over the non-active samples and **no floor**. A negative `tr` means
    nothing is detected (very noisy voxel). Active = `t <= tr mn`, zeros masked out.
 
-`MeanThresh` (~l.275) recomputes `mn` and `thr` for `ActivationOutput -> All` with the same final rule (non-active,
-non-zero samples, `Ramp` only on the shown SD threshold).
+`FindActC` returns the activation of each sample followed by 4 values: the final `mn` and `mn` times the applied
+threshold, the SD threshold and `fr`. `FindActivationsI` splits them off; `ActivationOutput -> All` gives exactly the
+`mn` and `thr` that made the mask (Q9). The shown thresholds are clipped at 0 (`Ramp`). Background voxels give 0; a voxel
+in the error state gives the mean of its non-zero samples and thresholds 0.
 
 Design points from the paper (keep them):
 
@@ -103,7 +105,8 @@ exact published algorithm without an option.
   `bbox ymin/ymax/xmin/xmax` (separate columns, a list cell doesn't export to xlsx); with seg `label` (majority),
   `label fraction`, `obs active [%]` (active seg voxels / seg voxels of that slice); with `{norm, mn}` `signal`,
   `baseline`, `drop [%]`; always `events in obs`, `slices in vol`. Many events in a volume across many slices points
-  to motion.
+  to motion. `act` must be 4D, `seg` and `mn` must be {z, y, x} of it and `norm` the same as `act`; otherwise
+  `ListActivations::dim` and `$Failed`.
 - Counts are the same as `AnalyzeActivations` (`Length` = `"Amount"`, distinct `{slice, volume}` = `"Amount Obs"`).
   Keep it that way when changing either.
 - `RemoveActivations[act, keys]` (~l.570), `keys = {{slice, volume, component}, ..}`: relabels each listed
@@ -118,12 +121,14 @@ exact published algorithm without an option.
 | --- | --- | --- | --- |
 | Q1 | `FindActC` | fixed 5.4 | 4.5.3-5.3 computed the loop SD on all non-active samples (§3). |
 | Q2 | `AnalyzeActivationsI` ~l.429 | fixed 5.4 | An observation with exactly one active voxel was skipped, while two separate single voxels counted as two. Only affected maps without `SelectActivations`. |
-| Q3 | `FindActC`, `MeanThresh` | intentional | Zero samples are excluded and never flagged (CodeStyle §11). |
+| Q3 | `FindActC` | intentional | Zero samples are excluded and never flagged (CodeStyle §11). |
 | Q4 | `FindActC` | intentional | `Min` of the two thresholds and no final floor: a voxel with SD/mean > (1 - 0)/sc gets no detection. Part of the published method. |
-| Q5 | `FindActC` loop | open, minor | Convergence compares the number of non-active samples, not the sets. Same length but a different set stops the loop. Same as 4.3.6. |
+| Q5 | `FindActC` loop | note | Convergence compares the number of non-active samples; 4.3.6 compared the sets. The selections are all `{t > c}` (upper level sets), so an equal count means an equal set (only exact ties at the threshold can differ). Same result as 4.3.6 (0 difference on 9000 synthetic series). |
 | Q6 | `FindActC` | note | `ActivationIterations` runs up to `it + 1` iterations (`i <= it`), as in 4.3.6. |
 | Q7 | `ListActivations` | intentional | On a 50/50 label tie the first label in scan order wins (`label fraction` 0.5). |
 | Q8 | Muscle-BIDS, `FindActivations` | fixed 5.4 | The defaults were `{3., .65}` (Muscle-BIDS) and `{3.0, 0.75}` (`FindActivations`), now the validated paper values `{3.0, 0.6}`. On MOTION, fr 0.7 instead of 0.6 gives 1.4-2x more events. |
+| Q9 ✔ | `MeanThresh` | **Fixed (5.6.0).** The `mn` and `thr` of `ActivationOutput -> All` came from the non-active samples of the final mask, the set one iteration after the threshold that made that mask (e.g. 93.9 vs 95.1). `MeanThresh` is removed; `FindActC` returns its final `mn` and thresholds with the mask. The mask is unchanged (identical to 5.5 on synthetic data); `mn`/`thr`, and so `baseline`/`drop [%]` of `ListActivations`, change slightly. |
+| Q10 | Muscle-BIDS DTI step | intentional | Two normalisations: `NormalizeFasciculationData` with the label mask corrects each volume for its tensor-predicted diffusion weighting, then `FindActivations` without a mask scales each volume to its own median (`NormalizeMethod -> "Volumes"`, as published). Not a duplicate. |
 
 ## 6. Recipes
 
@@ -150,7 +155,6 @@ exact published algorithm without an option.
 | `NormalizeFasciculationData` | 137 | normalise DWI data, optionally via the tensor fit |
 | `FindActivations` / `FindActivationsI` | 172 | normalise, run `FindActC`, optional `mn`/`thr` output |
 | `FindActC` | 219 | compiled detection per time series (§2) |
-| `MeanThresh` | 275 | compiled `mn`/`thr` output |
 | `SelectActivations` / `SelectActivationI` | 309 | size selection within masks |
 | `AnalyzeActivations` / `AnalyzeActivationsI` | 398 | summary per mask: Amount, Amount Obs, chances, sizes |
 | `ListActivations` | 484 | one row per event (§4) |
