@@ -256,7 +256,7 @@ associations merge.
 | --- | --- | --- |
 | `folders.{dicomData,rawData,derivedData,mergeData,analysis}` | all | defaults `01_sourcedata` … `05_analysis` |
 | `conversion.Version` | BidsDcmToNii → `DcmToNii[UseVersion->]` | `1` (default on macOS; the default on other systems is `"Own"`) → asset `DcmToNii`; anything else → asset `"DcmToNii-"<>ToString[v]` (for example `"Own"`, `"17"`) |
-| `conversion.MergeEchos` | BidsDcmToNii → `DcmToNii[MergeEchos->]` (dcm2niix `-m y`/`-m n`) | `True`; read with `Lookup` so a `conversion` block with only `Version` still works. Set `false` for classic (one file per slice) Philips Dixon, e.g. after a PACS/XNAT export: `-m y` stacks all files of a series before dcm2niix checks real/imaginary, so the 12 R/I echo volumes end up in one file with an unreliable order. Magnitude/phase series become one `_phMag` file (all echoes, both types); since 5.5 `MuscleBidsConvertI` skips any label with a `_phMag` file and logs the fix (before, the `ImageType` ending in `PHASE` made it the `_ph` file and Process found no magnitude). Enhanced MR (one multiframe file) splits within the file either way. After `-m n` a classic magnitude has `ImageType` ending in `MAGNITUDE`, not `MIXED`; Dixon-A reads both (`dixonSourceTags`) |
+| `conversion.MergeEchos` | BidsDcmToNii → `DcmToNii[MergeEchos->]` (dcm2niix `-m y`/`-m n`) | `True`; read with `Lookup` so a `conversion` block with only `Version` still works. Set `false` for classic (one file per slice) Philips Dixon, e.g. after a PACS/XNAT export: `-m y` stacks all files of a series before dcm2niix checks real/imaginary, so the 12 R/I echo volumes end up in one file with an unreliable order. Magnitude/phase series become one `_phMag` file (all echoes, both types); since 5.6 `MuscleBidsConvertI` skips any label with a `_phMag` file and logs the fix (before, the `ImageType` ending in `PHASE` made it the `_ph` file and Process found no magnitude). Enhanced MR (one multiframe file) splits within the file either way. After `-m n` a classic magnitude has `ImageType` ending in `MAGNITUDE`, not `MIXED`; Dixon-A reads both (`dixonSourceTags`) |
 | `datasets` | steps 2–6 | one entry per dataset; the entry name becomes `Key` |
 | `analysis` | step 7 | **flat** (contains `Analysis`, so it is wrapped as `{"Default"->...}` with no key) or **nested** (one block per name, where the name becomes the key used in file names) |
 
@@ -324,7 +324,7 @@ associations merge.
 | `Location` | `"Body"` | `SegmentData` location (`Legs`, `LegsHip`, `LowerLegs`, `Shoulder`, …) |
 | `Device` | `"CPU"` | `TargetDevice` |
 | `Dimensions` | `"3D"` | `"2D"` or `"3D"` → `SegmentationDimension`; other values log a warning and become `"3D"` |
-| `Method` | `Automatic` | one method or a list, each written next to the others with its own tag and check file (`bidsSegTags`): `"Automatic"` (CNN, `auto`), `"MuscleMap"` (`RunMuscleMap`, `musclemap`), `"Registration"` (`reg`, registers an existing segmentation with `Target`, `Moving`, `Segmentation`, `VoxSize`). Symbol and string both work (5.5). An unknown method logs and writes check `error` under its lower-case name |
+| `Method` | `Automatic` | one method or a list, each written next to the others with its own tag and check file (`bidsSegTags`): `"Automatic"` (CNN, `auto`), `"MuscleMap"` (`RunMuscleMap`, `musclemap`), `"Registration"` (`reg`, registers an existing segmentation with `Target`, `Moving`, `Segmentation`, `VoxSize`). Symbol and string both work (5.6). An unknown method logs and writes check `error` under its lower-case name |
 | `MuscleMapEnvironment` | Automatic | conda environment folder of MuscleMap (`MuscleMapPythonEnvironment`). Automatic searches the usual conda locations |
 | `VoxSize` | Automatic | **only used by the Registration method** (the twitch config sets it for Automatic, where it has no effect) |
 
@@ -636,7 +636,7 @@ file they were made on (`BidsAffine`).
   a string) is logged, skipped and sets the check status to `"error"`, so the dataset reruns next time. A new
   segmentation method is one `BidsSegmentRun` definition plus a `bidsSegTags` entry.
 - `Method "Registration"`: one `RegisterDataTransform` of `Moving` to `Target`, applied to `Segmentation` →
-  `seg_reg_…`. Missing files log and give `"error"`. Before 5.5 its check file was `seg_auto_<Type>`, so existing
+  `seg_reg_…`. Missing files log and give `"error"`. Before 5.6 its check file was `seg_auto_<Type>`, so existing
   Registration data reruns once.
 - Manual segmentations follow the pattern `seg_man_…` in the `seg` folder. Analysis and Tractography use whatever the
   config names.
@@ -955,7 +955,7 @@ These were verified by reading the code. The ones marked ✔ were also confirmed
 | Q6 | `BidsDcmToNii` options | `BidsIncludeSession` is declared but never forwarded (`BidsFolderLoop` does not know it, and `SubNameToBids` always uses the default True). |
 | Q7 fixed | Merge | The "moving files" existence check tested `tarStack` again instead of `movStack`. Now tests `movStack`. |
 | Q8 ✔ fixed | `CheckDataDescription` | **Fixed 2026-12-03 (5.6).** `Chunks` was missing from the label check, so any Chunks label passed, and the list rule had a misplaced bracket. Now: `Volume` needs a string label, every other class a list of one or more labels (a single-label Stacks list is allowed). A failed check drops that dataset with a message. |
-| Q9 ✔ fixed | Segment "Registration" | **Fixed 2026-11-27 (5.5).** `Table[..., {i,1,3}]` over `tar[[{i}]]` registered three single slices and wrote a 4D stack; now one registration of the whole target. The "already done" log read `datType["key"]` (`Missing`), now `"Key"`. The string `"Automatic"` matched no branch but wrote `done`; methods are now strings (`ToString`) and an unknown method gives `error`. Missing registration files are logged instead of crashing `ImportNii`. |
+| Q9 ✔ fixed | Segment "Registration" | **Fixed 2026-11-27 (5.6).** `Table[..., {i,1,3}]` over `tar[[{i}]]` registered three single slices and wrote a 4D stack; now one registration of the whole target. The "already done" log read `datType["key"]` (`Missing`), now `"Key"`. The string `"Automatic"` matched no branch but wrote `done`; methods are now strings (`ToString`) and an unknown method gives `error`. Missing registration files are logged instead of crashing `ImportNii`. |
 | Q10 ✔ fixed | Analysis L3373 | `segF` was not in the `Block` locals (added 2026-10-29). |
 | Q11 | Convert dwi | A missing bval/bvec only logs a warning, but the export then runs with an undefined `data`/`vox`. |
 | Q12 | Convert megre/tse | An unknown `Process.Method` has no default `Switch` branch, so conversion silently does nothing. Anat types are not converted at all ("Unknown datatype"). |

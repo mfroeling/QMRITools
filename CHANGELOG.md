@@ -16,22 +16,23 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
-- **5.6** (unreleased): Muscle-BIDS keeps the scanner geometry from conversion to merge. NIfTI files carry the scanner
-  position (`NiiFileGeometry`, `GeometryInfo`, `GeometryRescale`), and Merge orders, overlaps and cuts the stacks by
-  that position. Stacks with another slice thickness are rescaled to that of most stacks, and a skipped merge writes an
-  error check file. `SplitRegistration` gives the number of top stacks kept whole. The Dixon echo phase correction is
+- **5.6** (December 2026): Muscle-BIDS keeps the scanner geometry from conversion to merge. NIfTI files carry the
+  scanner position (`NiiFileGeometry`, `GeometryInfo`, `GeometryRescale`), and Merge orders, overlaps and cuts the
+  stacks by that position. Stacks with another slice thickness are rescaled to that of most stacks, and a skipped merge
+  writes an error check file. `SplitRegistration` gives the number of top stacks kept whole. Segmentation can run
+  several methods side by side, including the new `"MuscleMap"` method, and the `"Registration"` method registers the
+  whole target. `Dixon-A` also reads Siemens data and is the advised Dixon method. The Dixon echo phase correction is
   one quadratic field inside the IDEAL fit, and Dixon skips what it cannot do (empty masks, fewer than 3 echoes,
-  unequal echo spacing) with a message instead of hanging. `PCADeNoise` runs in parallel per slab or per random batch
-  and uses less memory, the gradient GUI has up to 8 shells and a faster full-sphere flip, and the BIDS GUI selects a
-  subject range. Fixed: the DTI fit could write one stack's pre-processed data over the files of the next stack; dcm2niix is started from its own folder also when Windows blocks the current folder; the conversion log reports a failure when no nii files are made.
-  **Dixon fat fractions with phase correction change on a rerun, and merged data changes when the stacks have a
-  scanner position. Data converted before 5.6 has none and is merged in config order, as before.**
-- **5.5** (unreleased): Muscle-BIDS segmentation can run several methods side by side, including the new
-  `"MuscleMap"` method, and the `"Registration"` method registers the whole target. `Dixon-A` also reads Siemens data
-  and is the advised Dixon method. Convert skips combined magnitude-phase files (`_phMag`). `MuscleBidsGUI` can run
-  several steps in one go. Muscle BIDS manual version 2.3. **Registration segmentations are redone once, and Dixon-A
-  data with repeated scans changes on a rerun.**
-- **5.4** (unreleased): the published fasciculation detection is back, with `ListActivations` and
+  unequal echo spacing) with a message instead of hanging. Convert skips combined magnitude-phase files (`_phMag`).
+  `PCADeNoise` runs in parallel per slab or per random batch and uses less memory, the gradient GUI has up to 8 shells
+  and a faster full-sphere flip, and `MuscleBidsGUI` selects a subject range and can run several steps in one go. Muscle
+  BIDS manual version 2.3. Fixed: the DTI fit could write one stack's pre-processed data over the files of the next
+  stack; dcm2niix is started from its own folder also when Windows blocks the current folder; the conversion log
+  reports a failure when no nii files are made. There is no 5.5 release.
+  **Dixon fat fractions with phase correction and Dixon-A data with repeated scans change on a rerun, and
+  Registration segmentations are redone once. Merged data changes when the stacks have a scanner position. Data
+  converted before 5.6 has none and is merged in config order, as before.**
+- **5.4** (November 2026): the published fasciculation detection is back, with `ListActivations` and
   `RemoveActivations` to check and remove events. Muscle-BIDS steps check that their inputs are up to date. Dixon
   phase is set per leg, which fixes the remaining calf water-fat swaps and a left-right fat fraction bias.
   **Fasciculation counts from 4.5.3-5.3.0 and Dixon fat fractions from 5.3.0 change on a rerun.**

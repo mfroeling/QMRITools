@@ -83,12 +83,12 @@ options.
   write both forms, so the flip rule is kept (it must not change, see above).
 - **Default header** (no `NiiOffset`): identity rotation, translation +n/2·vox mm in both forms. That's not centred:
   voxel 0 sits at +n/2·vox. From 4.10.2 to 5.5.0 the sform translation was written in voxels (n/2) while the qform
-  had mm, so viewers misplace those files when vox ≠ 1. Fixed after 5.5.0. No QMRITools reader uses the default
+  had mm, so viewers misplace those files when vox ≠ 1. Fixed in 5.6.0 (5.5 was never released). No QMRITools reader uses the default
   offsets, so the arrays never depended on them.
 - Export is NIfTI-1 only: `ExportNiiDefault` sets the version to 1 (decided 2026-12-03, no need for NIfTI-2 export).
   The NIfTI-2 branches in `MakeNiiHeader` and the private `NiiVersion` import-converter option are kept but unused; NIfTI-2
   export would also need its header keys fixed. The user-header check in `MakeNiiHeader`
-  (`Length[header] === 44 | ...`) is not a valid test. NIfTI-2 *import* works (fixed after 5.5.0).
+  (`Length[header] === 44 | ...`) is not a valid test. NIfTI-2 *import* works (fixed in 5.6.0).
 
 ## 4. Diffusion
 
