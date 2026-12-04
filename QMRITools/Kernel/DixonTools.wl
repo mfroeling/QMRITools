@@ -573,7 +573,9 @@ GraphCutField[comp_, b0_, msk_, {proj_, ainv_}, echos_, fs_, ds_] := Block[{
 		lowP, lowQ, highP, highQ, enP, enQ, weight, cLL, cLH, cHL, cHH, pair,
 		src, snk, dirEdges, caps, flow, srcSide, useHigh, cand, b0s, amp, ffc, pad
 	},
-	(*b0 in Hz from a graph cut on blocks of ds x ds voxels, fs is the fat shift in Hz, proj and ainv the residual projection and pseudo inverse of the water fat matrix, graph cut 10.1002/mrm.22177, on blocks 10.1002/mrm.26479*)
+	(*b0 in Hz from a graph cut on blocks of ds x ds voxels, fs is the fat shift in Hz*)
+	(*proj and ainv the residual projection and pseudo inverse of the water fat matrix*)
+	(*graph cut 10.1002/mrm.22177, on blocks 10.1002/mrm.26479*)
 	(*the search width needs ascending echoes, else the field is kept*)
 	If[!AllTrue[Differences[echos], Positive],
 		Message[DixonPhase::order];
@@ -1165,7 +1167,6 @@ DixonGeometryType[geo_] := Which[
 ]
 
 
-(*quadratic basis {n, 10} of the voxel positions {z, y, x}: 1, x, y, z, x^2, y^2, z^2, xy, xz, yz*)
 DixonSpatialBasis[pts_, dim_, geo_] := Block[{cen, g, x, y, z},
 	(*positions from the image centre as {z, y, x} rows*)
 	cen = (dim + 1) / 2.;
@@ -1177,6 +1178,8 @@ DixonSpatialBasis[pts_, dim_, geo_] := Block[{cen, g, x, y, z},
 		"Millimeter", Reverse[geo g],
 		"Voxel", Reverse[g]
 	] / 100.;
+	
+	(*quadratic basis {n, 10} of the voxel positions {z, y, x}: 1, x, y, z, x^2, y^2, z^2, xy, xz, yz*)
 	Transpose[{1. + 0. x, x, y, z, x^2, y^2, z^2, x y, x z, y z}]
 ]
 
@@ -2085,6 +2088,7 @@ Options[OptimizeDixonEcho]={
 	DixonFrequencies->dixFreq,
 	DixonAmplitudes->dixAmp
 };
+
 
 OptimizeDixonEcho[ops:OptionsPattern[]]:=With[{
 		plotContour = Grid[{{ListContourPlot[Flatten[#1,1],PlotRange->{{0.0,#2},{0.0,#2},{1.0,2.6}},Contours->Range[1.0,2.6,.1],
