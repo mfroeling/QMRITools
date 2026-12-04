@@ -455,26 +455,44 @@ Check file state machine on `..._<target minus last>_trk`: `(none) → "track" �
   segmentation step then uses.
 - Segmenting writes `_trk_seg.trk`, maps `_trk_{dens,leng,ang,seed,curv}.nii.gz` and `_trk_plot.wxf` (Analysis
   `TractImages`).
+- `PlotTracts` draws tracts that have one colour each (`TractColoring` a colour or `"Length"`, so every
+  `PlotSegmentedTracts` scene) as one `Tube`/`Line` per colour with a colour directive, not `VertexColors`. The front
+  end meshes coloured tubes on one core and very slowly (four-view tract image ~80 s and ~12 GB front-end memory with
+  `VertexColors`, ~20 s and 2.5 GB grouped). Colourings that vary along a tract (`"Direction"`, `"Angle"`, maps) need
+  `VertexColors` and stay slow; a kernel-built tube mesh renders no faster and is 8× larger.
 
 ### 6.7 MuscleBidsAnalysis → `MuscleBidsAnalysisI`
 
 Per analysis entry (`"Default"` or each nested key). `MuscleBidsAnalysis[folder, config]` adds `DataClass` (dataset key
 → Class) to each entry for the input names.
 
-- **xlsx part** (check `…_xls`): seg → `SelectSegmentations[1..n]` → volume, cross-section → label names → per
-  `Analysis.Types` file `BidsMaskStats` → `GetMaskData` median+IQR (mean+SD for `trk_seed`/`trk_dens`). Scaling:
+- **xlsx part** (check `…_xls`): seg → `SelectSegmentations[1..n]` (one 3D label volume, never split) →
+  `BidsMaskSeg` → `BidsLabelSize` (volume, cross-section) → label names → per `Analysis.Types` file `BidsMaskStats`
+  median+IQR (mean+SD for `trk_seed`/`trk_dens`, zeros kept only there, same rules as `GetMaskData`). Scaling:
   `fatfr`×100, Dixon `t2star`/`t2prime`×1000. `trk` maps get `Ramp` first (−1 = no tracts). TractBased uses
-  `seg ∩ Unitize[dens]` (also for `_F` columns); `TractWeighting` uses `WeightedData`. `MaskErosion` →
-  `DilateMask[seg,-1]`. Output `<sub_ses[_chunk-KEY]>.xlsx` + `.wxf` + `.json` (`AnalysisVersion`, config with defaults,
-  segmentation, filter, tract mask, per type file/seg/statistic/scale and source `ProcessVersion`/`MergeVersion`,
-  missing types). The `_xls` check is only written when all three exports succeed. An empty label mask gives zeros
-  (`FindCrop` returns the full range for an empty array).
-- **TypeSegmentation**: imported once (`BidsImportSeg`), selected, eroded and tract-masked like the default
-  (`BidsMaskSeg`), picked per type by `MemberQ[datType, key]`. A finished `_xls` skips, so a config change needs the
-  check deleted.
+  `seg ∩ Unitize[dens]` (also for `_F` columns); `TractWeighting` uses `WeightedData`. `MaskErosion` keeps a voxel
+  when its 3×3×3 neighbourhood has one label (`MaxFilter == MinFilter` on an `Image3D` "Bit16", identical to
+  `DilateMask[seg,-1]` per label). The `_F` masks are the filter on the uneroded labels. Output
+  `<sub_ses[_chunk-KEY]>.xlsx` + `.wxf` + `.json` (`AnalysisVersion`, config with defaults, segmentation, filter, tract
+  mask, per type file/seg/statistic/scale and source `ProcessVersion`/`MergeVersion`, missing types). The `_xls` check
+  is only written when all three exports succeed. An empty label mask gives zeros.
+- **Label masks are flat voxel indices.** `BidsMaskSeg` returns, per label in `musNr` order, the flat positions of five
+  masks: all, eroded, eroded ∩ tracts, filtered, filtered ∩ tracts (`BidsLabelIndex`, empty for a missing label).
+  They are built once per segmentation and reused for every data type, so all data must be on the segmentation grid:
+  a type with other dimensions is logged, listed under `MissingData` and skipped. Working on the label volume instead of per-label sparse
+  masks is what makes this step fast: keep it that way.
+- **TypeSegmentation**: imported once (`BidsImportSeg`, the label volume restricted to the default labels plus the
+  labels it lacks), then the same `BidsMaskSeg`, picked per type by `MemberQ[datType, key]`. A finished `_xls` skips,
+  so a config change needs the check deleted.
 - **Controlled failures** (level-3 log, `Check -> "error"`, subject skipped, image part too): invalid
   `Segmentation.Labels`, or `SelectSegmentations` finds no label (Legs range on a Body seg or vice versa; the log names
   the labels present). Not caught yet: a missing `dens` file for TractBased types.
+- **Failed import** (`BidsAnalysisImport`): every nii read of the worker retries a failed `ImportNii` once after
+  `Pause[1]`, then throws; the xls part
+  and the image part each `Catch` it, log it and write an `error` check (xls: nothing exported; images: the jpgs made
+  so far stay). Without it `{data, vox} = $Failed` kept the previous type's array and wrote it under the next name.
+  Windows: the built-in GZIP import right after a jpg export often fails once ("Cannot expand"), also
+  with 5.6.0 code and pigz-written files; a direct retry works.
 - **image part** (check `…_img`): `BidsOutputImages` = `All | Quantitative | Segmentation | Tractography | None`.
 - After all subjects: `All_<DateName>.xlsx/.wxf` joins every per-subject `.wxf` not starting with `All`.
 
@@ -482,12 +500,6 @@ Per analysis entry (`"Default"` or each nested key). `MuscleBidsAnalysis[folder,
 
 ## 7. Idempotency: check files
 
-- **Failed import** (`BidsAnalysisImport`): every nii read of the worker retries a failed `ImportNii` once after
-  `Pause[1]`, then throws; the xls part
-  and the image part each `Catch` it, log it and write an `error` check (xls: nothing exported; images: the jpgs made
-  so far stay). Without it `{data, vox} = $Failed` kept the previous type's array and wrote it under the next name.
-  Windows: the built-in GZIP import right after a jpg export often fails once ("Cannot expand"), also
-  with 5.6.0 code and pigz-written files; a direct retry works.
 - `MakeCheckFile[base, rules]` (LoggingTools) writes `base_check.json` with `Check`, rules, `ProcessingSoftware`,
   `Version`, `Date`. `CheckFile[base, status, verCheck]`: exists, `Check === status`, and (with `verCheck`) version not
   older than installed.
@@ -678,7 +690,7 @@ on the current names.
 | `MuscleBidsMerge(I)` | step 4 |
 | `MuscleBidsSegment(I)`, `BidsSegMethods`, `BidsSegTag`, `BidsSegmentRun` | step 5 |
 | `MuscleBidsTractography(I)` | step 6 |
-| `MuscleBidsAnalysis(I)`, `BidsAnalysisLabels`, `BidsImportSeg`, `BidsMaskSeg`, `BidsMaskStats` | step 7 |
+| `MuscleBidsAnalysis(I)`, `BidsAnalysisLabels`, `BidsImportSeg`, `BidsMaskSeg`, `BidsLabelIndex`, `BidsLabelSize`, `BidsMaskStats` | step 7 |
 | `BidsCheckInputs`, `BidsCheckDate(String)`, `BidsDoneQ`, `BidsInputsUsable`, `BidsCheckOutdatedQ`, `BidsStackChecks`, `BidsCheckBase` | outdated-input checks (§7) |
 
 External: `AddToLog`, `SetLogFile`, `ImportLog`, `ShowLog`, `ResetLog`, `MakeCheckFile`, `CheckFile` (LoggingTools);

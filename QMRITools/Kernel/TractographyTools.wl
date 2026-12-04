@@ -1158,7 +1158,7 @@ PlotTracts[tracts_, voxI_, opts : OptionsPattern[]] := PlotTracts[tracts, voxI, 
 
 PlotTracts[tracts_, voxI_, dimI_, OptionsPattern[]] := Block[{
 		range, vox, size, select, opts, col, plot, colOpt,
-		met, plotRange, max, colFunction, colArray, scale, red, qual, scaleF
+		met, plotRange, max, colFunction, colArray, scale, red, qual, scaleF, prim, prims
 	},
 
 	(*Graphics`RenderTiming*)
@@ -1212,10 +1212,15 @@ PlotTracts[tracts_, voxI_, dimI_, OptionsPattern[]] := Block[{
 
 	select = Reverse[select, 3];
 	scaleF = Switch[scale, "World", # &, _, Scale[#, 1/vox, {0, 0, 0}] &];
+	prim = Switch[OptionValue[Method], "tube", Tube[#1, OptionValue[TractSize], ##2] &, _, Line];
+	(*tracts with one colour each are drawn as one primitive per colour, vertex colours render slowly*)
+	prims = If[MemberQ[{"Color", "Length"}, met],
+		KeyValueMap[{RGBColor @@ #1, prim[#2]} &, GroupBy[Transpose[{select, col[[All, 1]]}], Last -> First]],
+		prim[select, VertexColors -> col]
+	];
 	plot = Graphics3D[Switch[OptionValue[Method],
-		"tube", {If[met==="Material", plotRange, Nothing], CapForm["Butt"], JoinForm["Miter"], 
-			scaleF@Tube[select, OptionValue[TractSize], VertexColors -> col]},
-		"line", scaleF@Line[select, VertexColors -> col],
+		"tube", {If[met==="Material", plotRange, Nothing], CapForm["Butt"], JoinForm["Miter"], scaleF@prims},
+		"line", scaleF@prims,
 		_, $Failed
 	], opts]
 ]

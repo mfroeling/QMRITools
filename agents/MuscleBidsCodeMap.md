@@ -263,9 +263,9 @@ flowchart TD
     A --> I["image part (check _img)"]
     X --> L["BidsAnalysisLabels<br/>config Labels → label numbers"]
     X --> IS["BidsImportSeg<br/>ImportNii, SelectSegmentations"]
-    IS --> MS["BidsMaskSeg<br/>DilateMask (erosion),<br/>MaskSegmentation (tract mask)"]
-    MS --> ST["BidsMaskStats → GetMaskData<br/>median+IQR or mean+SD per label"]
-    X --> VOL["SegmentationVolume,<br/>SegmentationCrossSection"]
+    IS --> MS["BidsMaskSeg<br/>Max/MinFilter (erosion), × tract and filter mask<br/>→ BidsLabelIndex (flat voxel positions per label)"]
+    MS --> ST["BidsMaskStats<br/>median+IQR or mean+SD per label"]
+    MS --> VOL["BidsLabelSize<br/>volume, cross-section"]
     X --> NM["MuscleLabelToName / MuscleNameToLabel<br/>label names for the columns"]
     I --> IMG["MakeSliceImages, LegendImage,<br/>PlotSegmentations,<br/>MakeChannelClassGrid,<br/>GetSlicePositions"]
 ```

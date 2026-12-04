@@ -2767,8 +2767,8 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 					Style[now, Italic]
 				}]],
 				(*both panes scrolled to the end, the newest line stays in view*)
-				OpenerView[{"Log", Dynamic[Pane[Style[StringRiffle[tail, "\n"], FontFamily -> "Courier"], ImageSize -> {600, 200}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}],
-				OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[], "\n"], FontFamily -> "Courier"], ImageSize -> {600, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}]
+				OpenerView[{"Log", Dynamic[Pane[Style[StringRiffle[tail, "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 200}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}],
+				OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[], "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}]
 			}, Spacings -> 1],
 			(*lazy views, Reload scans the subjects selected at that moment*)
 			"Config" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1],
@@ -6162,28 +6162,58 @@ BidsAnalysisLabels[lab_] := Block[{items, nr, wh},
 ]
 
 
-BidsMaskSeg[seg_, erosion_, trMask_] := Block[{segE},
-	(*erode the masks*)
-	segE = If[erosion, DilateMask[seg, -1], seg];
-	(*masks and masks restricted to the tract density*)
-	{segE, If[trMask =!= 1, MaskSegmentation[segE, trMask], segE]}
+BidsLabelIndex[lab_, labs_] := Block[{sp, pos},
+	(*flat positions and values of all labelled voxels*)
+	sp = SparseArray[Round@Flatten[lab]];
+	pos = Flatten[sp["ExplicitPositions"]];
+	(*voxel positions per label, empty for the labels that are not present*)
+	pos[[#]] & /@ Lookup[PositionIndex[sp["ExplicitValues"]], labs, {}]
+]
+
+
+BidsMaskSeg[lab_, labs_, erosion_, trMask_, filtMask_] := Block[{im, labE, labF},
+	(*erode the labels, a voxel is kept when all its neighbours have the same label*)
+	labE = If[erosion,
+		im = Image3D[lab, "Bit16"];
+		lab (1 - Unitize[ImageData[MaxFilter[im, 1], "Bit16"] - ImageData[MinFilter[im, 1], "Bit16"]]),
+		lab
+	];
+	(*the filtered labels, not eroded*)
+	labF = lab filtMask;
+	(*voxel positions per label of all, masks, masks restricted to the tract density, filtered and filtered restricted to the tract density*)
+	BidsLabelIndex[#, labs] & /@ {lab, labE, labE trMask, labF, labF trMask}
+]
+
+
+BidsLabelSize[ind_, dim_, vox_] := Block[{nxy},
+	(*voxels per slice*)
+	nxy = Times @@ dim[[2;;]];
+	{
+		(*volume in cm^3*)
+		N[(Times @@ vox) / 1000] (Length /@ ind),
+		(*maximal cross section over the slices in cm^2*)
+		N[(Times @@ vox[[2;;]]) / 100] (Max[0, Values@Counts[Quotient[# - 1, nxy]]] & /@ ind)
+	}
 ]
 
 
 (*mask statistics per label, with weights the tract density weighted statistics*)
-BidsMaskStats[data_, seg_, 1, mean_] := GetMaskData[data, seg, GetMaskOutput -> If[mean, "MeanSTD", "MedianIQR"], GetMaskOnly -> mean]
-
-BidsMaskStats[data_, seg_, wt_, mean_] := Block[{dat, w, sel, val},
-	dat = Flatten[data];
-	w = Flatten[wt];
+BidsMaskStats[data_, ind_, wt_, mean_] := Block[{dat, w, val, wl, sel},
+	dat = N@Flatten[data];
+	w = If[wt === 1, 1, Flatten[wt]];
 	Table[
-		(*as in GetMaskData zeros are only kept for the mean types*)
-		sel = Unitize[Flatten[Normal[msk]]] Unitize[w] If[mean, 1, Unitize[dat]];
-		If[Total[sel] < 2, {0., 0.},
-			val = WeightedData[Pick[dat, sel, 1], Pick[w, sel, 1]];
+		(*values and weights of the label voxels*)
+		val = dat[[i]];
+		wl = If[wt === 1, ConstantArray[1, Length[val]], w[[i]]];
+		(*voxels without weight are excluded, zeros are only kept for the mean types*)
+		sel = Unitize[wl] If[mean, 1, Unitize[val]];
+		If[Total[sel] < 2,
+			{0., 0.},
+			val = Pick[val, sel, 1];
+			val = If[wt === 1, val, WeightedData[val, Pick[wl, sel, 1]]];
 			If[mean, {Mean[val], StandardDeviation[val]}, {Median[val], InterquartileRange[val]}]
 		]
-	, {msk, Transpose[seg]}]
+	, {i, ind}]
 ]
 
 
@@ -6204,31 +6234,28 @@ BidsImportFailed[check_, datDis_, file_] := (
 )
 
 
-BidsImportSeg[file_, musNr_, dim_] := Block[{seg, vox, masks, labs, zero, mat, pos},
+BidsImportSeg[file_, musNr_, dim_] := Block[{seg},
 	(*import the segmentation*)
-	{seg, vox} = BidsAnalysisImport[file];
+	seg = First@BidsAnalysisImport[file];
 	seg = If[ArrayDepth[seg] === 4, seg[[All, 1]], seg];
 	(*grid has to be the same as the default segmentation*)
 	If[Dimensions[seg] =!= dim, Return[$Failed, Block]];
-	(*select the labels of the default segmentation*)
-	{masks, labs} = SelectSegmentations[seg, musNr, False];
-	mat = If[labs === {}, {}, Transpose[masks]];
-	zero = SparseArray[{}, dim];
-	(*the mask of each default label, empty for the labels this segmentation does not have*)
-	pos = FirstPosition[labs, #, {0}][[1]] & /@ musNr;
-	{Transpose[If[# === 0, zero, mat[[#]]] & /@ pos], Pick[musNr, pos, 0]}
+	(*only the labels of the default segmentation*)
+	seg = SelectSegmentations[seg, musNr];
+	(*the label volume and the default labels this segmentation does not have*)
+	{seg, Complement[musNr, GetSegmentationLabels[seg]]}
 ]
 
 
 MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		maskErosion, tractWeighting, anaSeg, fol, parts, segFile, fileName, partsO, fileNameO, checkFileX, checkFileI,
 		n, what, seg, vox, vol, musNr, musName, sideName, sideNr, dataLabs, anaType, densLab, str,
-		densFile, trType, trMask, segT,	datfile, data, scale, tract, outFile, meanType, hasKey,
+		densFile, trType, trMask, ind, datfile, data, scale, tract, outFile, meanType, hasKey,
 		quantIm, segIm, tractIm, imRef, ref, crp, refC, size, pos, sliceData, make3DImage, make2DImage,
 		cols, cFun, ran, clip, type, imFile, imDat, voxi, segPl, imTrk, trkfile, reffile,
 		addLabel, img, lab, label, filt, filtMask, cross, volF, crossF, typeSuf,
-		whatName, whatNr, segF, labAll, labCfg, nMax, typeSeg, segFileO, segMiss, segO, segDim, segKey, sg, sgT, sgF,
-		filtInfo, trInfo, anaFiles, anaMiss, src, trW, segTF, sgTF, wt, inputs
+		whatName, whatNr, labAll, labCfg, nMax, typeSeg, segFileO, segMiss, segO, segDim, segKey, sg, sgT, sgF,
+		filtInfo, trInfo, anaFiles, anaMiss, src, trW, sgTF, wt, inputs
 	},
 
 	debugBids["Starting MuscleBidsAnalysisI"];
@@ -6312,7 +6339,9 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		labAll = GetSegmentationLabels[seg];
 		(*without a number all labels of the segmentation are used*)
 		nMax = If[n === Automatic, Max[Append[labAll, 0]], n];
-		{seg, musNr} = SelectSegmentations[seg, Range[nMax], False];
+		(*the label volume with only the labels in range*)
+		seg = SelectSegmentations[seg, Range[nMax]];
+		musNr = GetSegmentationLabels[seg];
 
 		(*no label in the range of the config, for example Legs labels 1-90 for a Body segmentation (101-910)*)
 		If[musNr === {},
@@ -6355,7 +6384,6 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			filtInfo = <|"File" -> FileNameTake[fileName[filt]<>".nii"], "Range" -> ran|>;
 			{filt, vox} = BidsAnalysisImport[fileName[filt]<>".nii"];
 			filtMask = Mask[filt, ran];
-			segF = MaskSegmentation[seg, filtMask];
 			filt = True;
 			,
 			filtMask = 1;
@@ -6363,14 +6391,44 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			filtInfo = "None";
 		];
 
+		(*get the labels for analysis, see if and which need to be done using tract based analysis*)
+		debugBids["data analysis"];
+		(*labels to be analysed*)
+		anaType = datDis["Analysis", "Types"];
+		anaType = Flatten[Thread /@ anaType, 1];
+		(*-----*)AddToLog[{"Analsysis will be performed for:", StringRiffle[StringStrip/@#, "_"]&/@anaType}, 3];
+
+		(*Figure out the tract analysis*)
+		debugBids["tract mask"];
+		If[KeyExistsQ[datDis["Analysis"], "TractBased"],
+			densLab = {If[hasKey, StringStrip@datDis["Analysis", "TractBased"][[1,1]], Nothing], "dwi", "dti", "trk", "dens"};
+			densFile = fileName[densLab]<>".nii";
+			trType = Flatten[Thread /@ datDis["Analysis", "TractBased"], 1];
+			trType = Select[trType, MemberQ[anaType, #] &];
+			(*-----*)AddToLog[{"The types with tract weighting will be:", StringRiffle[StringStrip/@#, "_"]&/@trType}, 3];
+			(*-----*)AddToLog[{"Import tract mask:", StringRiffle[densLab, "_"]}, 4];
+			(*the mask is the voxels with tracts, the density is only used as weights*)
+			trW = BidsAnalysisImport[densFile][[1]];
+			trMask = Unitize@trW;
+			trInfo = <|"File" -> FileNameTake[densFile], "Types" -> (StringRiffle[StringStrip /@ #, "_"] & /@ trType), "Weighting" -> tractWeighting|>;
+			,
+			(*-----*)AddToLog[{"No tract bases analysis given"}, 4];
+			trMask = trW = 1;
+			trInfo = "None";
+		];
+
+		(*the voxels of each label for all masks, eroded, filtered and restricted to the tracts*)
+		debugBids["label masks"];
+		(*-----*)AddToLog[{"Making the label masks"}, 4];
+		ind = BidsMaskSeg[seg, musNr, maskErosion, trMask, filtMask];
+		(*the same for the segmentations of the data types*)
+		segO = BidsMaskSeg[#[[1]], musNr, maskErosion, trMask, filtMask] & /@ segO;
+
 		debugBids["Volumes and cross"];
 		(*-----*)AddToLog[{"Calculating the volume of the segmentation"}, 4];
-		vol = SegmentationVolume[seg, vox];
-		cross = SegmentationCrossSection[seg, vox];
-
-		If[filt, 
-			volF = SegmentationVolume[segF, vox];
-			crossF = SegmentationCrossSection[segF, vox];
+		{vol, cross} = BidsLabelSize[ind[[1]], segDim, vox];
+		If[filt,
+			{volF, crossF} = BidsLabelSize[ind[[4]], segDim, vox]
 		];
 
 		debugBids["names and labels"];
@@ -6434,59 +6492,36 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			If[filt, {"volume_F" -> volF, "cross_F" -> crossF}, {}]
 		];
 
-		(*get the labels for analysis, see if and which need to be done using tract based analysis*)
-		debugBids["data analysis"];
-		(*labels to be analysed*)
-		anaType = datDis["Analysis", "Types"];
-		anaType = Flatten[Thread /@ anaType, 1];
-		(*-----*)AddToLog[{"Analsysis will be performed for:", StringRiffle[StringStrip/@#, "_"]&/@anaType}, 3];
-
-		(*Figure out the tract analysis*)
-		debugBids["tract mask"];
-		If[KeyExistsQ[datDis["Analysis"], "TractBased"],
-			densLab = {If[hasKey, StringStrip@datDis["Analysis", "TractBased"][[1,1]], Nothing], "dwi", "dti", "trk", "dens"};
-			densFile = fileName[densLab]<>".nii";
-			trType = Flatten[Thread /@ datDis["Analysis", "TractBased"], 1];
-			trType = Select[trType, MemberQ[anaType, #] &];
-			(*-----*)AddToLog[{"The types with tract weighting will be:", StringRiffle[StringStrip/@#, "_"]&/@trType}, 3];
-			(*-----*)AddToLog[{"Import tract mask:", StringRiffle[densLab, "_"]}, 4];
-			(*the mask is the voxels with tracts, the density is only used as weights*)
-			trW = BidsAnalysisImport[densFile][[1]];
-			trMask = Unitize@trW;
-			trInfo = <|"File" -> FileNameTake[densFile], "Types" -> (StringRiffle[StringStrip /@ #, "_"] & /@ trType), "Weighting" -> tractWeighting|>;
-			,
-			(*-----*)AddToLog[{"No tract bases analysis given"}, 4];
-			trMask = trW = 1;
-			trInfo = "None";
-		];
-
 		(*perform the actual data analysis *)
 		(*-----*)AddToLog[{"Starting the data analysis:"}, 3, True];
-		(*make the correcet masks, the filtered masks also restricted to the tracts*)
-		{seg, segT} = BidsMaskSeg[seg, maskErosion, trMask];
-		segTF = If[filt && trMask =!= 1, MaskSegmentation[segF, trMask], 0];
-		(*the same for the segmentations of the data types, with the filter on the uneroded masks*)
-		segO = Association@KeyValueMap[
-			#1 -> Join[BidsMaskSeg[#2[[1]], maskErosion, trMask],
-				With[{sF = If[filt, MaskSegmentation[#2[[1]], filtMask], 0]}, {sF, If[filt && trMask =!= 1, MaskSegmentation[sF, trMask], 0]}]] &
-		, segO];
 
 		(*loop over all datatypes and perform the mask analysis, the used files go in the analysis json*)
 		anaFiles = anaMiss = {};
 		data = Flatten[Table[
 			datfile = fileName[datType]<>".nii";
 			debugBids["data file: ",datfile];
+			(*import the data if it exists*)
+			data = If[NiiFileExistQ[datfile],
+				First@BidsAnalysisImport[datfile],
+				None
+			];
 			Which[
 				(*data does not exist so skip*)
-				!NiiFileExistQ[datfile],
+				data === None,
 				(*-----*)AddToLog[{"The data does not exist: ", StringRiffle[datType, "_"]}, 4];
+				AppendTo[anaMiss, StringRiffle[StringStrip /@ datType, "_"]];
+				Nothing,
+
+				(*data is not on the grid of the segmentation so skip*)
+				Dimensions[data] =!= segDim,
+				(*-----*)AddToLog[{"The data", StringRiffle[StringStrip /@ datType, "_"], "has dimensions", ToString[Dimensions[data]],
+					"and not those of the segmentation", ToString[segDim]<>", it is skipped."}, 3, True];
 				AppendTo[anaMiss, StringRiffle[StringStrip /@ datType, "_"]];
 				Nothing,
 
 				(*data exists so perform the analysis*)
 				True,
 				debugBids[datType];
-				{data, vox} = BidsAnalysisImport[datfile];
 				(*tract maps are -1 without tracts, set to 0 so they are excluded as all other data*)
 				If[MemberQ[datType, "trk"], data = Ramp[data]];
 				(*figure out how to handle this type *)
@@ -6496,9 +6531,9 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 				meanType = (datType[[-2;;]] === {"trk", "seed"} || datType[[-2;;]] === {"trk", "dens"});
 				(*-----*)AddToLog[{"Processing file "<>If[tract, "with", "without"]<>" tract weighting:", StringRiffle[StringStrip@datType, "_"]}, 4];
 
-				(*the segmentation of this data type or the default*)
+				(*the label voxels of the segmentation of this data type or the default*)
 				segKey = SelectFirst[Keys[segO], MemberQ[datType, #] &, None];
-				{sg, sgT, sgF, sgTF} = If[segKey === None, {seg, segT, segF, segTF}, segO[segKey]];
+				{sg, sgT, sgF, sgTF} = Rest@If[segKey === None, ind, segO[segKey]];
 				(*-----*)AddToLog[{"Segmentation used for", StringRiffle[StringStrip@datType, "_"], "is:",
 					StringRiffle[StringStrip /@ If[segKey === None, anaSeg, typeSeg[segKey]], "_"]}, 4];
 				src = SourceJSON[datfile];
@@ -6661,7 +6696,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 					img = If[lab =!= None, addLabel[cFun, img, lab], img];
 					Export[fileNameO[partsO]<>".jpg", img, ImageResolution -> 300];
 				]
-			, {im, datDis["Images", "QuantImages"]}];
+			, {im, Lookup[datDis["Images"], "QuantImages", {}]}];
 		];
 
 		(*------------ segmentation images ------------*)
@@ -6736,9 +6771,6 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		(*finalize image making*)
 		(*-----*)AddToLog[{"Finished making the images"}, 3, True];
 		MakeCheckFile[checkFileI, Sort@Join[{"Check"->"done", "Inputs"->BidsCheckInputs[inputs]}, Normal@datDis]];
-
-		(*compress the nii files if compression during ExportNii -> False*)
-		If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
 		, "BidsImport", BidsImportFailed[checkFileI, datDis, #1]&]
 	]
 ];
