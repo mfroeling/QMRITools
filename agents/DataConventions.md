@@ -43,8 +43,9 @@ the first volume of 4D data. This is how `SegmentData` and `ApplySegmentationNet
 
 | Function | Returns / does | Defaults to know |
 | --- | --- | --- |
-| `ImportNii[file]` | `{data, vox}` in the layout above; orientation flips are applied from the header (`NiiFlip`) | **`NiiScaling -> False`**: raw stored values, no slope/intercept. Pass `NiiScaling -> True` for quantitative maps that were stored scaled. `NiiMethod` gives header, TR, rotation, etc. |
-| `ExportNii[data, vox, file]` | writes nii / nii.gz | `CompressNii -> True`. The BIDS code writes uncompressed on non-Windows systems and runs `CompressNiiFiles` afterwards |
+| `ImportNii[file]` | `{data, vox}` in the layout above; orientation flips are applied from the header (`NiiFlip`) | **`NiiScaling -> False`**: raw stored values, no slope/intercept. Pass `NiiScaling -> True` for quantitative maps that were stored scaled. `NiiMethod` gives header, TR, rotation, etc. Little-endian numeric data is read as raw bytes in one go (`NiiReadWXF`: WXF header + `BinaryDeserialize`, ~3x faster); big-endian, bit, RGB and complex data fall back to `BinaryReadList` |
+| `ExportNii[data, vox, file]` | writes nii / nii.gz | `CompressNii -> True`. The BIDS code writes uncompressed on non-Windows systems and runs `CompressNiiFiles` afterwards. gz goes through the external tool of `$NiiGzip` (below) |
+| `$NiiGzip` | external gzip tool for nii.gz | `Automatic`: bundled pigz on Windows, built-in GZIP elsewhere; `True`: pigz or gzip found on the system (opt-in, e.g. Mac); a path; `False`: always built-in. `ExportNii` writes the nii to a local temp folder and compresses it with the tool (pigz 4 threads); `NiiFileGeometry` pipes only the first 352/544 bytes (`NiiPipeHeader`), so a gz header read costs ms instead of an unzip. Any failure falls back to the built-in GZIP (`$Debug = "Nifti"` shows it). Full imports keep the built-in GZIP: on Windows a process pipe goes through a file anyway, no gain |
 | `ImportNiiDiff[file]` | `{data, grad, bval, vox}` (bvec/bval with the same base name) | **`FlipBvec -> True`**: gradients are converted from the bvec file with `{1, -1, 1} RotateLeft[g]`. The BIDS pipeline instead uses `FlipBvec -> False` and then `FlipGradientOrientation[grad, flip, perm]` from the config |
 | `ExportBval`, `ExportBvec`, `ExportBvalvec` | write the FSL-style text files | |
 | `ImportNiiDix`, `ImportNiiT2`, `ImportNiiT1` | vendor-specific corrections for scanner-exported maps | |
@@ -69,7 +70,8 @@ options.
   NiftiTools (from 5.6.0): `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
   summary for json; its `Origin` is the centre of voxel (1, 1, 1), not the edge of the field of view), `NiiFileGeometry[file]` (`{aff, {z, y, x} size}` from the
   header only, any extension, `.gz` fallback, `{None, None}` on a failed read; used by the BIDS pipeline,
-  MuscleBidsTools.md §6.2). `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
+  MuscleBidsTools.md §6.2; `NiiFileGeometry[hdr]` takes the header of `ImportNii` "header"). A header read of a `.gz`
+  file with the built-in GZIP unpacks the whole file: when the data is imported anyway, take the affine from `ImportNii` "geometry". `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
   `ReverseSets -> True` and stacks sorted along their slice direction, index 1 of the joined volume is slice 1 of the
   lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §6.4). `PadOverlap -> p`
   means every set carries `p` extra slices at both ends (`SplitSets` adds them, `CorrectJoinSetMotion` too):
@@ -81,10 +83,23 @@ options.
   Its x flip still follows `sRowx`, the unused s-form values left by the writer; the affine matches the array, but the
   array orientation is arbitrary. `ImportNii` gives `ImportNii::qform` for such a file. dcm2niix and QMRITools always
   write both forms, so the flip rule is kept (it must not change, see above).
-- **Default header** (no `NiiOffset`): identity rotation, translation +n/2·vox mm in both forms. That's not centred:
-  voxel 0 sits at +n/2·vox. From 4.10.2 to 5.5.0 the sform translation was written in voxels (n/2) while the qform
-  had mm, so viewers misplace those files when vox ≠ 1. Fixed in 5.6.0 (5.5 was never released). No QMRITools reader uses the default
-  offsets, so the arrays never depended on them.
+- **Default header** (no `NiiOffset`): identity rotation, translation −(n−1)/2·vox mm in both forms, so the centre of
+  the field of view is at world 0, and form code 2 ("Coregistration") in both forms. Code 2 is the marker: a
+  QMRITools file with code 1 ("Scanner Position") has real geometry. Axial scans without angulation also have an
+  identity rotation and can sit near the centred offset, so the offset alone can't tell them apart. Older default
+  headers have code 1 and +n/2·vox mm (5.6.0), or the sform in voxels (n/2) with the qform in mm (4.10.2 to 5.5.0).
+  `NiiAffine` (`NiiFileGeometry`, "geometry") gives `None` for a "Created with QMRITools" file with code 2 or with one
+  of the old offsets. The description also carries the version. Only translation and code differ, not the rotation,
+  so the import flip and the arrays never depended on them.
+- `GeometryDefault[dim, vox]` (NiftiTools, public) is the affine of that default header, in the same form as an
+  imported `aff`. Use it wherever a default position is needed, never a copy of the formula.
+- **Tract coordinates** (TractographyTools): internal mm in `{z, y, x}`, voxel k centred at (k − ½)·vox
+  (`TractIndexMatrix`, the same as `MakeIntFunction` with `CenterVoxel`). `ExportTCK`/`ImportTCK` write and read world
+  RAS mm and `ExportTrackVis`/`ImportTrackVis` TrackVis v2 `.trk` (voxmm plus `vox_to_ras`), both through
+  `aff` (`None` = `GeometryDefault`), so tracts and maps exported with the same `aff` overlay. `ImportTrackVis` takes
+  the x flip from `vox_to_ras` as `NiiFlips` does, so its tracts match `ImportNii` of the reference. It calls the
+  private `NiiIndexMatrix` with its full context (coupling: change one, check the other). QMRITools' own `.trk`
+  (`ExportTracts`/`ImportTracts`) is another format with the same extension, holding internal coordinates.
 - Export is NIfTI-1 only: `ExportNiiDefault` sets the version to 1 (decided 2026-12-03, no need for NIfTI-2 export).
   The NIfTI-2 branches in `MakeNiiHeader` and the private `NiiVersion` import-converter option are kept but unused; NIfTI-2
   export would also need its header keys fixed. The user-header check in `MakeNiiHeader`

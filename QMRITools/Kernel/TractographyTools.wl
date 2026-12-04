@@ -125,12 +125,22 @@ ExportTracts::usage =
 "ExportTracts[file, tracts, vox, dim, seeds] exports the tracts, vox, dim and seeds to *.trk file."
 
 
-ExportTCK::usage = 
-"ExportTCK[file, tracts, vox, dim] exports the tracts to the given *.tck file and automatically generates the header. 
-ExportTCK[file, tracts, header] exports the tracts to the given *.tck file. The header can be the header string or the header association as given by ImportTCK."
+ExportTCK::usage =
+"ExportTCK[file, tracts, vox, dim] exports the tracts to the given *.tck file in world coordinates of the default ExportNii header (GeometryDefault) and automatically generates the header.
+ExportTCK[file, tracts, vox, dim, aff] does the same in the world coordinates of the affine aff, as given by ImportNii with NiiMethod \"geometry\" or NiiFileGeometry. With aff None the default is used.
+ExportTCK[file, tracts, header] exports the tracts to the given *.tck file with the voxel_sizes and dimensions of the header and the default ExportNii header, the reverse of ImportTCK[file]. Without them only {z, y, x} is changed to {x, y, z}. The header can be the header string or the header association as given by ImportTCK."
 
-ImportTCK::usage = 
-"ImportTCK[file] imports a *.tck file. the output is {tracts, vox, header}."
+ImportTCK::usage =
+"ImportTCK[file] imports a *.tck file and converts the tracts with the voxel_sizes and dimensions of its header and the default ExportNii header (GeometryDefault). The output is {tracts, vox, header}.
+ImportTCK[file, vox, dim] does the same with the given vox and dim.
+ImportTCK[file, vox, dim, aff] converts with the affine aff, as given by ImportNii with NiiMethod \"geometry\" or NiiFileGeometry."
+
+ExportTrackVis::usage =
+"ExportTrackVis[file, tracts, vox, dim] exports the tracts to a TrackVis *.trk file (version 2) with the vox_to_ras of the default ExportNii header (GeometryDefault).
+ExportTrackVis[file, tracts, vox, dim, aff] does the same with the affine aff, as given by ImportNii with NiiMethod \"geometry\" or NiiFileGeometry. With aff None the default is used."
+
+ImportTrackVis::usage =
+"ImportTrackVis[file] imports a TrackVis *.trk file (version 1 or 2). The output is {tracts, vox, dim, aff}, aff is the affine as given by ImportNii with NiiMethod \"geometry\" or None when the file has no vox_to_ras."
 
 
 (* ::Subsection::Closed:: *)
@@ -195,6 +205,11 @@ NormalizeDensity::usage =
 
 (* ::Subsection:: *)
 (*Error Messages*)
+
+
+ImportTCK::geo = "The tck header has no voxel_sizes and dimensions, the tracts are given in world coordinates {z, y, x}. Use ImportTCK[file, vox, dim, aff]."
+
+ImportTrackVis::hdr = "`1` is not a TrackVis file."
 
 
 (* ::Section:: *)
@@ -1518,11 +1533,15 @@ ExportTractsDefault[file_, rule_, ___] := Block[{
 (*ExportTCK*)
 
 
-SyntaxInformation[ExportTCK] = {"ArgumentsPattern" -> {_, _, _, _.}};
+SyntaxInformation[ExportTCK] = {"ArgumentsPattern" -> {_, _, _, _., _.}};
 
-ExportTCK[file_, tractsI_, vox_, dim_] := Block[{wlType, bo, count, hdr, off, header, offI},
+ExportTCK[file_, tractsI_, vox_, dim_] := ExportTCK[file, tractsI, vox, dim, None]
+
+ExportTCK[file_, tractsI_, vox_, dim_, aff_] := Block[{wlType, bo, count, hdr, off, header, offI, mat},
 	{wlType, bo} = {"Real32", -1};
 
+	(*from the tract coordinates to the world*)
+	mat = TractWorldMatrix[vox, dim, aff];
 	count = Length@tractsI;
 
 	hdr = StringJoin[
@@ -1543,7 +1562,7 @@ ExportTCK[file_, tractsI_, vox_, dim_] := Block[{wlType, bo, count, hdr, off, he
 		If[offI === off, Break[], off = offI]
 	];
 
-	ExportTCK[file, tractsI, header]
+	WriteTCK[file, TransformTracts[tractsI, mat], header]
 ]
 
 
@@ -1556,10 +1575,24 @@ ExportTCK[file_, tractsI_, headerI_?AssociationQ] := Block[{header},
 ]
 
 
-ExportTCK[file_, tractsI_, header_?StringQ] := Block[{tractsOut, wlType, bo, stream},
-	tractsOut = Reverse/@Flatten[Append[Riffle[tractsI, ConstantArray[{{Indeterminate, Indeterminate, Indeterminate}}, Length[tractsI] - 1]],
+ExportTCK[file_, tractsI_, header_?StringQ] := Block[{hdr, mat},
+	(*from the tract coordinates to the world with vox and dim of the header*)
+	hdr = TCKHeader[header];
+	mat = TCKMatrix[TCKHeaderList[hdr, "voxel_sizes"], TCKHeaderList[hdr, "dimensions"], None];
+	WriteTCK[file, TransformTracts[tractsI, mat], header]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*WriteTCK*)
+
+
+WriteTCK[file_, tracts_, header_] := Block[{tractsOut, wlType, bo, stream},
+	(*tracts separated by NaN and closed by Inf*)
+	tractsOut = Flatten[Append[Riffle[tracts, ConstantArray[{{Indeterminate, Indeterminate, Indeterminate}}, Length[tracts] - 1]],
 		{{Indeterminate, Indeterminate, Indeterminate}, {Infinity, Infinity, Infinity}}], 1];
 
+	(*write header and points*)
 	{wlType, bo} = FromTCKDatatype@Last@StringSplit[First@StringCases[header, "datatype: " ~~ WordCharacter ..]];
 	stream = OpenWrite[file, BinaryFormat -> True];
 	WriteString[stream, header];
@@ -1572,32 +1605,69 @@ ExportTCK[file_, tractsI_, header_?StringQ] := Block[{tractsOut, wlType, bo, str
 (*ImportTCK*)
 
 
-SyntaxInformation[ImportTCK] = {"ArgumentsPattern" -> {_}};
+SyntaxInformation[ImportTCK] = {"ArgumentsPattern" -> {_, _., _., _.}};
 
-ImportTCK[file_] := Block[{stream, header, type, bo, tracts, parts, vox},
+ImportTCK[file_] := ImportTCK[file, Automatic, Automatic, None]
+
+ImportTCK[file_, vox_, dim_] := ImportTCK[file, vox, dim, None]
+
+ImportTCK[file_, voxI_, dimI_, aff_] := Block[{stream, header, type, bo, tracts, parts, vox, dim, off, mat},
 
 	(*read the file*)
 	stream = OpenRead[file, BinaryFormat -> True];
 
 	(*import header*)
-	header = NestWhile[StringJoin[#, Read[stream, Character]] &, "", StringFreeQ[#, "END\n"] &];
-	header = StringSplit[#, ": "] & /@ StringSplit[header, "\n"][[2 ;; -2]];
-	header = Association[#[[1]] -> #[[2]] & /@ header];
+	header = TCKHeader@NestWhile[StringJoin[#, Read[stream, Character]] &, "", StringFreeQ[#, "END\n"] &];
 
-	(*get data type and read binary*)
+	(*get data type, start of the data and read binary*)
 	{type, bo} = FromTCKDatatype[header["datatype"]];
+	off = ToExpression[Last@StringSplit[Lookup[header, "file", ". 0"]]];
+	If[IntegerQ[off] && off > 0, SetStreamPosition[stream, off]];
 	tracts = BinaryReadList[stream, type, ByteOrdering -> bo];
 	Close[stream];
 
-	(*partition data into tracts*)
+	(*partition data into tracts of world {x, y, z}*)
 	tracts = Partition[tracts, 3];
 	parts = Flatten[Position[tracts, {Indeterminate, Indeterminate, Indeterminate}]];
-	tracts = Drop[Reverse /@ #, -1] & /@ DynamicPartition[tracts, Prepend[Differences[parts], First@parts]];
+	tracts = Drop[#, -1] & /@ DynamicPartition[tracts, Prepend[Differences[parts], First@parts]];
 
-	(*parse header information*)
-	vox = ToExpression[StringReplace[header["voxel_sizes"], {"[" -> "{", "]" -> "}", " " -> ",", "(" -> "{", ")" -> "}"}]];
+	(*vox and dim from the input or the header*)
+	{vox, dim} = MapThread[If[#1 === Automatic, TCKHeaderList[header, #2], #1] &, {{voxI, dimI}, {"voxel_sizes", "dimensions"}}];
 
-	{tracts, vox, header}
+	(*from the world to the tract coordinates, else only {x, y, z} to {z, y, x}*)
+	mat = TCKMatrix[vox, dim, aff];
+	If[mat === tckSwap, Message[ImportTCK::geo]];
+
+	{TransformTracts[tracts, Inverse[mat]], vox, header}
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TCKMatrix*)
+
+
+tckSwap = N@{{0, 0, 1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}, {0, 0, 0, 1}};
+
+TCKMatrix[vox_, dim_, aff_] := If[MatrixQ[aff] || (VectorQ[vox, NumericQ] && VectorQ[dim, NumericQ]),
+	TractWorldMatrix[vox, dim, aff],
+	tckSwap
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TCKHeader*)
+
+
+TCKHeader[str_] := Association[Rule @@ StringSplit[#, ": ", 2] & /@ StringSplit[str, "\n"][[2 ;; -2]]]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TCKHeaderList*)
+
+
+TCKHeaderList[header_, key_] := If[KeyExistsQ[header, key],
+	ToExpression[StringReplace[header[key], {"[" -> "{", "]" -> "}", " " -> ",", "(" -> "{", ")" -> "}"}]],
+	None
 ]
 
 
@@ -1616,9 +1686,164 @@ ToTCKDatatype[type_String, byteOrder_Integer : -1] := Which[
 	type === "Real32" && byteOrder == -1, "Float32LE", 
 	type === "Real32" && byteOrder == 1, "Float32BE", 
 	type === "Real64" && byteOrder == -1, "Float64LE", 
-	type === "Real64" && byteOrder == 1, "Float64BE", 
+	type === "Real64" && byteOrder == 1, "Float64BE",
 	True, "Float32LE"
 ];
+
+
+(* ::Subsection::Closed:: *)
+(*ExportTrackVis*)
+
+
+SyntaxInformation[ExportTrackVis] = {"ArgumentsPattern" -> {_, _, _, _, _.}};
+
+ExportTrackVis[file_, tracts_, vox_, dim_] := ExportTrackVis[file, tracts, vox, dim, None]
+
+ExportTrackVis[file_, tracts_, vox_, dim_, aff_] := Block[{n, voxN, ind, ras, mat, ord, ax, stream, wr},
+	(*nii order {x, y, z} and its voxel index*)
+	n = {dim[[-1]], dim[[-2]], dim[[1]]};
+	voxN = Reverse[vox];
+	ind = QMRITools`NiftiTools`Private`NiiIndexMatrix[n[[1 ;; 2]], True];
+
+	(*voxel to world as in the nii header*)
+	ras = TractAffine[vox, dim, aff] . Inverse[ind];
+
+	(*from the tract coordinates to voxmm, the corner of the first voxel at 0*)
+	mat = DiagonalMatrix[Append[voxN, 1]];
+	mat[[1 ;; 3, 4]] = voxN/2;
+	mat = mat . ind . TractIndexMatrix[vox];
+
+	(*voxel order from the largest world component of each axis*)
+	ord = StringJoin@Table[
+		ax = Last@Ordering[Abs[ras[[1 ;; 3, i]]]];
+		{{"R", "L"}, {"A", "P"}, {"S", "I"}}[[ax, If[ras[[ax, i]] > 0, 1, 2]]]
+	, {i, 3}];
+
+	(*write the 1000 byte header, little endian*)
+	stream = OpenWrite[ConvertExtension[file, ".trk"], BinaryFormat -> True];
+	wr = BinaryWrite[stream, #1, #2, ByteOrdering -> -1] &;
+	wr[Append[ToCharacterCode["TRACK"], 0], "Integer8"];
+	wr[n, "Integer16"];
+	wr[voxN, "Real32"];
+	wr[{0, 0, 0}, "Real32"];
+	wr[0, "Integer16"];
+	wr[ConstantArray[0, 200], "Integer8"];
+	wr[0, "Integer16"];
+	wr[ConstantArray[0, 200], "Integer8"];
+	wr[Flatten[ras], "Real32"];
+	wr[ConstantArray[0, 444], "Integer8"];
+	wr[Append[ToCharacterCode[ord], 0], "Integer8"];
+	wr[ConstantArray[0, 4], "Integer8"];
+	wr[ConstantArray[0, 6], "Real32"];
+	wr[ConstantArray[0, 8], "Integer8"];
+	wr[{Length[tracts], 2, 1000}, "Integer32"];
+
+	(*write each tract as number of points and voxmm points*)
+	(
+		wr[Length[#], "Integer32"];
+		wr[Flatten[#], "Real32"]
+	) & /@ TransformTracts[tracts, mat];
+	Close[stream];
+]
+
+
+(* ::Subsection::Closed:: *)
+(*ImportTrackVis*)
+
+
+SyntaxInformation[ImportTrackVis] = {"ArgumentsPattern" -> {_}};
+
+ImportTrackVis[file_] := Block[{stream, rd, id, n, voxN, nSc, nPr, ras, hdr, ints, flts, str, starts, fx, ind, mat, aff, tracts},
+	stream = OpenRead[file, BinaryFormat -> True];
+	rd = BinaryReadList[stream, #1, #2, ByteOrdering -> -1] &;
+
+	(*check the file*)
+	id = FromCharacterCode[rd["Integer8", 5]];
+	SetStreamPosition[stream, 996];
+	hdr = rd["Integer32", 1];
+	If[id =!= "TRACK" || hdr =!= {1000},
+		Close[stream];
+		Message[ImportTrackVis::hdr, file];
+		Return[$Failed, Block]
+	];
+
+	(*read the header*)
+	SetStreamPosition[stream, 6];
+	n = rd["Integer16", 3];
+	voxN = rd["Real32", 3];
+	SetStreamPosition[stream, 36];
+	nSc = First@rd["Integer16", 1];
+	SetStreamPosition[stream, 238];
+	nPr = First@rd["Integer16", 1];
+	SetStreamPosition[stream, 440];
+	ras = Partition[rd["Real32", 16], 4];
+
+	(*read the tracts as integers and reals*)
+	SetStreamPosition[stream, 1000];
+	ints = BinaryReadList[stream, "Integer32", ByteOrdering -> -1];
+	SetStreamPosition[stream, 1000];
+	flts = BinaryReadList[stream, "Real32", ByteOrdering -> -1];
+	Close[stream];
+
+	(*start of each tract, points with scalars and properties*)
+	str = 3 + nSc;
+	starts = Most@NestWhileList[# + 1 + str ints[[#]] + nPr &, 1, # <= Length[ints] &];
+	tracts = Partition[flts[[# + 1 ;; # + str ints[[#]]]], str][[All, 1 ;; 3]] & /@ starts;
+
+	(*voxel order of the imported data, x flipped as ImportNii*)
+	fx = If[ras[[4, 4]] == 0, True, ras[[1, 1]] > -10^-10];
+	ind = QMRITools`NiftiTools`Private`NiiIndexMatrix[n[[1 ;; 2]], fx];
+	aff = If[ras[[4, 4]] == 0, None, N[ras . ind]];
+
+	(*from voxmm to the tract coordinates*)
+	mat = DiagonalMatrix[Append[voxN, 1]];
+	mat[[1 ;; 3, 4]] = voxN/2;
+	mat = Inverse[mat . ind . TractIndexMatrix[Reverse[voxN]]];
+
+	{TransformTracts[tracts, mat], Reverse[voxN], Reverse[n], aff}
+]
+
+
+(* ::Subsection::Closed:: *)
+(*Tract coordinates*)
+
+
+(* ::Subsubsection::Closed:: *)
+(*TractIndexMatrix*)
+
+
+TractIndexMatrix[vox_] := Block[{mat},
+	(*tract mm to the array index, voxel k centred at (k - 1/2) vox*)
+	mat = DiagonalMatrix[Append[1/vox, 1]];
+	mat[[1 ;; 3, 4]] = 1/2;
+	N[mat]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TractWorldMatrix*)
+
+
+TractWorldMatrix[vox_, dim_, aff_] := TractAffine[vox, dim, aff] . TractIndexMatrix[vox]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TractAffine*)
+
+
+TractAffine[vox_, dim_, aff_] := If[aff === None, GeometryDefault[dim, vox], aff]
+
+
+(* ::Subsubsection::Closed:: *)
+(*TransformTracts*)
+
+
+TransformTracts[tracts_, mat_] := Block[{rot, off},
+	(*affine transform of all tract points*)
+	rot = Transpose[mat[[1 ;; 3, 1 ;; 3]]];
+	off = mat[[1 ;; 3, 4]];
+	ToPackedArray[N[# . rot + ConstantArray[off, Length[#]]]] & /@ tracts
+]
 
 
 (* ::Section:: *)

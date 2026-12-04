@@ -62,7 +62,8 @@ with the released `.paclet`, or have to be copied in.
    - `$Loaded`, `$LoadedColor`: internal state that marks a reload
 4. `$SubPackages` is the ordered package list. The grouping comments in it ("core", "specific data types", "lots of
    dependencies") are **not** a real dependency order (§3). `$Contexts` = `"QMRITools`" <> #`.
-   `$InstalledVersion` comes from `PacletFind`.
+   `$InstalledVersion` is read from the PacletInfo of the paclet the loader file sits in (`$InputFileName`), so a
+   dev load reports the dev version, not the newest installed one; `PacletFind` is only the fallback.
 5. **Reload branch** (only if `$Loaded` is True, i.e. a second `Get` in the same kernel):
    - `Quiet[Get /@ $Contexts]` to get all names;
    - for each context: `Unprotect` + `ClearAll` all public symbols, and `Remove` any `Global`` symbol with the same

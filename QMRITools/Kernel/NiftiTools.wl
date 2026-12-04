@@ -122,10 +122,19 @@ CompressNiiFiles[folder] compresses all nii files to .nii.gz files in folder."
 
 NiiFileGeometry::usage =
 "NiiFileGeometry[file] reads only the header of the nii file and gives {aff, dim}. aff is the 4x4 affine from the array index {z, y, x} of ImportNii to the scanner position in mm, dim the spatial size {z, y, x}.
-A file without a scanner position gives None for aff, a file that can not be read gives {None, None}."
+A file without a scanner position gives None for aff, a file that can not be read gives {None, None}.
+NiiFileGeometry[hdr] gives the same from a header that is already imported, e.g. the last output of ImportNii with NiiMethod \"header\"."
+
+$NiiGzip::usage =
+"$NiiGzip selects the external tool for .nii.gz files: ExportNii compresses with it and NiiFileGeometry reads only the header through it, which is much faster than the built-in GZIP.
+Automatic (default) uses the bundled pigz on Windows and the built-in GZIP elsewhere. True uses pigz or gzip found on the system, a file path uses that tool, False always uses the built-in GZIP.
+If the tool fails the built-in GZIP is used."
 
 GeometryRescale::usage =
 "GeometryRescale[aff, vox1, vox2] gives the affine of the data after RescaleData[data, {vox1, vox2}], to use in ExportNii with NiiOffset."
+
+GeometryDefault::usage =
+"GeometryDefault[dim, vox] gives the affine of the default ExportNii header for data with dimensions dim and voxel size vox, the centre of the field of view at world 0. It has the same form as the affine of ImportNii with NiiMethod \"geometry\"."
 
 GeometryInfo::usage =
 "GeometryInfo[aff, dim] gives the voxel size, the origin, the axis directions and the extent in mm of data with dimensions dim and affine aff, as an association."
@@ -445,6 +454,124 @@ typeCheckNii = Join[
 	Thread[{"Byte" , "Integer8", "Integer16", "Integer32", "Integer64", "UnsignedInteger8", "UnsignedInteger16", "UnsignedInteger32", "UnsignedInteger64"} -> IntegerQ],
 	Thread[{"Real32", "Real64", "Real128"} -> Internal`RealValuedNumberQ]
 ];
+
+
+(*WXF element type code and byte size of the nii data types that can be read as raw bytes*)
+wxfTypeNii = <|
+	"Byte" -> {16, 1}, "Integer8" -> {0, 1}, "Integer16" -> {1, 2}, "Integer32" -> {2, 4}, "Integer64" -> {3, 8},
+	"UnsignedInteger16" -> {17, 2}, "UnsignedInteger32" -> {18, 4}, "UnsignedInteger64" -> {19, 8},
+	"Real32" -> {34, 4}, "Real64" -> {35, 8}
+|>;
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiGzTool*)
+
+
+$NiiGzip = Automatic;
+
+(*bundled pigz, only on Windows unless switched on*)
+NiiGzTool[] := NiiGzTool[$NiiGzip]
+
+NiiGzTool[Automatic] := If[$OperatingSystem === "Windows", NiiGzTool[GetAssetLocation["pigz"]], None]
+
+NiiGzTool[True] := SelectFirst[{GetAssetLocation["pigz"], "/opt/homebrew/bin/pigz", "/usr/local/bin/pigz",
+	"/usr/bin/pigz", "/usr/bin/gzip", "/bin/gzip"}, StringQ[#] && FileExistsQ[#] &, None]
+
+NiiGzTool[tool_?StringQ] := If[FileExistsQ[tool], tool, None]
+
+NiiGzTool[_] := None
+
+
+(*pigz compresses with more threads, gzip does not know the option*)
+NiiGzThreads[tool_] := If[StringContainsQ[FileBaseName[tool], "pigz", IgnoreCase -> True], {"-p", "4"}, {}]
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiPipeHeader*)
+
+
+NiiPipeHeader[file_?StringQ] := NiiPipeHeader[file, NiiGzTool[]]
+
+NiiPipeHeader[file_, None] := $Failed
+
+NiiPipeHeader[file_, tool_] := Block[{proc, str, bytes, size, tmp, hdr},
+	(*unpack only the start of the file*)
+	proc = Quiet@StartProcess[{tool, "-dc", file}];
+	If[Head[proc] =!= ProcessObject, Return[$Failed, Block]];
+	str = ProcessConnection[proc, "StandardOutput"];
+
+	(*NIfTI-1 header with extension flag, more if the size says NIfTI-2*)
+	bytes = TimeConstrained[ReadByteArray[str, 352], 10, $Failed];
+	size = If[ByteArrayQ[bytes] && Length[bytes] === 352, FromDigits[#, 256] & /@ {Reverse@Normal@bytes[[;; 4]], Normal@bytes[[;; 4]]}, {}];
+	If[MemberQ[size, 540], bytes = Join[bytes, Replace[TimeConstrained[ReadByteArray[str, 192], 10, $Failed], Except[_ByteArray] -> ByteArray[{}]]]];
+	Quiet@KillProcess[proc];
+	If[size === {}, Return[$Failed, Block]];
+
+	(*read the header bytes with the normal header reader*)
+	tmp = FileNameJoin[{$TemporaryDirectory, CreateUUID["QMRITools-hdr-"] <> ".nii"}];
+	BinaryWrite[tmp, bytes];
+	Close[tmp];
+	hdr = Quiet["Header" /. ImportNiiHeader[tmp]];
+	Quiet@DeleteFile[tmp];
+	hdr
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiGzExport*)
+
+
+NiiGzExport[exp_, file_] := NiiGzExport[exp, file, NiiGzTool[]]
+
+NiiGzExport[exp_, file_, None] := False
+
+NiiGzExport[exp_, file_, tool_] := Block[{tmp, nii, part, ok},
+	(*uncompressed nii in a local temp folder*)
+	tmp = CreateDirectory[];
+	nii = FileNameJoin[{tmp, "data.nii"}];
+	exp[nii];
+
+	(*compress without the temp name and time in the gz header, the tool replaces data.nii by data.nii.gz*)
+	ok = FileExistsQ[nii] && Quiet[RunProcess[Join[{tool, "-f", "-n"}, NiiGzThreads[tool], {nii}], "ExitCode"]] === 0;
+	ok = ok && FileExistsQ[nii <> ".gz"];
+
+	(*move next to the target under a temporary name, then rename so the target is never half written*)
+	part = FileNameJoin[{DirectoryName[file], ".QMRITools-" <> CreateUUID[] <> ".part"}];
+	ok = ok && Quiet[RenameFile[nii <> ".gz", part]] =!= $Failed;
+	ok = ok && Quiet[RenameFile[part, file, OverwriteTarget -> True]] =!= $Failed;
+
+	Quiet@DeleteFile[part];
+	Quiet@DeleteDirectory[tmp, DeleteContents -> True];
+	ok
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*NiiReadWXF*)
+
+
+(*little endian data of a known type as one packed array, a header in WXF format before the raw bytes*)
+NiiReadWXF[stream_, type_, dim_, -1] /; KeyExistsQ[wxfTypeNii, type] := Block[{code, nb, head, bytes, data},
+	{code, nb} = wxfTypeNii[type];
+	nb = nb Times @@ dim;
+	(*packed array for signed and real types, numeric array for unsigned types*)
+	head = Join[{56, 58, If[code >= 16 && code < 32, 194, 193], code}, NiiVarInt[Length@dim], Flatten[NiiVarInt /@ dim]];
+	bytes = ReadByteArray[stream, nb];
+	If[!ByteArrayQ[bytes] || Length[bytes] =!= nb, Return[$Failed, Block]];
+
+	data = Quiet@BinaryDeserialize[Join[ByteArray[head], bytes]];
+	If[ArrayQ[data] || NumericArrayQ[data], ToPackedArray@N@Normal@data, $Failed]
+]
+
+NiiReadWXF[___] := $Failed
+
+
+(*WXF variable length integer*)
+NiiVarInt[n_] := Block[{dig},
+	dig = Reverse@IntegerDigits[n, 128];
+	dig + Append[ConstantArray[128, Length[dig] - 1], 0]
+]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -786,10 +913,16 @@ ImportNiiData[file_, {type_, size_, dim_, off_}, byteOrder_, OptionsPattern[Impo
 
 	stream = OpenRead[datafile, BinaryFormat -> True];
 	SetStreamPosition[stream, off];
-	data = ToPackedArray@N@BinaryReadList[stream, type, size, ByteOrdering -> byteOrder];
+	(*raw bytes in one go, else value by value*)
+	data = NiiReadWXF[stream, type, Reverse@dim, byteOrder];
+	If[data === $Failed,
+		debugNifti["raw byte read not possible, reading values: ", type, ", byte order ", byteOrder];
+		SetStreamPosition[stream, off];
+		data = ArrayReshape[ToPackedArray@N@BinaryReadList[stream, type, size, ByteOrdering -> byteOrder], Reverse@dim]
+	];
 	Close[stream];
 
-	ArrayReshape[data, Reverse@dim]
+	data
 ]
 
 
@@ -1117,7 +1250,7 @@ SyntaxInformation[ExportNii] = {"ArgumentsPattern" -> {_,_,_., OptionsPattern[]}
 
 ExportNii[dato_, voxI_, opts:OptionsPattern[]] := ExportNii[dato, voxI, "" ,opts]
 
-ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, off, leg, sl},
+ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, off, leg, sl, elem, val, exp},
 
 	fileOut = If[fil == "", 
 		FileSelect["FileSave",{"*.nii"},"nifti",WindowTitle->"Select the destination file"], 
@@ -1137,20 +1270,22 @@ ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, o
 	(*the import always gives the array x axis along world -x*)
 	If[MatrixQ[off, NumericQ] && Dimensions[off] === {4, 4} && off[[1, 3]] > 10^-10, Message[ExportNii::mirror]];
 
-	(*compress the file*)
-	If[OptionValue[NiiOffset]===Automatic,
-		If[OptionValue[CompressNii],
-			fileOut=fileOut<>".gz";
-			Export[fileOut, {data, voxI}, {"GZIP", "Nii", {"Data", "VoxelSize"}}, NiiDataType->type, NiiLegacy->leg, NiiSliceCode->sl],
-			Export[fileOut, {data, voxI}, {"Nii", {"Data", "VoxelSize"}}, NiiDataType->type ,NiiLegacy->leg, NiiSliceCode->sl]
-		]
-		,
-		If[OptionValue[CompressNii],
-			fileOut=fileOut<>".gz";
-			Export[fileOut, {data, voxI, off}, {"GZIP", "Nii", {"Data", "VoxelSize", "Offset"}}, NiiDataType->type, NiiLegacy->leg, NiiSliceCode->sl],
-			Export[fileOut, {data, voxI, off}, {"Nii", {"Data", "VoxelSize", "Offset"}}, NiiDataType->type, NiiLegacy->leg, NiiSliceCode->sl]
-		]
-	]; 
+	(*the elements to export, with or without the geometry*)
+	{elem, val} = If[off === Automatic,
+		{{"Data", "VoxelSize"}, {data, voxI}},
+		{{"Data", "VoxelSize", "Offset"}, {data, voxI, off}}
+	];
+	exp = Export[#1, val, Join[#2, {"Nii", elem}], NiiDataType->type, NiiLegacy->leg, NiiSliceCode->sl]&;
+
+	(*compress the file with the external tool, else with the built-in GZIP*)
+	If[OptionValue[CompressNii],
+		fileOut = fileOut <> ".gz";
+		If[!NiiGzExport[exp[#, {}]&, fileOut],
+			debugNifti["export with the built-in GZIP: ", fileOut];
+			exp[fileOut, {"GZIP"}]
+		],
+		exp[fileOut, {}]
+	];
 ]
 
 
@@ -1259,16 +1394,16 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 			{qb, qc, qd} = MakeNiiOrientationQ[rotQ];
 			{sx, sy, sz} = MakeNiiOrientationS[offs, vox, rotS]
 		],
-		(*no offsets are given use default values*)
+		(*no offsets are given use default values, centre of the field of view at the world origin*)
 		True,
-		offs = If[VectorQ[off] && Length[off]===3, off, {dim[[-1]], dim[[-2]], dim[[1]]}/2];
+		offs = If[VectorQ[off] && Length[off]===3, off, -({dim[[-1]], dim[[-2]], dim[[1]]} - 1)/2];
 		{xOffQ ,yOffQ, zOffQ} = N[Reverse[vox] offs];
 		{qb, qc, qd} = {0., 0., 0.};
 		{sx, sy, sz} = MakeNiiOrientationS[{xOffQ ,yOffQ, zOffQ}, vox];
 
+		(*code 2 marks the default as not a scanner position, viewers show it like code 1*)
 		If[OptionValue[NiiLegacy],
-			qCode = "Scanner Position" /. Reverse[coordinateNii, 2];
-			sCode = "Scanner Position" /. Reverse[coordinateNii, 2];
+			sCode = qCode = "Coregistration" /. Reverse[coordinateNii, 2];
 			,
 			sCode = qCode = "None" /. Reverse[coordinateNii, 2];
 		];
@@ -1305,7 +1440,7 @@ MakeNiiHeader[rule_, ver_, OptionsPattern[ExportNiiDefault]] := Block[{
 		"glMax" -> 0,
 		"glMin" -> 0,
 
-		"description" -> StringPadRight["Created with QMRITools", 80, FromCharacterCode[0]],(*input*)
+		"description" -> StringPadRight["Created with QMRITools " <> ToString[QMRITools`$InstalledVersion], 80, FromCharacterCode[0]],(*input*)
 		"auxFile" -> StringPadRight["None", 24, FromCharacterCode[0]],
 		"qFormCode" -> qCode,
 		"sFormCode" -> sCode,
@@ -1477,10 +1612,13 @@ NiiAffine[hdr_, flipx_] := Block[{dim, pix, mat, rot, quat, qfac, old},
 		Return[None, Block]
 	];
 
-	(*default header of QMRITools exports has no real geometry*)
-	old = StringContainsQ["description" /. hdr, "Created with QMRITools"] &&
-		Max[Abs[mat[[1 ;; 3, 1 ;; 3]] - DiagonalMatrix[pix]]] < 10^-4 &&
-		AnyTrue[{dim/2, pix dim/2}, Max[Abs[mat[[1 ;; 3, 4]] - #]] < 10^-3 &];
+	(*default header of QMRITools exports has no real geometry: form code 2, or an old code 1 with n/2 offset in voxels or mm*)
+	old = StringContainsQ["description" /. hdr, "Created with QMRITools"] && (
+		MemberQ[{"sFormCode", "qFormCode"} /. hdr, "Coregistration"] || (
+			Max[Abs[mat[[1 ;; 3, 1 ;; 3]] - DiagonalMatrix[pix]]] < 10^-4 &&
+			AnyTrue[{dim/2, pix dim/2}, Max[Abs[mat[[1 ;; 3, 4]] - #]] < 10^-3 &]
+		)
+	);
 	If[old, Return[None, Block]];
 
 	(*from the array index of the imported data to the world*)
@@ -1494,18 +1632,26 @@ NiiAffine[hdr_, flipx_] := Block[{dim, pix, mat, rot, quat, qfac, old},
 
 SyntaxInformation[NiiFileGeometry] = {"ArgumentsPattern" -> {_}};
 
-NiiFileGeometry[file_] := Block[{fil, hdr},
+NiiFileGeometry[file_?StringQ] := Block[{fil, hdr},
 	(*the nii file of any file name, or its gz version*)
 	fil = ConvertExtension[file, ".nii"];
 	fil = If[FileExistsQ[fil], fil, fil <> ".gz"];
 
-	(*read only the header*)
-	hdr = If[FileExistsQ[fil], Quiet@Import[fil, {"nii", "Header"}], $Failed];
+	(*read only the header, of a gz file through the external tool if possible*)
+	hdr = If[FileExistsQ[fil] && StringEndsQ[fil, ".gz"], NiiPipeHeader[fil], $Failed];
+	If[!MatchQ[hdr, {_Rule ..}] && FileExistsQ[fil],
+		debugNifti["header read with the built-in import: ", fil];
+		hdr = Quiet@Import[fil, {"nii", "Header"}]
+	];
 	If[!MatchQ[hdr, {_Rule ..}], Return[{None, None}, Block]];
-
-	(*affine of the imported array index and the spatial size {z, y, x}*)
-	{NiiAffine[hdr, NiiFlips[hdr, True]], Reverse[("dim" /. hdr)[[2 ;; 4]]]}
+	NiiFileGeometry[hdr]
 ]
+
+NiiFileGeometry[hdr:{_Rule ..}] := {
+	(*affine of the imported array index and the spatial size {z, y, x}*)
+	NiiAffine[hdr, NiiFlips[hdr, True]],
+	Reverse[("dim" /. hdr)[[2 ;; 4]]]
+}
 
 
 (* ::Subsubsection::Closed:: *)
@@ -1520,6 +1666,24 @@ GeometryRescale[aff_, voxOld_, voxNew_] := Block[{sc, mat},
 	mat = DiagonalMatrix[Append[sc, 1]];
 	mat[[1 ;; 3, 4]] = (1 - sc)/2;
 	N[aff . mat]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*GeometryDefault*)
+
+
+SyntaxInformation[GeometryDefault] = {"ArgumentsPattern" -> {_, _}};
+
+GeometryDefault[dim_, vox_] := Block[{n, voxN, mat},
+	(*nii order {x, y, z} of the spatial dimensions*)
+	n = {dim[[-1]], dim[[-2]], dim[[1]]};
+	voxN = Reverse[vox];
+	(*nii affine of the default header, centred*)
+	mat = DiagonalMatrix[Append[voxN, 1]];
+	mat[[1 ;; 3, 4]] = -voxN (n - 1)/2;
+	(*from the array index of the imported data to the world*)
+	N[mat . NiiIndexMatrix[n[[1 ;; 2]], True]]
 ]
 
 

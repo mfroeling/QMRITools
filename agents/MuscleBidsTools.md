@@ -325,8 +325,12 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
   skips with a log line and keeps the source files. Older data keeps the old paths exactly.
 - Non-Windows: files written uncompressed, `CompressNiiFiles` at the end (`compress` flag), every stage.
 - **Scanner geometry.** Convert is the only step that can read the scanner position (`DelFiles` may delete the
-  dcm2niix files). `BidsAffine[files]` gives the common affine of the sources (`BidsFileGeometry` → `NiiFileGeometry`,
-  header only; unreadable header logged), or `None` when a file has none or they disagree by > 0.01 mm. Output gets
+  dcm2niix files). `BidsAffine[affs]` gives the common affine of a list of affines, or `None` when a file has none or
+  they disagree by > 0.01 mm (logged). The sources are read with `BidsImportNii[file | files]` (`ImportNii` "geometry":
+  data, voxel size and checked affine in one read) or `BidsImportDiff[file]` (data, gradients, b-values, voxel size,
+  affine and header in one read). `BidsAffine[files]` reads only the headers (`BidsFileGeometry` → `NiiFileGeometry`,
+  unreadable header logged); use it only when the data is not loaded: without the external tool of `$NiiGzip` (DataConventions.md §3)
+  a gz header read unpacks the whole file, so a separate header read next to an import doubles the cost. Output gets
   `NiiOffset -> aff` and a json `"Geometry"` block (`BidsGeometry`). Only where the output grid is the source grid:
   Dixon-P/S/A, `Dixon` before R12, dwi, mese one-file-per-echo. Slice-reshuffling paths (Dixon-B, R12 reorders, old 4D
   mese) keep the default header. `aff` is reset per label. **The nii header is the only source of truth**; no step
@@ -356,8 +360,8 @@ name it as the suffix, append to `outTypes`.
   overwrites branch 1 when raw data exists, each has its own "files not found" guard. Export and check file run once
   after both. Branch 2 skips the fit (`!!!!! Dimensions echos not match !!!!!`) when the json `EchoTime` count differs
   from the volumes.
-- **Geometry**: every output is on its input grid and gets `BidsAffine` of the input (`dixAff`, `recAff`, `diffAff`,
-  `t2Aff`); the json `"Geometry"` comes with the source json.
+- **Geometry**: every output is on its input grid and gets the affine of the input from the same read as the data
+  (`BidsImportNii`/`BidsImportDiff`: `dixAff`, `recAff`, `diffAff`, `t2Aff`); the json `"Geometry"` comes with the source json.
 - DTI prep: `SortDiffusionData` → `FlipGradientOrientation` → `Mask` → `PCADeNoise` → `SNRCalc` → register (2D
   `RegisterCardiacData` / 3D `RegisterDiffusionData(Split)`) → `P2SDenoise`. DTI: `filt` → mask → optional
   `MakeGradientDerivatives` → optional IVIM correction → `TensorCalc[iWLLS, RobustFit]` → `ParameterCalc` → optional
@@ -478,6 +482,12 @@ Per analysis entry (`"Default"` or each nested key). `MuscleBidsAnalysis[folder,
 
 ## 7. Idempotency: check files
 
+- **Failed import** (`BidsAnalysisImport`): every nii read of the worker retries a failed `ImportNii` once after
+  `Pause[1]`, then throws; the xls part
+  and the image part each `Catch` it, log it and write an `error` check (xls: nothing exported; images: the jpgs made
+  so far stay). Without it `{data, vox} = $Failed` kept the previous type's array and wrote it under the next name.
+  Windows: the built-in GZIP import right after a jpg export often fails once ("Cannot expand"), also
+  with 5.6.0 code and pigz-written files; a direct retry works.
 - `MakeCheckFile[base, rules]` (LoggingTools) writes `base_check.json` with `Check`, rules, `ProcessingSoftware`,
   `Version`, `Date`. `CheckFile[base, status, verCheck]`: exists, `Check === status`, and (with `verCheck`) version not
   older than installed.
@@ -662,7 +672,7 @@ on the current names.
 | `MuscleBidsGUI`, `BidsQueueText`, `BidsStartStep`, `BidsStepStatus` | GUI |
 | `CheckDataDescription`, `BidsSubjectDatasets`, `BidsFolderLoop` | validation, the driver |
 | `BidsDcmToNii(I)` | step 1 |
-| `MuscleBidsConvert(I)`, `BidsConvertDixon/Dwi/Mese`, `DixonImageRole`, `DixonSourceScale`, `BidsDcmConsistentQ`, `CheckPos`, `DelFiles`, `BidsFileGeometry`, `BidsAffine`, `BidsGeometry` | step 2 + geometry helpers |
+| `MuscleBidsConvert(I)`, `BidsConvertDixon/Dwi/Mese`, `DixonImageRole`, `DixonSourceScale`, `BidsDcmConsistentQ`, `CheckPos`, `DelFiles`, `BidsFileGeometry`, `BidsAffine`, `BidsImportNii`, `BidsImportDiff`, `BidsGeometry` | step 2 + geometry helpers |
 | `BidsStackOrder`, `BidsCommonVox`, `BidsRescaleStacks`, `BidsTargetPieces`, `BidsJoinPieces` | merge geometry |
 | `MuscleBidsProcess(I)`, `BidsProcessDixon`, `BidsProcessDwiPrep`, `BidsProcessDti`, `BidsProcessMese` | step 3 |
 | `MuscleBidsMerge(I)` | step 4 |

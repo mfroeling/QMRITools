@@ -70,7 +70,10 @@ QMRITools`$SubPackages = {
 
 (*define context*)
 QMRITools`$Contexts = (Context[] <> # & /@ QMRITools`$SubPackages);
-QMRITools`$InstalledVersion = First[PacletFind[StringDrop[Context[],-1]]]["Version"];
+(*version of the paclet this file is loaded from, not the first one installed*)
+QMRITools`$InstalledVersion = With[{ver = Quiet[PacletObject[File[ParentDirectory[DirectoryName[$InputFileName]]]]["Version"]]},
+	If[StringQ[ver], ver, First[PacletFind[StringDrop[Context[],-1]]]["Version"]]
+];
 
 
 Begin["`Private`"];
@@ -169,6 +172,9 @@ Unprotect/@{
 
 	(*debug selection*)
 	"QMRITools`$Debug",
+
+	(*external gzip tool for nii files*)
+	"QMRITools`NiftiTools`$NiiGzip",
 
 	(*user system settings for amares*)	
 	"QMRITools`AmaresTools`$AmaresB1Regularization",
