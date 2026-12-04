@@ -6650,12 +6650,16 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		]&;
 
 		(*2D image function*)
-		make2DImage = With[{di = Max[ImageDimensions[#][[2]]&/@#[[2]]]/4},
-		ImagePad[ImageAssemble[ImageResize[#, {Automatic, di}] & /@ Join[
-			{ImageAssemble[Transpose@{ImagePad[#, -5] & /@ #[[1]]}, Spacings -> 20, Background -> White]},
-			ImagePad[#, -5] & /@ #[[2]]], Spacings -> 20, Background -> White, 
-			ImageResolution -> 300], 20, White
-		]]&;
+		make2DImage = Block[{ims, di},
+			(*rasterize the slice plots once*)
+			ims = Map[Image, #[[;; 2]], {2}];
+			di = Max[ImageDimensions[#][[2]] & /@ ims[[2]]]/4;
+			ImagePad[ImageAssemble[ImageResize[#, {Automatic, di}] & /@ Join[
+				{ImageAssemble[Transpose@{ImagePad[#, -5] & /@ ims[[1]]}, Spacings -> 20, Background -> White]},
+				ImagePad[#, -5] & /@ ims[[2]]], Spacings -> 20, Background -> White,
+				ImageResolution -> 300], 20, White
+			]
+		]&;
 
 		addLabel = ImageAssemble[{
 			{ImageCrop[#2, ImageDimensions[#2] - {0, 20}, {Left, Bottom}]}, 
