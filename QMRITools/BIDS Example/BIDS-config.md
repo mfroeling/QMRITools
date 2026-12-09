@@ -965,7 +965,24 @@ Rarely needed settings for this part: see [Tractography options](#tractography-o
 
 The settings are merged with the main config for this subject only. The keys in your file replace the main settings; a list (such as `Stopping` or `Label`) is replaced as a whole. Other keys of the same dataset keep their main values. A dataset name that is not in the main config is ignored, so check the spelling of the dataset names.
 
-The file is copied with the data to the later folders as `sub-<subject>_ses-<session>_config.json`, so it applies to all the steps from the conversion to the tractography. The analysis step does not use per-subject files. The log shows `Using custom config` when a subject has one. A custom config only changes datasets that are in your study config; the log names any other dataset it ignores, so check it for typos. You can also name the file in the source folder this way, for example `sub-001_ses-2_config.json`; when both exist, `config.json` is used.
+The file is copied with the data to the later folders as `sub-<subject>_ses-<session>_config.json`, so it applies to all the steps from the conversion to the tractography.
+
+The analysis step uses only an `analysis` key in the same file. Its content is a patch on the `analysis` section of the main config and is merged the same way. For example, when the DTI and T2 segmentations of a subject failed, measure those maps in the Dixon segmentation:
+
+```json
+{
+  "analysis": {
+    "Segmentation": {
+      "TypeSegmentation": {
+        "dwi": ["seg", "auto", "megre", "dix", "outph"],
+        "mese": ["seg", "auto", "megre", "dix", "outph"]
+      }
+    }
+  }
+}
+```
+
+A patch can only replace or add settings, not remove them, so point an entry at another segmentation instead of deleting it. The analysis reads the file in the merged data folder of the subject. The log shows `Using custom config` when a subject has one. A custom config only changes datasets that are in your study config; the log names any other dataset it ignores, so check it for typos. You can also name the file in the source folder this way, for example `sub-001_ses-2_config.json`; when both exist, `config.json` is used.
 
 [CheckCustomConfigs](#checkcustomconfigs) shows which subjects have a per-subject config, what each one changes, and
 whether every step used it.

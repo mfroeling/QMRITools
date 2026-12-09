@@ -276,7 +276,10 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 `config.json` (or `<sub-x_ses-y>_config.json`) in a subject folder is a **patch on `datasets`**. `CheckConfig` merges it
 and **copies it to the stage output folder**, so it propagates dicom → raw → derivatives → merged (log line
 `***** Using custom config *****`). Only entries whose key exists in the main `datasets` are merged (a patch never adds
-a dataset). Analysis ignores custom configs.
+a dataset). Analysis reads the mergeData copy without exporting it and merges only its optional top-level `"analysis"`
+key (`MergeConfig` over the main `analysis`, same shape, so nested analyses need their analysis key); the `Using custom
+config` line appears there only when that key exists. `MergeConfig` cannot delete a key: override a `TypeSegmentation`
+entry instead of removing it. The dropped-datasets log line and `CheckCustomConfigs` treat `"analysis"` as known.
 
 ---
 

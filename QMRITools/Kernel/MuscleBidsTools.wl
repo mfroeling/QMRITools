@@ -1406,7 +1406,10 @@ BidsCustomRows[config_, dir_, {_, parts_, _}] := Block[{name, stages, reads, k, 
 	If[ref === $Failed, Return[{BidsCustomProblem[refName, "unreadable"]}, Block]];
 	(*settings of the reference, then the later stages without the config, unreadable or with other content*)
 	Join[
-		{#, False}& /@ BidsCustomSettings[ref, Replace[Lookup[config, "datasets", <||>], Except[_?AssociationQ] -> <||>]],
+		{#, False}& /@ BidsCustomSettings[ref, Join[
+			Replace[Lookup[config, "datasets", <||>], Except[_?AssociationQ] -> <||>],
+			KeyTake[config, {"analysis"}]
+		]],
 		BidsCustomProblem[#1, Which[
 			MissingQ[#2], "not copied",
 			#2 === $Failed, "unreadable",
@@ -3121,17 +3124,20 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 
 		debugBids["output folder:", out];
 
-		(*check for custom config - merge if config exists in input folder and copy it to output folder*)
-		(* Load config: use local/subject config for all but Analysis *)
-		{customConfig, datDis} = If[met === "MuscleBidsAnalysis",
-			{False, datDisIn}, 
+		(*custom config of the subject in the input folder, Analysis only reads it, the other steps copy it to the output folder*)
+		{customConfig, datDisCustom} = If[met === "MuscleBidsAnalysis",
+			CheckConfig[fol],
 			CheckConfig[fol, out]
 		];
-		debugBids[{customConfig, datDis}];
-		datDisCustom = datDis;
+		debugBids[{customConfig, datDisCustom}];
 
-		(* Merge global/local, local only changes datasets that are in the global config*)
-		datDis = CheckDataDescription[If[met === "MuscleBidsAnalysis", datDis, BidsSubjectDatasets[datDisIn, datDis]], met];
+		(*Analysis merges the analysis part of the custom config, the other steps only the datasets that are in the global config*)
+		customConfig = customConfig && (met =!= "MuscleBidsAnalysis" || KeyExistsQ[datDisCustom, "analysis"]);
+		datDis = If[met === "MuscleBidsAnalysis",
+			MergeConfig[datDisIn, Lookup[datDisCustom, "analysis", <||>]],
+			BidsSubjectDatasets[datDisIn, datDisCustom]
+		];
+		datDis = CheckDataDescription[datDis, met];
 
 		(*-------------- Logging --------------*)
 		debugBids[{"starting logging: ", met}];
@@ -3149,7 +3155,7 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 
 		(*-----*)AddToLog[{"Starting "<>met<>" for directory: ", fol}, True, 0];
 		(*-----*)If[customConfig, AddToLog["********** ----- Using custom config ----- **********", 0]];
-		drop = If[customConfig, Complement[Keys[datDisCustom], Keys[datDisIn]], {}];
+		drop = If[customConfig && met =!= "MuscleBidsAnalysis", Complement[Keys[datDisCustom], Keys[datDisIn], {"analysis"}], {}];
 		(*-----*)If[drop =!= {}, AddToLog[{"The custom config ignores the datasets that are not in the main config:", drop}, 1]];
 
 		(* -------------- The actual processing loops -------------- *)
@@ -6115,14 +6121,14 @@ MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]]
 
 	(*the dataset classes give the key entity of the input files of a multiple analysis*)
 	classes = Lookup[#, "Class", "Volume"]& /@ Lookup[config, "datasets", <||>];
+	(*the merged names carry the dataset key only when two datasets share Type and Suffix*)
+	keyed = !DuplicateFreeQ[{Lookup[#, "Type"], Lookup[#, "Suffix", ""]}& /@ Values[Lookup[config, "datasets", <||>]]];
 	ana = config["analysis"];
 	ana = If[KeyExistsQ[ana, "Analysis"], ana, Association[#, "DataClass" -> classes, "KeyedInput" -> keyed]& /@ ana];
 
 	MuscleBidsAnalysis[
 		ConfigLookup[config, "folders", "mergeData"],(*the input folder for the data*)
 		ConfigLookup[config, "folders", "analysis"],(*the output folder for analysis*)
-	(*the merged names carry the dataset key only when two datasets share Type and Suffix*)
-	keyed = !DuplicateFreeQ[{Lookup[#, "Type"], Lookup[#, "Suffix", ""]}& /@ Values[Lookup[config, "datasets", <||>]]];
 		ana,(*what data for analysis*)
 		opts];
 	SetDirectory[dir];	
@@ -6274,14 +6280,14 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 	debugBids[datDis];
 
 	hasKey = !(datDis["Key"]==="Default");
+	(*input lists start with the dataset key only when the merged names carry it*)
+	keyIn = hasKey && Lookup[datDis, "KeyedInput", True];
 	{fol, parts} = PartitionBidsFolderName[folIn];
 	typeSuf = BidsKeyName[datDis["Analysis", "Class"]];
 	
 	partsO = If[hasKey, Join[<|typeSuf -> StringStrip@datDis["Key"]|>, parts], parts];
 	debugBids[{parts, partsO, hasKey, typeSuf}];
 
-	(*input lists start with the dataset key only when the merged names carry it*)
-	keyIn = hasKey && Lookup[datDis, "KeyedInput", True];
 	If[hasKey,
 		(*-----*)AddToLog[{"Multiple analysis - starting:", datDis["Key"]}, 2, True];
 	];
