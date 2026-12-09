@@ -6107,7 +6107,7 @@ SyntaxInformation[MuscleBidsAnalysis] = {"ArgumentsPattern" -> {_, _., _., Optio
 MuscleBidsAnalysis[folder_?StringQ, opts:OptionsPattern[]] := MuscleBidsAnalysis[folder, GetConfig[folder], opts];
 
 
-MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]] := Block[{dir, bidsDerivedFolder, ana, classes},
+MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]] := Block[{dir, bidsDerivedFolder, ana, classes, keyed},
 	debugBids["starting MuscleBidsAnalysis"];
 	dir = Directory[]; SetDirectory[folder];
 	(*derived folder for the inputs of old merged check files*)
@@ -6116,11 +6116,13 @@ MuscleBidsAnalysis[folder_?StringQ, config_?AssociationQ, opts:OptionsPattern[]]
 	(*the dataset classes give the key entity of the input files of a multiple analysis*)
 	classes = Lookup[#, "Class", "Volume"]& /@ Lookup[config, "datasets", <||>];
 	ana = config["analysis"];
-	ana = If[KeyExistsQ[ana, "Analysis"], ana, Association[#, "DataClass" -> classes]& /@ ana];
+	ana = If[KeyExistsQ[ana, "Analysis"], ana, Association[#, "DataClass" -> classes, "KeyedInput" -> keyed]& /@ ana];
 
 	MuscleBidsAnalysis[
 		ConfigLookup[config, "folders", "mergeData"],(*the input folder for the data*)
 		ConfigLookup[config, "folders", "analysis"],(*the output folder for analysis*)
+	(*the merged names carry the dataset key only when two datasets share Type and Suffix*)
+	keyed = !DuplicateFreeQ[{Lookup[#, "Type"], Lookup[#, "Suffix", ""]}& /@ Values[Lookup[config, "datasets", <||>]]];
 		ana,(*what data for analysis*)
 		opts];
 	SetDirectory[dir];	
@@ -6250,7 +6252,7 @@ BidsImportSeg[file_, musNr_, dim_] := Block[{seg},
 MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		maskErosion, tractWeighting, anaSeg, fol, parts, segFile, fileName, partsO, fileNameO, checkFileX, checkFileI,
 		n, what, seg, vox, vol, musNr, musName, sideName, sideNr, dataLabs, anaType, densLab, str,
-		densFile, trType, trMask, ind, datfile, data, scale, tract, outFile, meanType, hasKey,
+		densFile, trType, trMask, ind, datfile, data, scale, tract, outFile, meanType, hasKey, keyIn,
 		quantIm, segIm, tractIm, imRef, ref, crp, refC, size, pos, sliceData, make3DImage, make2DImage,
 		cols, cFun, ran, clip, type, imFile, imDat, voxi, segPl, imTrk, trkfile, reffile,
 		addLabel, img, lab, label, filt, filtMask, cross, volF, crossF, typeSuf,
@@ -6278,12 +6280,14 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 	partsO = If[hasKey, Join[<|typeSuf -> StringStrip@datDis["Key"]|>, parts], parts];
 	debugBids[{parts, partsO, hasKey, typeSuf}];
 
+	(*input lists start with the dataset key only when the merged names carry it*)
+	keyIn = hasKey && Lookup[datDis, "KeyedInput", True];
 	If[hasKey,
 		(*-----*)AddToLog[{"Multiple analysis - starting:", datDis["Key"]}, 2, True];
 	];
 
 	(*file name functions, the input key entity follows the class of its dataset*)
-	fileName = If[hasKey,
+	fileName = If[keyIn,
 		GenerateBidsFileName[fol, <|parts,
 			BidsKeyName[Lookup[Lookup[datDis, "DataClass", <||>], #[[1]], datDis["Analysis", "Class"]]] -> StringStrip@#[[1]],
 			"type" -> StringStrip@#[[2]], "suf" -> #[[3;;]]|>]&,
@@ -6401,7 +6405,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		(*Figure out the tract analysis*)
 		debugBids["tract mask"];
 		If[KeyExistsQ[datDis["Analysis"], "TractBased"],
-			densLab = {If[hasKey, StringStrip@datDis["Analysis", "TractBased"][[1,1]], Nothing], "dwi", "dti", "trk", "dens"};
+			densLab = {If[keyIn, StringStrip@datDis["Analysis", "TractBased"][[1,1]], Nothing], "dwi", "dti", "trk", "dens"};
 			densFile = fileName[densLab]<>".nii";
 			trType = Flatten[Thread /@ datDis["Analysis", "TractBased"], 1];
 			trType = Select[trType, MemberQ[anaType, #] &];
@@ -6686,7 +6690,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 				(*get the filenames for import and export*)
 				type = First@im;				
 				imFile = fileName[type]<>".nii";
-				partsO["suf"] = If[hasKey, type[[2;;]], type];
+				partsO["suf"] = If[keyIn, type[[2;;]], type];
 
 				(*check if the data file exist*)				
 				If[!NiiFileExistQ[imFile],
@@ -6722,7 +6726,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 
 			(*make the 2D segmentation image*)
 			(*-----*)AddToLog[{"Making 2D Segment image"}, 5]; 
-			partsO["suf"] = If[hasKey, anaSeg[[2;;4]], anaSeg[[;;3]] ];
+			partsO["suf"] = If[keyIn, anaSeg[[2;;4]], anaSeg[[;;3]] ];
 			Export[fileNameO[partsO]<>".jpg", 
 				make2DImage@MakeSliceImages[sliceData@ref, {sliceData@seg, GetSegmentationLabels[seg]}, vox,
 					ColorFunction -> {"BlackToWhite","RomaO"}, PlotRange -> Automatic, ClippingStyle -> Automatic, ImageSize -> 2400]
@@ -6737,7 +6741,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 
 			(*make the grid segmentation image*)
 			(*-----*)AddToLog[{"Making 2D Segment grid image"}, 5];
-			partsO["suf"] = If[hasKey, anaSeg[[2;;4]], anaSeg[[;;3]] ];
+			partsO["suf"] = If[keyIn, anaSeg[[2;;4]], anaSeg[[;;3]] ];
 			partsO["suf"] = Join[partsO["suf"], {"grid"}];
 			{ref, crp} = AutoCropData[ref];
 			{segPl, lab} = SplitSegmentations[ApplyCrop[seg, crp]];
@@ -6768,7 +6772,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			(*import the tractography, make the image and export*)
 			(*-----*)AddToLog[{"Making 3D tract image"}, 5];
 			debugBids["Making tract images:"];
-			partsO["suf"] = Join[If[hasKey, imTrk[[2;;4]], imTrk[[;;3]]], {"vol"}];
+			partsO["suf"] = Join[If[keyIn, imTrk[[2;;4]], imTrk[[;;3]]], {"vol"}];
 			Export[fileNameO[partsO]<>".jpg", make3DImage@Import@trkfile, ImageResolution -> 300];
 		];
 

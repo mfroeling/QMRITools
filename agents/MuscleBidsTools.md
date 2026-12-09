@@ -260,7 +260,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 
 | Key | Meaning |
 | --- | --- |
-| `Segmentation.Type` | seg name list (with key when nested) |
+| `Segmentation.Type` | seg name list (with key when nested and the datasets are keyed, `KeyedInput`) |
 | `Segmentation.TypeSegmentation` | optional `{typeName: segNameList ..}`: `Analysis.Types` entries containing `typeName` are measured in that segmentation. Volume, cross-section, labels and images always from `Type`. Missing label → zeros + level-3 log; missing file or other grid → level 3 + `Check -> "error"` |
 | `Segmentation.Labels` | `[nMax, what]`, or a number (means `"Body"`) or a word alone (`bidsLabelRange`: Body 799, Legs 90, Shoulder 30, Arm 12, label file = all). `what` = `"Body"`, `"Legs"`, `"Shoulder"`, `"Arm"` or a label file path |
 | `Analysis.Types` | `[[ (key,) type, suf.., [params..]] ..]`, last element threaded |
@@ -464,7 +464,10 @@ Check file state machine on `..._<target minus last>_trk`: `(none) → "track" �
 ### 6.7 MuscleBidsAnalysis → `MuscleBidsAnalysisI`
 
 Per analysis entry (`"Default"` or each nested key). `MuscleBidsAnalysis[folder, config]` adds `DataClass` (dataset key
-→ Class) to each entry for the input names.
+→ Class) and `KeyedInput` (two datasets share Type+Suffix, same rule as `HasDuplicate`) to each nested entry. Input lists
+start with the dataset key only when `hasKey && KeyedInput` (`keyIn`, default True for a direct call); `hasKey` alone
+sets the output entity and the `type` column. Un-keyed nested blocks serve two segmentations of one dataset or
+datasets on separate grids.
 
 - **xlsx part** (check `…_xls`): seg → `SelectSegmentations[1..n]` (one 3D label volume, never split) →
   `BidsMaskSeg` → `BidsLabelSize` (volume, cross-section) → label names → per `Analysis.Types` file `BidsMaskStats`

@@ -1109,7 +1109,11 @@ check files of the subjects (see [Rerunning a step](#rerunning-a-step)).
 
 Use a nested block when you want a separate Excel file and separate pictures for a different set of datasets, for example a second set of DTI data. Each block has a name. The name is added to the file names, so the blocks do not overwrite each other.
 
-In a nested block, the first item of each list is the name of a dataset from the `datasets` section.
+In a nested block, the first item of each list is the name of a dataset from the `datasets` section. This is only so when
+the file names carry the dataset name, that is when two datasets have the same `Type` and `Suffix`. Otherwise the lists
+are written as in a single analysis, without the dataset name, for example `["seg","auto","megre","dix","wat"]`. Nested
+blocks are then a way to analyse the same data with two segmentations (`auto` and `musclemap`), or datasets on their own
+grids (a GRE and a TSE Dixon), each in its own Excel file.
 
 ```json
 "analysis": {
