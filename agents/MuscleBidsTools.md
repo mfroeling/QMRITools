@@ -210,7 +210,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `DixonGraphCut` | 3 | Dixon-A | block size, `false` = off |
 | `DixonPrecessions` | 1 | Dixon-A, -B | 1 or −1 |
 | `DixonUnwrapSplit` | true | Dixon-B | `UnwrapSplit` (two legs, `FindMiddle`); `false` → 3D `Unwrap` for one limb |
-| `DixonPhaseCorrection` | False | Dixon, Dixon-A | quadratic echo phase field in the IDEAL fit (DixonTools.md §4b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
+| `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §4b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
 | `DixonFixBonds` | False | Dixon, Dixon-A, > 6 echoes | `True` = `[0.85, [0.2, 0.4]]` or `[refFF, [low, high]]`. Outputs `dbond` (free), `dbondw` (used) |
 | `EPGCalibrate` | True | EPGT2 | False → fat T2 = `EPGFatT2`, B1 per voxel, json `"None, fixed fat T2"` |
 | `EPGFatT2` | 150 | EPGT2 | ms, only with `EPGCalibrate` false |

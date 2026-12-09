@@ -124,15 +124,16 @@ removed before the next:
 
 Both off by default; off gives output identical (`===`) to the code without them.
 
-- **`DixonPhaseCorrection`** (`True`/`False`; other values `DixonReconstruct::opt`, count as False). The echo phase the
+- **`DixonPhaseCorrection`** (`True`/`False`/`1`/`2`/`3`; the number is the order of the field, `True` = 2; other
+  values `DixonReconstruct::opt`, count as False). The echo phase the
   model cannot describe (eddy currents of the bipolar readout, ±50 mrad, mirrored between legs) is fitted as **one
   smooth quadratic field over the whole mask, own coefficients per echo**, inside the fit:
   1. a short `DixonFit` (3 iterations) from the start maps;
   2. `DixonPhaseMap`: low-FF voxels (FF < 0.3, signal > 10% of the 98% quantile, `DixonSignalMask`); per voxel the
      echo phase without B0 and without the water-fat signal of the current FF ("Fixed" composition for string models),
      unwrapped along echoes, projected on the null space of the fitted echo-time terms (offset, and B0, θ0, θ1 when
-     selected); |S|²-weighted least squares on {1, x, y, z, x², y², z², xy, xz, yz} (`DixonSpatialBasis`), coefficients
-     {10, echo}; evaluated on all mask voxels. No FF regressors, no objects (fields are continuous);
+     selected); |S|²-weighted least squares on {1, x, y, z, x², y², z², xy, xz, yz} (`DixonSpatialBasis`; order 1 keeps the first 4,
+     order 3 adds the 10 cubic monomials), coefficients {4 | 10 | 20, echo}; evaluated on all mask voxels. No FF regressors, no objects (fields are continuous);
   3. data × `Exp[-I field]`, fit continues from the short-fit maps with `DixonIterations`.
   - Skipped (checked before the fit, output = option off plus info) with fewer than fitted terms + 2 echoes (`::pcor`,
     6 with all phases) or < 240 low-FF voxels (field 0). Phase terms that are not fitted end up in the field.
@@ -142,13 +143,16 @@ Both off by default; off gives output identical (`===`) to the code without them
     One map step suffices (alternating rounds converge at once). Still useful from 5.5.0: subtracting the water-fat
     signal is needed; without fixed bonds the free db absorbs leftover phase, so use both options together for
     "CallDB"/"FitDB"; the full refit after correction matters.
+  - Order 3: the MOTION residual after the quadratic field has a small reproducible x³ (left-right) part; the y/z cubic
+    terms trade with the quadratic ones over the short AP/FH extent. The field is fitted on muscle and applied to the
+    whole mask, so a cubic extrapolates further into the subcutaneous fat edge. Opt-in, not validated against EPG.
   - 6 echoes: BIDS uses "Fixed" (no free db, `DixonFixBonds` off), the correction runs; not validated against EPG.
   - 4 echoes with all phases: some voxels diverge (`Infinity::indet`; in parallel `DixonFitC` falls back to slow
     uncompiled code, > 300 s for 2 slices). Without θ1t or with R2/B0 only it runs; 5 echoes run with all phases.
 - **`DixonGeometry`** (`None`, voxel size `{z, y, x}`, or the 4×4 affine of `ImportNii` "geometry"/`BidsAffine`):
   field coordinates in units of 100. `None`: voxels from the image centre; voxel size: mm from the centre; affine:
   scanner mm, LR and AP from the isocentre, feet-head from the stack centre (table moves the stack to the isocentre; same
-  assumption as the DTI `"Offset"`). The quadratic basis is closed under affine changes, so field and FF are identical
+  assumption as the DTI `"Offset"`). The polynomial basis of each order is closed under affine changes, so field and FF are identical
   for all three (checked to 6e-12); only the coefficients differ, and only the affine makes them comparable between
   stacks.
 - **`DixonFixBonds`** (`True` = `{0.85, {0.2, 0.4}}`; only for "CallDB"/"FitDB", else `::bond`). `DixonFixBond`:
@@ -218,6 +222,7 @@ Both off by default; off gives output identical (`===`) to the code without them
 | Q27 ✔ | θ0 per leg, graph cut bias | **Fixed.** θ0 aligned across the gap left one leg off → absolute per object; graph cut block minimum biased in lean muscle → blend (§3). |
 | Q28 ✔ | θ0 plane on the hip | **Fixed.** Signal⁸-weighted triplet slopes made one plane over the joined pelvis too steep → unit-weight `Sign[trip]`. |
 | Q29 ✔ | unequal echo spacing | **Guarded.** Steps differing > 1 % skip `AlignBipolar` with `DixonPhase::spacing`. |
+| Q30 | odd/even echo amplitude | **Open, maybe later.** The signal model has no term for an odd/even amplitude difference of the bipolar readout (A_n ~ 1 + ε (−1)ⁿ; leg-mirrored, ~1–2 % right − left on a Philips 3T). In the complex fit little reaches FF: about −0.03 pp per 1 % at 3–5 % fat (removing a measured smooth ε map in vivo changed thigh R−L by −0.03 pp), but it grows with FF (+0.37 pp at 50 % fat for 2 %) and is large in a magnitude fit. Candidate fix: a (−1)ⁿ log-amplitude term fitted next to the field in `DixonPhaseMap`, on the same low-fat voxels and spatial basis, with an FF regressor for the fat's own alternation; one coefficient per basis function, not per echo, so it cannot take up decay. Needs the single-voxel and synthetic-slab checks before use. |
 
 ## 8. Validation record
 
