@@ -611,6 +611,10 @@ the variable list has bare names, the body assigns. Never scan in a `Dynamic` or
   `Done with messages`; `Failed`, `Crashed`, Stop or a failed launch empty `qRows`. `qHist` keeps per-step messages.
   `Initialization` empties the queue. Controls are disabled while a link is open (not the subject selector, which the
   other tabs share).
+- **Reopen on a fresh kernel**: `Initialization` only sets `loaded` (``"QMRITools`"`` in `$Packages`). The whole GUI is
+  `Dynamic[If[!loaded, loadButton, gui], TrackedSymbols :> {loaded}]`, so nothing of the package is evaluated before
+  the user clicks **Load QMRITools**, which `Get`s the context from `PackageLoadContext` baked in at creation (dev or
+  release). No auto-load by choice. The Config and Check tabs are rebuilt on display, so their state is not saved.
 - `BidsStepStatus` polls every 2 s only while a step runs (`Refresh` in a `Dynamic` tracking `link`; idle polling made
   the bracket flash): drains the link, reads the newest `*_BIDS<Step>.log` newer than the start that belongs to a
   subject of the run (`runSubs`). Stop (`qStop`) closes the link, which ends the child and its subkernels; unfinished

@@ -2589,12 +2589,14 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			BidsTractographyMethod -> "Method",
 			BidsOutputImages -> "Images"
 		|>,
-		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>ToString[$ProcessID]<>"_"<>#<>".txt"}]&
+		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>ToString[$ProcessID]<>"_"<>#<>".txt"}]&,
+		(*dev or release paclet, for the load button of a saved notebook opened on a fresh kernel*)
+		load = QMRITools`GeneralTools`Private`PackageLoadContext[]
 	},
 	DynamicModule[{
 		link, t0, tick, state, step, root, now, total, touched, tail, msgs, runSubs,
 		allSubs, selSubs, subsNow, subjects, opt, ctrl, run, poll,
-		qTick, qRows, qHist, qNext, qStart, qStop, qLine, qMsgs, qSubs, qOpt
+		qTick, qRows, qHist, qNext, qStart, qStop, qLine, qMsgs, qSubs, qOpt, loaded
 	},
 
 	(*no step running, no step ticked, empty queue, empty status and all subjects selected*)
@@ -2738,6 +2740,15 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 						{Checkbox[Dynamic[AllTrue[Values[qTick], TrueQ], Function[v, qTick = AssociationMap[v&, Keys[qTick]]]], Enabled -> Dynamic[link === None]], "Step"},
 						{"Version check", "Date check", "Other options"}
 					]},
+	(*a notebook reopened on a fresh kernel shows only the load button until the package is loaded*)
+	Dynamic[If[!loaded,
+		Column[{
+			Style["QMRITools is not loaded", Bold],
+			Button["Load QMRITools"<>If[load === "QMRIToolsDev`", " (development version)", ""],
+				Get[load];
+				loaded = True,
+				ImageSize -> 300, Method -> "Queued"]
+		}, Spacings -> 1],
 					Table[With[{name = SymbolName[row[[1]]]}, Join[
 						{Checkbox[Dynamic[qTick[name]], Enabled -> Dynamic[link === None]], StringDelete[name, StartOfString ~~ ("MuscleBids" | "Bids")]},
 						If[MemberQ[row[[3]], #], ctrl[name, #], ""]& /@ optCols,
@@ -2779,9 +2790,9 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 		}, ControlPlacement -> Top],
 		(*poll the running step, only while a link is open*)
 		Dynamic[If[link =!= None, Refresh[poll[]; "", UpdateInterval -> 2, TrackedSymbols :> {}], ""], TrackedSymbols :> {link}, SynchronousUpdating -> False]
-	}],
+	}]], TrackedSymbols :> {loaded}],
 
-	(*a reopened notebook never resumes the queue*)
+	(*a reopened notebook checks for the package and never resumes the queue*)
 	Initialization :> (
 		link = None;
 		qRows = {};
@@ -2794,6 +2805,7 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	Deinitialization :> If[link =!= None, Quiet@LinkClose[link]]
 ]]
 
+		loaded = MemberQ[$Packages, "QMRITools`"];
 
 BidsStartStep[dir_, st_, opts_, msg_] := Block[{link, load},
 	If[FileExistsQ[msg], DeleteFile[msg]];
