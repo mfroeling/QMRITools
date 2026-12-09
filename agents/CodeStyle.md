@@ -201,6 +201,9 @@ EndPackage[]
   `CheckDataDescription::man`.
 - MuscleBids outputs: **the local variable name equals the output file suffix**. Files are exported with
   `ToExpression[Context[con] <> name]`, so renaming a variable renames a file.
+- No single-letter names for iterators or helper locals: use descriptive names (`outName`, `setNr`, `fLow`, `pos1`).
+  A loop that looks up symbols by name (`ToExpression[con <> name]`) shares the Private context with its iterator, so
+  a short iterator can collide with a local or an output name without any error.
 
 ## 7. Comments: examples
 
@@ -321,6 +324,7 @@ F[x_] := ...
 - [ ] New message? Declared in the front Error Messages block.
 - [ ] `Block`, `Module` and `DynamicModule` headers have bare symbols only, and every new local is declared (no leaked globals).
 - [ ] `With` only where a value must escape the scope.
+- [ ] Iterators and helper locals have descriptive names, no single letters (§6).
 - [ ] No copied branch bodies. Dispatch restructured instead.
 - [ ] Comments: a short what-label at each step of the body, none above definitions, no rationale, nearby comments still accurate.
 - [ ] No dense one-liners: `If` branches, `Which` pairs, association keys and multi-argument calls broken over lines (§3).

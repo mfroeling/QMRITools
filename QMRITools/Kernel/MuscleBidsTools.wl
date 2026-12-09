@@ -369,6 +369,17 @@ BidsStackLabel[file_] := First[Lookup[PartitionBidsName[FileBaseName[ConvertExte
 
 
 (* ::Subsubsection::Closed:: *)
+(*BidsExportNii*)
+
+
+BidsExportNii[file_, data_, vox_, aff_, json_] := (
+	(*every bids nii with its json, the nii first, aff Automatic gives the default header*)
+	ExportNii[data, vox, ConvertExtension[file, ".nii"], CompressNii -> compress, NiiOffset -> aff];
+	Export[ConvertExtension[file, ".json"], json]
+)
+
+
+(* ::Subsubsection::Closed:: *)
 (*BidsStackIndex*)
 
 
@@ -2729,6 +2740,15 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 		If[state === "Running", msgs, {}]
 	}]&;
 
+	(*a notebook reopened on a fresh kernel shows only the load button until the package is loaded*)
+	Dynamic[If[!loaded,
+		Column[{
+			Style["QMRITools is not loaded", Bold],
+			Button["Load QMRITools"<>If[load === "QMRIToolsDev`", " (development version)", ""],
+				Get[load];
+				loaded = True,
+				ImageSize -> 300, Method -> "Queued"]
+		}, Spacings -> 1],
 	Column[{
 		TabView[{
 			"Run" -> Column[{
@@ -2740,15 +2760,6 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 						{Checkbox[Dynamic[AllTrue[Values[qTick], TrueQ], Function[v, qTick = AssociationMap[v&, Keys[qTick]]]], Enabled -> Dynamic[link === None]], "Step"},
 						{"Version check", "Date check", "Other options"}
 					]},
-	(*a notebook reopened on a fresh kernel shows only the load button until the package is loaded*)
-	Dynamic[If[!loaded,
-		Column[{
-			Style["QMRITools is not loaded", Bold],
-			Button["Load QMRITools"<>If[load === "QMRIToolsDev`", " (development version)", ""],
-				Get[load];
-				loaded = True,
-				ImageSize -> 300, Method -> "Queued"]
-		}, Spacings -> 1],
 					Table[With[{name = SymbolName[row[[1]]]}, Join[
 						{Checkbox[Dynamic[qTick[name]], Enabled -> Dynamic[link === None]], StringDelete[name, StartOfString ~~ ("MuscleBids" | "Bids")]},
 						If[MemberQ[row[[3]], #], ctrl[name, #], ""]& /@ optCols,
@@ -2794,6 +2805,7 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 
 	(*a reopened notebook checks for the package and never resumes the queue*)
 	Initialization :> (
+		loaded = MemberQ[$Packages, "QMRITools`"];
 		link = None;
 		qRows = {};
 		If[state === "Running",
@@ -2805,7 +2817,6 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	Deinitialization :> If[link =!= None, Quiet@LinkClose[link]]
 ]]
 
-		loaded = MemberQ[$Packages, "QMRITools`"];
 
 BidsStartStep[dir_, st_, opts_, msg_] := Block[{link, load},
 	If[FileExistsQ[msg], DeleteFile[msg]];
@@ -3450,8 +3461,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 					outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
 						"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
 					(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-					ExportNii[data[[All, i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data[[All, i]]]}]];
+					BidsExportNii[outFile, data[[All, i]], vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data[[All, i]]]}]];
 				,{i, 1, Length[suffix]}];
 
 				(*export used files*)
@@ -3484,8 +3494,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 					info = json[[pos]];
 					{data, vox, aff} = BidsImportNii[ConvertExtension[files[[pos]],".nii"]];
 					(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
-					ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-					Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+					BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 					(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
 				]
 			, {i, 1, Length[suffix]}];
@@ -3517,8 +3526,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 					"suf"->Flatten@{datType["Suffix"], suffix[[i]]}|>];
 				debugBids[{outFile, GetClassName[class, stkName]}];
 				(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+				BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 				
 				(*export used files*)
 				DelFiles[files[[posIn]], del];
@@ -3575,8 +3583,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 			outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 				"suf"->Flatten@{datType["Suffix"], suffix}|>];
 			(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-			ExportNii[data[[i]], vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress];
-			Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra}]];
+			BidsExportNii[outFile, data[[i]], vox, Automatic, MergeJSON[{info, infoExtra}]];
 
 		, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}];
 
@@ -3633,8 +3640,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 			outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName],
 				"suf"->Flatten@{datType["Suffix"], role}|>];
 			(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-			ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-			Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+			BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 			(*delete used files*)
 			DelFiles[files[[pos]], del];
@@ -3712,8 +3718,7 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 				outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 					"suf"->Flatten@{datType["Suffix"], suffix}|>];
 				(*-----*)AddToLog[{"Exporting to file:", outFile}, 4];
-				ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-				Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+				BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 				(*Delete used files*)
 				DelFiles[files[[pos]], del];
@@ -3821,8 +3826,7 @@ BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, e
 			ExportBval[val, ConvertExtension[outFile, ".bval"]];
 			ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
 		];
-		ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-		Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+		BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 		(*Delete used files*)
 		DelFiles[files[[posIn]], del];
@@ -3946,8 +3950,7 @@ echo time is in the json. and then spit out warnings and skip when things are go
 	outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 		"suf"->{datType["Suffix"]}|>];
 	(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
-	ExportNii[data, vox, ConvertExtension[outFile, ".nii"], CompressNii -> compress, NiiOffset -> aff];
-	Export[ConvertExtension[outFile, ".json"], MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+	BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 	(*Delete used files*)
 	DelFiles[files[[posIn]], del];
@@ -4367,7 +4370,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 			(*branch 2: philips data with offline reconstruction not tested for Siemens*)
 			If[MemberQ[{"Dixon", "Dixon-B", "Dixon-A"}, datType["Process", "Method"]],
 				(*keep the scanner maps of branch 1, exported with the suffix scan when the fit below succeeds*)
-				recOut = Table[t -> ToExpression[con<>t], {t, outTypes}];
+				recOut = Table[outName -> ToExpression[con<>outName], {outName, outTypes}];
 				{recSet, recJson, recVox, recAff} = {settingPro, json, dixVox, dixAff};
 
 				(*input file names*)
@@ -4576,16 +4579,14 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 				(*data was found and processing done export what is needed *)
 				(*-----*)AddToLog["Exporting the calculated data to:", 4];
 				(*-----*)AddToLog[outFile,5];
-				(
-					ExportNii[ToExpression[con<>#], dixVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> dixAff];
-					Export[ConvertExtension[outFile <> "_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]]
-				) & /@ outTypes;
+				Table[
+					BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], dixVox, dixAff, MergeJSON[{json, procInfo, settingPro}]]
+				, {outName, outTypes}];
 
 				(*scanner maps next to the fit*)
 				Table[
-					ExportNii[Last[out], recVox, outFile<>"_"<>First[out]<>"scan.nii", CompressNii -> compress, NiiOffset -> recAff];
-					Export[ConvertExtension[outFile<>"_"<>First[out]<>"scan", ".json"], MergeJSON[{recJson, procInfo, recSet}]]
-				, {out, scanOut}];
+					BidsExportNii[outFile<>"_"<>First[scanMap]<>"scan", Last[scanMap], recVox, recAff, MergeJSON[{recJson, procInfo, recSet}]]
+				, {scanMap, scanOut}];
 
 				MakeCheckFile[outFile, Sort@Join[
 					{"Check"->"done", "Outputs" -> Join[outTypes, (First[#]<>"scan")& /@ scanOut], "SetProperties"->set},
@@ -4711,11 +4712,10 @@ BidsProcessDwiPrep[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_
 				(*-----*)AddToLog[outFile, 5];
 				outTypes = {"raw", "den", "reg", "filt", "sig", "snr0", "snr"};
 
-				(
-					ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
-					If[MemberQ[{"reg", "filt"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
-					Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPre}]];
-				) & /@ outTypes;
+				Table[
+					BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPre}]];
+					If[MemberQ[{"reg", "filt"}, outName], ExportBvalvec[{val, grad}, outFile<>"_"<>outName]]
+				, {outName, outTypes}];
 
 				(*export the check file*)
 				MakeCheckFile[outFile<>"_prep", Sort@Join[
@@ -4870,11 +4870,10 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 					outTypes = Join[{"data", "tens", "res", "out", "s0", 
 						"l1", "l2", "l3", "md", "fa", "rd"}, outTypes];
 
-					(
-						ExportNii[ToExpression[con<>#], diffVox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> diffAff];
-						If[MemberQ[{"data"}, #], ExportBvalvec[{val, grad}, outFile <> "_"<>#]];
-						Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
-					) & /@ outTypes;
+					Table[
+						BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPro}]];
+						If[outName === "data", ExportBvalvec[{val, grad}, outFile<>"_"<>outName]]
+					, {outName, outTypes}];
 
 					(*export the check file*)
 					MakeCheckFile[outFile, Sort@Join[
@@ -5033,10 +5032,9 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 						(*-----*)AddToLog["Exporting the calculated data to:", 4];
 						(*-----*)AddToLog[outFile, 5];		
 
-						(
-							ExportNii[ToExpression[con<>#], t2vox, outFile<>"_"<>#<>".nii", CompressNii -> compress, NiiOffset -> t2Aff];
-							Export[ConvertExtension[outFile<>"_"<>#, ".json"], MergeJSON[{json, procInfo, settingPro}]];
-						) & /@ outTypes;
+						Table[
+							BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], t2vox, t2Aff, MergeJSON[{json, procInfo, settingPro}]]
+						, {outName, outTypes}];
 
 						(*export the check file*)
 						MakeCheckFile[outFile, Sort@Join[
@@ -5572,11 +5570,11 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*export the joined data with the merged json*)
 	(*-----*)AddToLog["Exporting the calculated data to:", 4];
 	(*-----*)AddToLog[outFile, 5];
-	(
-		debugBids["Exporting: ", {processAll[[#]], voxF[#]}];
-		ExportNii[moving[[#]], voxF[#], outFile<>"_"<>processAll[[#]]<>".nii", CompressNii -> compress, NiiOffset -> affF[#]];
-		Export[outFile<>"_"<>processAll[[#]]<>".json", MergeJSON[{KeyDrop[json[[#]], "Geometry"], JSONSafe@settings, BidsGeometry[affF[#], moving[[#]]]}]];
-	)&/@ Range[nSet];
+	Table[
+		debugBids["Exporting: ", {processAll[[setNr]], voxF[setNr]}];
+		BidsExportNii[outFile<>"_"<>processAll[[setNr]], moving[[setNr]], voxF[setNr], affF[setNr],
+		MergeJSON[{KeyDrop[json[[setNr]], "Geometry"], JSONSafe@settings, BidsGeometry[affF[setNr], moving[[setNr]]]}]]
+	, {setNr, nSet}];
 
 	(*make the check file*)
 	MakeCheckFile[outFile, Sort@Join[{"Check"->"done", "Inputs"->BidsCheckInputs[inputs]}, Normal@datType]];
@@ -5759,8 +5757,7 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 					PrintTempDirectory -> False, DeleteTempDirectory -> True, TransformMethod -> "Segmentation"];
 
 				(*export the segmentation with a json of its sources and settings*)
-				ExportNii[seg, voxTar, outFile, CompressNii -> compress, NiiOffset -> aff];
-				Export[ConvertExtension[outFile, ".json"], MergeJSON[{procInfo, <|
+				BidsExportNii[outFile, seg, voxTar, aff, MergeJSON[{procInfo, <|
 					"SegmentationMethod" -> met, "SegmentationSource" -> srcFiles,
 					"Registration" -> OptionsToJSON[regOpts], "VoxSize" -> voxMov
 				|>, BidsGeometry[aff, seg]}]];
@@ -5790,8 +5787,7 @@ MuscleBidsSegmentI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[
 						status = "error"
 						,
 						(*export the segmentation with a json of its source, settings and method*)
-						ExportNii[seg, vox, outFile, CompressNii -> compress, NiiOffset -> aff];
-						Export[ConvertExtension[outFile, ".json"], MergeJSON[{SourceJSON[segFile], procInfo, <|
+						BidsExportNii[outFile, seg, vox, aff, MergeJSON[{SourceJSON[segFile], procInfo, <|
 							"SegmentationMethod" -> met, "SegmentationSource" -> FileNameTake[ConvertExtension[segFile, ".nii"]]
 						|>, info}]];
 					];
@@ -6006,10 +6002,9 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 				(*-----*)AddToLog[{"Exporting the whole volume tractography"}, 4];
 				context = Context[context];
 				tensH = Transpose@tensH;
-				(
-					ExportNii[ToExpression[context<>#], vox, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> tensAff];
-					Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]]
-				)& /@ {"con", "amp", "tensH"};
+				Table[
+					BidsExportNii[outFile<>"_"<>outName, ToExpression[context<>outName], vox, tensAff, MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]]
+				, {outName, {"con", "amp", "tensH"}}];
 				ExportTracts[outFile<>"_har.trk", tracts, vox, dim, seeds];
 				Export[outFile<>"_har.json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]];
 			];
@@ -6078,10 +6073,9 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 			(*-----*)AddToLog[{"Exporting the results and maps"}, 4];
 			(*export stuff*)
 			context = Context[context];
-			(
-				ExportNii[ToExpression[context<>#], voxSeg, outFile<>"_"<>#<>".nii.gz", CompressNii -> compress, NiiOffset -> segAff];
-				Export[outFile<>"_"<>#<>".json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]]
-			)& /@ {"dens", "leng", "ang", "seed","curv"};
+			Table[
+				BidsExportNii[outFile<>"_"<>outName, ToExpression[context<>outName], voxSeg, segAff, MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]]
+			, {outName, {"dens", "leng", "ang", "seed", "curv"}}];
 			ExportTracts[outFile<>"_seg.trk", tracts, voxSeg, dims, seeds];
 			Export[outFile<>"_seg.json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]];
 
