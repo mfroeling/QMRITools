@@ -416,7 +416,7 @@ BidsSeriesFiles[fol_, name_] := Block[{files, json, pos, ser},
 	files = FileNames["*" <> StringReplace[name, " " -> "_"] <> "*.json", fol];
 	json = ImportJSON /@ files;
 	pos = GetJSONPosition[json, {{"ProtocolName", name}}];
-	ser = Lookup[json[[pos]], "SeriesNumber", 0];
+	ser = Lookup[#, "SeriesNumber", 0]& /@ json[[pos]];
 	(*the files grouped per series, sorted by series number*)
 	Values@KeySort@GroupBy[Transpose[{ser, files[[pos]]}], First -> Last]
 ]
@@ -3592,7 +3592,11 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 		,
 		"Dixon-A",
 		(*scanner maps and source echoes of any vendor, each file of the protocol gets its role from the ImageType*)
-		posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}];
+		(*the protocol, also as Philips separate series named s.water, s.fat, ... before the protocol name*)
+		posIn = Union[
+			GetJSONPosition[json, {{"ProtocolName", nameIn}}],
+			GetJSONPosition[<|#, "ProtocolName" -> StringDelete[Lookup[#, "ProtocolName", ""], StartOfString ~~ "s." ~~ Except[" "].. ~~ " "]|>& /@ json, {{"ProtocolName", nameIn}}]
+		];
 		roles = DixonImageRole /@ json[[posIn]];
 		found = Select[Join[dixonMapRoles, dixonSourceRoles], MemberQ[roles, #]&];
 		debugBids[{"Dixon-A roles: ", roles}];

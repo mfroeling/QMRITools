@@ -321,6 +321,10 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
 | anat / other | – | "Unknown datatype for conversion" | – |
 
 - **Dixon-A advice**: other Dixon methods log "Dixon-A is advised" on consistent dcm2niix data; they are legacy.
+- **Dixon-A protocol match**: exact (WIP stripped) **or** with a Philips separate-series prefix `s.<image>` plus space removed
+  (`s.water TSE Dixon`, `s.water+fat TSE Dixon` match label `TSE Dixon`); roles still come from ImageType. Only
+  Dixon-A; `CheckConfigLabels` and repeated-label stacks stay exact. Site prefixes like `trial` are not stripped:
+  use a per-subject config.
 - **Consistent dcm2niix** (`BidsDcmConsistentQ`, constants `bidsDcmOwn` = 20260915, `bidsDcmConsistent` = 20261029):
   the json `ConversionSoftwareVersion` build date is the own build or ≥ 20261029 (missing/unparsable = 0 = older).
   These write the same per-echo layout for every Philips release, so the R12 switch is not needed. Consistent mese
