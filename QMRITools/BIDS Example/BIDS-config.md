@@ -1395,9 +1395,12 @@ one button per step. Each button scans the study again, so the report is current
 
 **When:** when you want to run steps with the settings of your `config.json` and look at the checks in the same place.
 
-**What you see:** three tabs.
+**What you see:** four tabs. The **Run**, **Config** and **Check** tabs show the selection in one line at the top.
 
-- **Run**: choose the subjects (**All subjects**, or untick it and pick subjects as in `SelectSubjects`). The steps are
+- **Subjects**: tick the subjects in the list, as in `SelectSubjects`. The list is leading: **All subjects** is ticked
+  when every subject in the list is ticked, and goes out when you untick one. Ticking **All subjects** ticks the whole
+  list, unticking it clears the list.
+- **Run**: the steps are
   a table with a row per step: a checkbox to run it, the step name, the columns **Version check** (`VersionCheck`) and
   **Date check** (`BidsDateCheck`), and **Other options**: **Delete after conversion** (`DeleteAfterConversion`) for
   Convert, **Method** (`BidsTractographyMethod`) for Tractography and **Images** (`BidsOutputImages`) for Analysis. The

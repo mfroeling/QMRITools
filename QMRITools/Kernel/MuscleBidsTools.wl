@@ -104,7 +104,7 @@ MuscleBidsGUI::usage =
 "MuscleBidsGUI[dir] shows a GUI to run the Muscle Bids processing steps for the config file in dir, with the options of each step and the subjects to process.
 The ticked steps run one after the other in pipeline order, after a confirm dialog. A crash, a failed step or Stop ends the queue.
 Each step runs in a separate kernel, nothing is printed in the notebook and the progress is shown from the log files.
-The tabs Config and Check show MuscleBidsConfig and MuscleBidsCheck."
+The first tab Subjects selects the subjects, the tabs Config and Check show MuscleBidsConfig and MuscleBidsCheck."
 
 
 GetConfig::usage =
@@ -1134,7 +1134,7 @@ SelectSubjects[dir_?StringQ] := DynamicModule[{sel = {}}, SelectSubjects[dir, Dy
 
 SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list, subFrom, subTo},
 	(*subject folders of the dicom folder*)
-	list = Sort[FileBaseName/@ Select[FileNames["*", BidsFolder[dir, "dicomData"]], DirectoryQ]];
+	list = BidsDicomSubjects[dir];
 	(*first and last subject of the range*)
 	subFrom = First[list, ""];
 	subTo = Last[list, ""];
@@ -1145,15 +1145,22 @@ SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list, subFrom, sub
 			Button["Select All", sel = list],
 			Button["Deselect All", sel = {}],
 			Button["Copy selected list to clipboard", CopyToClipboard[sel]]
-		}],
+		}, "  "],
 		Row[{
 			"From ", PopupMenu[Dynamic[subFrom], list],
-			" to ", PopupMenu[Dynamic[subTo], list], " ",
-			(*add the subjects between from and to, in either order*)
-			Button["Select range", If[list =!= {}, sel = Union[sel, Take[list, MinMax[Flatten[Position[list, subFrom | subTo]]]]]]]
+			" to ", PopupMenu[Dynamic[subTo], list], "  ",
+			(*select only the subjects between from and to, in either order*)
+			Button["Select range", If[list =!= {}, sel = Take[list, MinMax[Flatten[Position[list, subFrom | subTo]]]]]]
 		}]
-	}]
+	}, Spacings -> 1.5]
 ]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsDicomSubjects*)
+
+
+BidsDicomSubjects[dir_] := Sort[FileBaseName/@ Select[FileNames["*", BidsFolder[dir, "dicomData"]], DirectoryQ]]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -2606,7 +2613,7 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	},
 	DynamicModule[{
 		link, t0, tick, state, step, root, now, total, touched, tail, msgs, runSubs,
-		allSubs, selSubs, subsNow, subjects, opt, ctrl, run, poll,
+		subList, allSubs, selSubs, subsNow, subjects, subsLine, opt, ctrl, run, poll,
 		qTick, qRows, qHist, qNext, qStart, qStop, qLine, qMsgs, qSubs, qOpt, loaded
 	},
 
@@ -2625,18 +2632,22 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	touched = 0;
 	tail = {};
 	msgs = {};
-	allSubs = True;
-	selSubs = {};
-	subsNow = If[allSubs, All, selSubs]&;
+	(*the ticked list is leading, all ticked means All*)
+	subList = BidsDicomSubjects[dir];
+	selSubs = subList;
+	allSubs = (Sort[selSubs] === subList)&;
+	subsNow = If[allSubs[], All, selSubs]&;
 	qSubs = All;
 	qOpt = <||>;
 
-	(*subject selection, shared by the Run, Config and Check tabs*)
+	(*subject selection in its own tab, the other tabs show one summary line*)
 	subjects = Column[{
 		Style["Subjects", Bold],
-		Row[{Checkbox[Dynamic[allSubs]], " All subjects"}],
-		Dynamic[If[allSubs, "", SelectSubjects[dir, Dynamic[selSubs]]]]
-	}];
+		(*ticks or clears the whole list and follows it*)
+		Row[{Checkbox[Dynamic[allSubs[], (selSubs = If[#, subList, {}])&]], " All subjects"}],
+		SelectSubjects[dir, Dynamic[selSubs]]
+	}, Spacings -> 1.5];
+	subsLine = Dynamic[Style["Subjects: "<>If[allSubs[], "all", ToString[Length[selSubs]]<>" selected"], Bold]];
 
 	(*option values per step start at the defaults of the step*)
 	opt = Association[Flatten[Function[row, ({SymbolName[row[[1]]], #} -> (# /. Options[row[[1]]]))& /@ row[[3]]] /@ steps, 1]];
@@ -2679,7 +2690,7 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			Null,
 		!MemberQ[Values[qTick], True],
 			now = "Tick the steps to run",
-		!allSubs && selSubs === {},
+		!allSubs[] && selSubs === {},
 			now = "Select subjects or tick All subjects",
 		True,
 			qNext = Select[steps, qTick[SymbolName[#[[1]]]]&];
@@ -2751,8 +2762,9 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 		}, Spacings -> 1],
 	Column[{
 		TabView[{
+			"Subjects" -> subjects,
 			"Run" -> Column[{
-				subjects,
+				subsLine,
 				Style["Steps", Bold],
 				(*a row per step, the header checkbox ticks all steps, the ticked steps always run in pipeline order*)
 				Grid[Join[
@@ -2796,8 +2808,8 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 				OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[], "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}]
 			}, Spacings -> 1],
 			(*lazy views, Reload scans the subjects selected at that moment*)
-			"Config" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1],
-			"Check" -> Column[{subjects, Block[{$BidsLazy = True}, MuscleBidsCheck[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1]
+			"Config" -> Column[{subsLine, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1],
+			"Check" -> Column[{subsLine, Block[{$BidsLazy = True}, MuscleBidsCheck[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1]
 		}, ControlPlacement -> Top],
 		(*poll the running step, only while a link is open*)
 		Dynamic[If[link =!= None, Refresh[poll[]; "", UpdateInterval -> 2, TrackedSymbols :> {}], ""], TrackedSymbols :> {link}, SynchronousUpdating -> False]

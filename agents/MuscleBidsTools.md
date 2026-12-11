@@ -32,7 +32,7 @@ MuscleBidsAnalysis[dir, ..., BidsOutputImages -> "None"]            (* 7 xlsx + 
 ```
 
 Every step is **idempotent** via `*_check.json` files (§7); the user reruns the chain as subjects arrive.
-`MuscleBidsGUI[dir]` wraps it (tabs Run / Config / Check, steps in a child kernel, §8). `scripts/MuscleBids.wls` is
+`MuscleBidsGUI[dir]` wraps it (tabs Subjects / Run / Config / Check, steps in a child kernel, §8). `scripts/MuscleBids.wls` is
 the command-line version (§8).
 
 Example configs in [`QMRITools/BIDS Example/`](../QMRITools/BIDS%20Example/):
