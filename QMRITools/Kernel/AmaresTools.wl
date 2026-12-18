@@ -34,7 +34,7 @@ The matrix has one row per metabolite and one column per fit property. For \"amp
 0 (same): all metabolites with 0 share one common parameter.
 1, 2, ... (group-01, group-02, ...): all metabolites with the same number share one parameter, different numbers are different parameters.
 \"B1\" is True or False and switches the B1 (Ernst-angle) amplitude correction on or off for that metabolite.
-\"init\" is True or False and selects the metabolites that are summed to the base spectrum used by AmaresInitialValues for the initial shift and linewidth calibration.
+\"init\" is True or False and selects the metabolites that are summed to the base spectrum used by AmaresInitialValues for the initial shift and linewidth calibration. If none are selected all metabolites are used.
 
 EditAmaresMatrix[matrix, names] will do the same but will only do it for the values in the list names. If values are not in matrix
 they will be added, if values are names but not in matrix they will be removed from matrix."
@@ -52,42 +52,46 @@ AmaresBasis::usage =
 The settings are defined as {nSamp, bw, field, nuc, te, f0} and the metabolites are a member of
 \"PE\", \"PC\", \"Piin\", \"Piex\", \"GPE\", \"GPC\", \"PTDC\", \"PCr\", \"ATP\", \"NAD\" and \"UDPG\".
 When \"ATP\" is defined in split the 3 ATP peaks will be separate spectra to fit. 
+When using B1 correction \"ATP\" should be split, else the 3 peaks get one average correction and B1 can not be estimated from their ratio.
 The output is {basisFunc, {time, ppm, gyro}} where basisFunc is an Association."
 
 AmaresInitialValues::usage = 
 "AmaresInitialValues[fid, time, {gyro, dw}, basis, matrix] makes a guess for the initial fit values to initialize AmaresFitFidI.
-The time, basis and gyro can be obtained from AmaresBasis and the matrix can be obtained form EditMaresMatrix.
+The time, basis and gyro can be obtained from AmaresBasis and the matrix can be obtained from EditAmaresMatrix.
 AmaresInitialValues[fid, time, {gyro, dw}, basis, matrix, plot] also exports the calibration plots if plot is set to True."
 
 AmaresFitFidI::usage = 
-"AmaresFitFidI[fid, time, gyro, basis, matrix, cons] fits the fid with using the basis spectra.
+"AmaresFitFidI[fid, time, gyro, basis, matrix, cons] fits the fid with using the basis spectra. The initial values are calculated with AmaresInitialValues.
 AmaresFitFidI[fid, time, gyro, basis, matrix, {cons, init}] fits the fid using initial values init which can be obtained from a 
 previous fit or from AmaresInitialValues.
 AmaresFitFidI[fid, time, gyro, basis, matrix, b1pars, cons] the b1pars are needed if in the matrix B1 correction is set True.
-The b1pars are defined as {tau, fa, TR}  with tau and TR in ms and fa in degrees.
+The b1pars are defined as {tau, fa, TR} or {tau, fa, TR, f0} with tau and TR in ms, fa in degrees and f0 the transmitter position in ppm as used in AmaresBasis (default 0).
 AmaresFitFidI[fid, time, gyro, basis, matrix, b1pars, {cons, init}] fits using initial values using b1pars for B1 correction.
 
-The time, basis and gyro can be obtained from AmaresBasis and the matrix can be obtained form EditMaresMatrix.
+The time, basis and gyro can be obtained from AmaresBasis and the matrix can be obtained from EditAmaresMatrix.
 The cons have to be defined for {\"amp\", \"sigma\", \"gamma\", \"shift\", \"phase\", \"B1\"} as {min, max} for each.
+The \"amp\" limits apply to the data scaled to a maximum of 1, so {0, 2} allows amplitudes up to 2 times the maximum of the fid.
 Output is the {fitted parameters, the SE, the SE in %, the standard deviation of the residuals.}."
 
 ShowParameterMatrix::usage = 
 "ShowParameterMatrix[fit, metabolites] shows the fitted or initial fit parameter matrix from AmaresFitFidI and AmaresInitialValues using met as labels.
-ShowParameterMatrix[fit, true, metabolites] shows the relative difference between the true and fitted parameters."
+ShowParameterMatrix[fit, true, metabolites] shows the relative difference between the true and fitted parameters.
+The amplitudes are shown as percentage of \"ATP-\[Gamma]\", or of the largest amplitude if \"ATP-\[Gamma]\" is not in metabolites."
 
 AmaresSignalCalc::usage = 
 "AmaresSignalCalc[basis, matrix, time, pars, gyro] generates a fid from the basis functions according to matrix and pars.
 AmaresSignalCalc[basis, matrix, time, pars, b1Pars, gyro] also generates a fid but also using the B1 effect if set True in matrix.
-The values of b1Pars are {tau, fa, TR}  with tau and TR in ms and fa in degrees."
+The values of b1Pars are {tau, fa, TR} or {tau, fa, TR, f0} with tau and TR in ms, fa in degrees and f0 the transmitter position in ppm as used in AmaresBasis (default 0)."
 
 AmaresSignalJacobianCalc::usage = 
 "AmaresSignalJacobianCalc[basis, matrix, time, pars, gyro] generates a fid and the Jacobian from the basis functions according to matrix and pars.
 AmaresSignalJacobianCalc[basis, matrix, time, pars, b1Pars, gyro] also generates a fid but also using the B1 effect if set True in matrix.
-The values of b1Pars are {tau, fa, TR}  with tau and TR in ms and fa in degrees."
+The values of b1Pars are {tau, fa, TR} or {tau, fa, TR, f0} with tau and TR in ms, fa in degrees and f0 the transmitter position in ppm as used in AmaresBasis (default 0)."
 
 
 $AmaresB1Regularization::usage = 
-"$AmaresB1Regularization is de regularization factor used for b1 regularization during Amares fitting."
+"$AmaresB1Regularization is the regularization of B1 towards 1 during Amares fitting. It is 1 / sd^2 with sd the expected spread of B1 around 1, e.g. 4 for sd = 0.5, and is scaled with the noise variance of the data.
+Use 0 for no regularization."
 
 $AmaresT1Values::usage = 
 "$AmaresT1Values is an association that holds the T1 values of the metabolites used in Amares fitting."
@@ -109,6 +113,9 @@ the Ernst-angle amplitude correction even if the fitting matrix has \"B1\"->Fals
 (*Error Messages*)
 
 
+AmaresFitFidI::atp = "B1 correction is used but \"ATP\" is not split, the B1 correction of ATP is an average over the 3 peaks and B1 is not reliable. Split \"ATP\" in AmaresBasis."
+
+
 (* ::Section:: *)
 (*Functions*)
 
@@ -118,11 +125,11 @@ Begin["`Private`"]
 
 $AmaresT1Values = <|
 	"PE" -> 3900, "PC" -> 2300, "Piin" -> 4300, "Piex" -> 2300, "GPE" -> 4400, "GPC" -> 3900, "PTDC" -> 1000, 
-	"PCr" -> 3800, "ATP-\[Gamma]" -> 560, "ATP-\[Alpha]" -> 570, "ATP-\[Beta]" -> 560, "NAD" -> 2000, "UDPG" -> 3300
+	"PCr" -> 3800, "ATP" -> 560, "ATP-\[Gamma]" -> 560, "ATP-\[Alpha]" -> 570, "ATP-\[Beta]" -> 560, "NAD" -> 2000, "UDPG" -> 3300
 |>;
 
 
-$AmaresB1Regularization = 0.005;
+$AmaresB1Regularization = 1;
 
 
 $AmaresMatrixDefaults = <|"amp" -> -1, "sigma" -> 0, "gamma" -> -1, "shift" -> -1, "phase" -> 0, "B1" -> False, "init" -> False|>;
@@ -138,19 +145,26 @@ VectorToComplex = {1, I} . Partition[#, Length[#]/2] &;
 (*ShowParameterMatrix*)
 
 
-ShowParameterMatrix[fit_, mets_] := Block[{fitI=fit},
-	fitI[[1]] = Round[100 fitI[[1]] / fitI[[1, 8]], .1];
+SyntaxInformation[ShowParameterMatrix] = {"ArgumentsPattern" -> {_, _, _.}};
+
+ShowParameterMatrix[fit_, mets_] := Block[{fitI = fit, met},
+	met = GetReferenceMet[fit, mets];
+	fitI[[1]] = Round[100 fit[[1]] / fit[[1, met]], .1];
 	ShowMat[fitI, mets]
 ]
 
 
-ShowParameterMatrix[fit_, ref_, mets_] := Block[{fitI, refI},
-	fitI= fit; refI = ref;
-	fitI[[1]] = Round[100 fit[[1]] / fit[[1, 8]], .1];
-	refI[[1]] = Round[100 ref[[1]] / ref[[1, 8]], .1];
+ShowParameterMatrix[fit_, ref_, mets_] := Block[{fitI = fit, refI = ref, met},
+	met = GetReferenceMet[ref, mets];
+	fitI[[1]] = Round[100 fit[[1]] / fit[[1, met]], .1];
+	refI[[1]] = Round[100 ref[[1]] / ref[[1, met]], .1];
 	fitI = fitI - refI;
 	ShowMat[fitI, mets]
 ]
+
+
+(*gamma ATP is the reference, if not present use the largest amplitude*)
+GetReferenceMet[fit_, mets_] := First@FirstPosition[mets, "ATP-\[Gamma]", Ordering[fit[[1]], -1]]
 
 
 ShowMat[fitI_, mets_]:=MatrixForm[
@@ -162,6 +176,8 @@ ShowMat[fitI_, mets_]:=MatrixForm[
 (* ::Subsection::Closed:: *)
 (*AmaresBasis*)
 
+
+SyntaxInformation[AmaresBasis] = {"ArgumentsPattern" -> {_, _}};
 
 AmaresBasis[settings_, metabolites_?VectorQ] := AmaresBasis[settings, {metabolites, {}}]
 
@@ -193,6 +209,8 @@ AmaresBasis[settings_, {metabolites_?ListQ, split_?ListQ}] := Block[{
 (*ToFullAmaresMatrix*)
 
 
+SyntaxInformation[ToFullAmaresMatrix] = {"ArgumentsPattern" -> {_, _.}};
+
 ToFullAmaresMatrix[names_List] := Association[# -> $AmaresMatrixDefaults & /@ names];
 
 ToFullAmaresMatrix[matrix_Association] := Association[# -> Join[$AmaresMatrixDefaults, matrix[#]] & /@ Keys[matrix]];
@@ -204,6 +222,8 @@ ToFullAmaresMatrix[matrix_Association, names_List] := Association[# -> Join[$Ama
 (*FromFullAmaresMatrix*)
 
 
+SyntaxInformation[FromFullAmaresMatrix] = {"ArgumentsPattern" -> {_}};
+
 FromFullAmaresMatrix[matrix_Association] := Select[
 	Association[# -> Association[
 		KeyValueMap[Function[{k, v}, If[v === $AmaresMatrixDefaults[k], Nothing, k -> v]], matrix[#]]
@@ -214,6 +234,8 @@ FromFullAmaresMatrix[matrix_Association] := Select[
 (* ::Subsubsection::Closed:: *)
 (*EditAmaresMatrix*)
 
+
+SyntaxInformation[EditAmaresMatrix] = {"ArgumentsPattern" -> {_, _.}};
 
 EditAmaresMatrix[names_List] := EditAmaresMatrix[<||>, names];
 
@@ -245,6 +267,9 @@ EditAmaresMatrix[matrix_Association, names_List] := Block[{start, return, list, 
 			}]
 		}]
 	]];
+	(*closing the window is the same as cancel*)
+	If[return === $Canceled, return = cellStart];
+
 	Association[Thread[names -> (Association[Thread[fitPar -> #]] & /@ return)]]
 ]
 
@@ -299,7 +324,7 @@ ResolveGroupIds[codes_List] := Module[{result, nextId, pos},
 (*MakeParVec*)
 
 
-MakeParVec[groupsId_] := Flatten[Table[Unique[#[[1]]], {#[[2]]}] & /@ Thread[
+MakeParVec[groupsId_] := Flatten[Table[Unique[#[[1]], Temporary], {#[[2]]}] & /@ Thread[
 	{Most[Keys[$AmaresMatrixDefaults]][[;; Length@groupsId]], Max /@ groupsId}]]
 
 
@@ -340,13 +365,21 @@ ParMatToVec[mat_, groupsId_] := Block[{np, pp},
 
 MakeT1Model[matrix_Association]:=MakeT1Model[Keys[matrix], matrix]
 
-MakeT1Model[basis_Association, matrix_]:= MakeT1Model[Keys[basis], matrix]
+MakeT1Model[basis_Association, matrix_, f0_:0]:= MakeT1Model[Keys[basis], matrix, f0]
 
-MakeT1Model[names_List, matrix_]:={
-	GetSpinResonance /@ names,
+MakeT1Model[names_List, matrix_, f0_:0]:={
+	(*resonance relative to the transmitter*)
+	(GetSpinResonance /@ names) - f0,
 	$AmaresT1Values /@ names,
 	Boole[matrix[#, "B1"] & /@ names]
 };
+
+
+(* ::Subsubsection::Closed:: *)
+(*SplitB1Par*)
+
+
+SplitB1Par[{tau_, fa_, tr_, f0_:0}] := {{tau, fa, tr}, f0}
 
 
 (* ::Subsubsection::Closed:: *)
@@ -367,11 +400,13 @@ GetSpinResonance[nn_?StringQ] := Block[{res, tags},
 (*AmaresInitialValues*)
 
 
+SyntaxInformation[AmaresInitialValues] = {"ArgumentsPattern" -> {_, _, {_, _}, _, _, _.}};
+
 AmaresInitialValues[dat_, time_, {gyro_, dw_}, basis_, matrix_] := AmaresInitialValues[dat, time, {gyro, dw}, basis, matrix, False]
 
 AmaresInitialValues[dat_, time_, {gyro_, dw_}, basis_, matrix_, pl_] := Block[{
 		sc, datf, model, rf, a, p, e, g, am, gm, sm, eps, ph, epi, ami, gmi,
-		fids, base, sig, corr, ppm, wght, fit, obj,
+		fids, sel, base, sig, corr, ppm, wght, fit, obj,
 		decay, amp, opts, pEps, pGam, pPh, pAmp, init
 	},
 	
@@ -387,7 +422,9 @@ AmaresInitialValues[dat_, time_, {gyro_, dw_}, basis_, matrix_, pl_] := Block[{
 
 	(*get basis functions and base for calibration*)
 	fids = Values[basis];
-	base = Total[Pick[fids, Table[matrix[name, "init"], {name, Keys[basis]}]]];
+	(*use all metabolites if none are selected for init*)
+	sel = Table[matrix[name, "init"], {name, Keys[basis]}];
+	base = Total[If[Or @@ sel, Pick[fids, sel], fids]];
 
 	(*Step 1. find initial shift using autocorrelation*)
 	corr = ListCorrelate[rf[base], rf[datf], Round[Length[base]/2], 0];
@@ -408,9 +445,9 @@ AmaresInitialValues[dat_, time_, {gyro_, dw_}, basis_, matrix_, pl_] := Block[{
 
 	(*Step 4. find the phase and fine-tune the shift, lw*)
 	obj[a_?VectorQ, p_?NumericQ, e_?NumericQ, g_?NumericQ, s_?NumericQ] := Total[Abs[datf - Total[fids model[a, p, e, g, s]]]^2];
-	fit = Last[Quiet@FindMinimum[{obj[am, p, epi, gmi, gmi], 
+	fit = Last[Quiet@FindMinimum[{obj[am, p, e, g, g], 
 			-2 Pi < p < 2 Pi, Max[{1, gmi - 5}] <= g <= gmi + 5, epi - 0.2 < e < epi + 0.2}, 
-		{{p, 0}, {e, epi}, {g, gmi}}], MaxIterations -> 50];
+		{{p, 0}, {e, epi}, {g, gmi}}, MaxIterations -> 50]];
 	{ph, eps, gm, sm} = {p, e, g, g} /. fit;
 
 	(*Step 5. fine-tune the amplitudes*)
@@ -462,18 +499,21 @@ Options[AmaresFitFidI] = {
 };
 
 
+SyntaxInformation[AmaresFitFidI] = {"ArgumentsPattern" -> {_, _, _, _, _, _, _., OptionsPattern[]}};
+
 AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, cons_?MatrixQ, opts:OptionsPattern[]] := AmaresFitFidI[
-		dat, time, gyro, basis, matrix, {1, 1, 1}, {cons, 1}, opts]
+		dat, time, gyro, basis, matrix, {1, 1, 1}, cons, opts]
 
 AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, {cons_?MatrixQ, init_}, opts:OptionsPattern[]] := AmaresFitFidI[
 		dat, time, gyro, basis, matrix, {1, 1, 1}, {cons, init}, opts]
 
 AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, cons_?MatrixQ, opts:OptionsPattern[]] := AmaresFitFidI[
-		dat, time, gyro, basis, matrix, b1Par, {cons, 1}, opts]
+		dat, time, gyro, basis, matrix, b1Par,
+		{cons, AmaresInitialValues[dat, time, {gyro, time[[2]] - time[[1]]}, basis, matrix]}, opts]
 
 AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?MatrixQ, init_}, opts:OptionsPattern[]] := Block[{
 		fids, names, nb, sc, datF, groups, parsV, parsM, con, int, parsFit,
-		jacobian, residual, sigma, cov, se, t1Model, b1Val
+		jacobian, hessian, residual, sigma, cov, se, t1Model, b1Val, b1, f0, reg
 	},
 
 	(*define fit parameters and constrains*)
@@ -482,10 +522,13 @@ AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?M
 	nb = Length@fids;
 
 	(*make the t1model for b1 correction, if B1 is False wil be 1,0,.. and then tau tr and fa does not matter*)
-	t1Model = MakeT1Model[names, matrix];
+	{b1, f0} = SplitB1Par[b1Par];
+	t1Model = MakeT1Model[names, matrix, f0];
 	(*Use given b1 and excitation profile even if b1 fitting is off by matrix*)
 	b1Val = N[If[Length[init]==6, init[[6, 1]], 1.]];
 	If[OptionValue[AmaresUseB1], t1Model[[3]] = 0.t1Model[[3]] + 1];
+	(*the b1 correction needs the separate ATP peaks*)
+	If[MemberQ[names, "ATP"] && Max[t1Model[[3]]] > 0, Message[AmaresFitFidI::atp]];
 
 	(*determine data scaling for normalized data range*)
 	sc = 1. / Max[Abs@dat]; (*force all amplitudes between 0 and 1*)
@@ -496,9 +539,17 @@ AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?M
 	parsV = MakeParVec[groups];
 	parsM = ParVecToMat[parsV, groups, b1Val];(*always 6 inc B1*)
 
-	(*create the initial fit values vector with scaled amplitudes*)
+	(*scale the amplitudes of the initial values*)
 	int = init;
 	int[[1]] = sc int[[1]];
+
+	(*noise variance of the initial values, with or without b1*)
+	residual = Min[ResidualFunc[datF, fids, time, gyro, int, b1, #] & /@ {t1Model, {1, 1, 0} t1Model}];
+	sigma = residual / (Length[datF] - Length@parsV);
+	(*scale the b1 regularization with the noise*)
+	reg = $AmaresB1Regularization sigma;
+
+	(*create the initial fit values vector*)
 	int = Thread[{parsV, ParMatToVec[int, groups]}];
 
 	(*create the fit constraints*)
@@ -507,17 +558,19 @@ AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?M
 
 	(*perform the minimization*)
 	parsFit = parsV /. Last[Quiet@FindMinimum[
-		{ObjectiveFunc[datF, fids, time, gyro, parsM, b1Par, t1Model], con}, int,
-		Gradient -> GradientFunc[datF, fids, time, gyro, parsM, b1Par, t1Model, groups]],
-		MaxIterations -> 100];
+		{ObjectiveFunc[datF, fids, time, gyro, parsM, b1, t1Model, reg], con}, int,
+		Gradient -> GradientFunc[datF, fids, time, gyro, parsM, b1, t1Model, groups, reg],
+		MaxIterations -> 100]];
 	parsFit = ParVecToMat[parsFit, groups, b1Val];(*always 6 inc B1*)
 	parsFit[[-2]] = Wrap[parsFit[[-2]]]; (*wrap the phase to [-Pi, PI]*)
 
-	(*calculate the SE and noise sigma (CRLB)*)
-	residual = ResidualFunc[datF, fids, time, gyro, parsFit, b1Par, t1Model];
+	(*calculate the SE and noise sigma (CRLB), including the b1 regularization*)
+	residual = ResidualFunc[datF, fids, time, gyro, parsFit, b1, t1Model];
 	sigma = residual / (Length[datF] - Length@parsV);
-	jacobian = JacobianFunc[datF, fids, time, gyro, parsFit, b1Par, t1Model, groups];
-	cov = sigma PseudoInverse[jacobian . Transpose[jacobian]];
+	jacobian = JacobianFunc[datF, fids, time, gyro, parsFit, b1, t1Model, groups];
+	hessian = jacobian . Transpose[jacobian];
+	If[Length[groups] == 6, hessian[[-1, -1]] += reg];
+	cov = sigma PseudoInverse[hessian];
 	se = ParVecToMat[Sqrt[Diagonal[cov]], groups, 0.];
 
 	(*give the fit output with correct scaling*)
@@ -525,9 +578,9 @@ AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?M
 	se[[1]] = se[[1]] / sc;
 	{
 		parsFit, 
-		Round[se, .001], 
+		se, 
 		Round[100 se / ReplacePart[Abs[parsFit], -2 -> 2 Pi], .1], 
-		Round[Sqrt[sigma] / sc, .1]
+		Sqrt[sigma] / sc
 	}
 ]
 
@@ -536,12 +589,15 @@ AmaresFitFidI[dat_, time_, gyro_, basis_, matrix_?AssociationQ, b1Par_, {cons_?M
 (*AmaresSignalCalc*)
 
 
+SyntaxInformation[AmaresSignalCalc] = {"ArgumentsPattern" -> {_, _, _, _, _, _.}};
+
 AmaresSignalCalc[basis_, matrix_, time_, pars_, gyro_?NumberQ]:=VectorToComplex[
 	SignalCalcC[Values[basis], time, gyro, pars, {1., 1. ,1.}, MakeT1Model[basis, matrix]]
 ]
 
-AmaresSignalCalc[basis_, matrix_, time_, pars_, b1Par_?VectorQ, gyro_?NumberQ]:=VectorToComplex[
-	SignalCalcC[Values[basis], time, gyro, pars, b1Par, MakeT1Model[basis, matrix]]
+AmaresSignalCalc[basis_, matrix_, time_, pars_, b1Par_?VectorQ, gyro_?NumberQ]:=Block[{b1, f0},
+	{b1, f0} = SplitB1Par[b1Par];
+	VectorToComplex[SignalCalcC[Values[basis], time, gyro, pars, b1, MakeT1Model[basis, matrix, f0]]]
 ]
 
 
@@ -576,7 +632,7 @@ SignalCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real},
 	sinT = decay Sin[theta];
 
 	(*The ernst angle b1 model*)
-	epTau = (epR - ep) gyro Pi tau;
+	epTau = (epR + ep) gyro Pi tau;
 	trt1 = Exp[-tr / t1];
 	fab1 = fa b1;
 	fSyncE = fab1 Sinc[epTau];
@@ -601,11 +657,15 @@ SignalCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real},
 (*AmaresSignalJacobianCalc*)
 
 
+SyntaxInformation[AmaresSignalJacobianCalc] = {"ArgumentsPattern" -> {_, _, _, _, _, _.}};
+
 AmaresSignalJacobianCalc[basis_, matrix_, time_, pars_, gyro_?NumberQ]:= SignalJacCalcC[
 	Values[basis], time, gyro, pars, {1., 1. ,1.}, MakeT1Model[basis, matrix]]
 
-AmaresSignalJacobianCalc[basis_, matrix_, time_, pars_, b1Par_?VectorQ, gyro_?NumberQ]:= SignalJacCalcC[
-	Values[basis], time, gyro, pars, b1Par, MakeT1Model[basis, matrix]]
+AmaresSignalJacobianCalc[basis_, matrix_, time_, pars_, b1Par_?VectorQ, gyro_?NumberQ]:= Block[{b1, f0},
+	{b1, f0} = SplitB1Par[b1Par];
+	SignalJacCalcC[Values[basis], time, gyro, pars, b1, MakeT1Model[basis, matrix, f0]]
+]
 
 
 SignalJacCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real, 0}, 
@@ -640,7 +700,7 @@ SignalJacCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real, 0},
 	sinT = decay Sin[theta];
 	
 	(*The ernst angle b1 model*)
-	epTau = (epR - ep) gyro Pi tau;
+	epTau = (epR + ep) gyro Pi tau;
 	trt1 = Exp[-tr / t1];
 	fab1 = fa b1;
 	fSyncE = fab1 Sinc[epTau];
@@ -660,9 +720,9 @@ SignalJacCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real, 0},
 
 	(*start derivatives for jacobian*)
 	(*derivatives of the b1 dependency to ep and b1*)
-	ep2 = (ep - epR)^2 + 10^-50;
+	ep2 = (epR + ep)^2 + 10^-50;
 	dsLocDep = (fab1 (-1 + trt1) (trt1 - Cos[fSyncE]) (
-			(ep - epR) gyro Pi tau Cos[epTau] + Sin[epTau])
+			(epR + ep) gyro Pi tau Cos[epTau] - Sin[epTau])
 				) / (ep2 gyro Pi tau (-1 + trt1 Cos[fSyncE])^2);
 	b1Dep = as b1Mask (dsLocDep / s0);
 	dsLocDb1 = (fa (-1 + trt1) (trt1 - Cos[fSyncE]) Sinc[epTau]
@@ -705,8 +765,8 @@ SignalJacCalcC = Compile[{{bs, _Complex, 2}, {t, _Real, 1}, {gyro, _Real, 0},
 (*ObjectiveFunc*)
 
 
-ObjectiveFunc[data_, fids_, time_, gyro_, pars_?(MatrixQ[#, NumericQ]&), b1par_, b1Model_] := 
-	ResidualFunc[data, fids, time, gyro, pars, b1par, b1Model] + $AmaresB1Regularization (pars[[-1, 1]] - 1.)^2
+ObjectiveFunc[data_, fids_, time_, gyro_, pars_?(MatrixQ[#, NumericQ]&), b1par_, b1Model_, reg_] := 
+	ResidualFunc[data, fids, time, gyro, pars, b1par, b1Model] + reg (pars[[-1, 1]] - 1.)^2
 
 
 (* ::Subsubsection::Closed:: *)
@@ -728,10 +788,10 @@ JacobianFunc[data_, fids_, time_, gyro_, pars_?(MatrixQ[#, NumericQ] &), b1par_,
 (* ::Subsubsection::Closed:: *)
 (*GradientFunc*)
 
-GradientFunc[data_, fids_, time_, gyro_, pars_?(MatrixQ[#, NumericQ] &), b1par_, b1Model_, grp_] := Block[{sigJac, gradVec},
+GradientFunc[data_, fids_, time_, gyro_, pars_?(MatrixQ[#, NumericQ] &), b1par_, b1Model_, grp_, reg_] := Block[{sigJac, gradVec},
 	sigJac = SignalJacCalcC[fids, time, gyro, pars, b1par, b1Model];
 	gradVec = -2 CollapseJacMat[Rest@sigJac, grp] . (data - First@sigJac);
-	If[Length[grp] == 6, gradVec[[-1]] += $AmaresB1Regularization 2 (pars[[-1, 1]] - 1.)];
+	If[Length[grp] == 6, gradVec[[-1]] += reg 2 (pars[[-1, 1]] - 1.)];
 	gradVec
 ]
 
