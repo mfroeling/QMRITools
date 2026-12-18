@@ -65,7 +65,10 @@ The option Method sets the sketch and can be \"Leverage\" (default, leverage sco
 P2SDenoise[] is based on DOI:10.48550/arXiv.2011.01355 (Patch2Self) and Patch2Self2 (CVPR 2024)."
 
 DenoiseCSIdata::usage = 
-"DenoiseCSIdata[spectra] performs PCA denoising of the complex values spectra, data has to be 3D and the spectral dimensions is last, {x,y,z,spectra}."
+"DenoiseCSIdata[spectra] performs PCA denoising of the complex values spectra, data has to be 3D or 2D and the spectral dimensions is last, {x,y,z,spectra} or {x,y,spectra}.
+For 2D data a patch has too few voxels, therefore PCAKernel^2 voxels with similar spectra are used and Method is ignored.
+
+DenoiseCSIdata[] is based on DOI: 10.1002/mrm.28654."
 
 DenoiseDynamicSpectraData::usage = 
 "DenoiseDynamicSpectraData[spectra] performs PCA denoising of the complex values spectra, The data is given as a list of dynamically acquired spectra {dynamic ,spectra}."
@@ -894,7 +897,9 @@ Options[DenoiseCSIdata] = {PCAKernel -> 5, PCANoiseSigma->"Corners", PCAWeightin
 
 SyntaxInformation[DenoiseCSIdata]={"ArgumentsPattern"->{_, OptionsPattern[]}}
 
-DenoiseCSIdata[spectra_, OptionsPattern[]] := Block[{sig, len, spectraDen, nn ,sel},
+DenoiseCSIdata[spectra_, opts:OptionsPattern[]] := First@DenoiseCSIdata[{spectra}, opts] /; ArrayDepth[spectra] === 3
+
+DenoiseCSIdata[spectra_, OptionsPattern[]] := Block[{sig, len, spectraDen, nn ,sel, ker, met},
 	(* assusmes data is (x,y,z,spectra)*)
 	len = Dimensions[spectra][[-1]];
 
@@ -912,10 +917,17 @@ DenoiseCSIdata[spectra_, OptionsPattern[]] := Block[{sig, len, spectraDen, nn ,s
 		"Automatic", 0
 	];
 
+	(*a single slice has no neighbours for a patch, use the same number of similar voxels*)
+	{ker, met} = OptionValue[{PCAKernel, Method}];
+	If[Length[spectra] === 1,
+		ker = N@Min[ker^2, Floor[Times @@ Dimensions[spectra][[;; 3]]/2]]^(1/3);
+		met = "Similarity"
+	];
+
 	(*Denoise the spectra data*)
 	{spectraDen, sig} = PCADeNoise[Transpose[Join[Re@#, Im@#]]&[RotateDimensionsRight[spectra]], 1, sig, 
 		PCAClipping -> False, MonitorCalc->False, Parallelize -> True, 
-		PCAKernel -> OptionValue[PCAKernel], PCAWeighting ->OptionValue[PCAWeighting], Method->OptionValue[Method]
+		PCAKernel -> ker, PCAWeighting ->OptionValue[PCAWeighting], Method->met
 	];
 
 	ToPackedArray@N@RotateDimensionsLeft[Transpose[spectraDen][[1 ;; len]] + Transpose[spectraDen][[len + 1 ;;]] I]

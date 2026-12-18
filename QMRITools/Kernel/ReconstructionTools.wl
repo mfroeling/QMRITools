@@ -98,20 +98,27 @@ CoilCombine::usage =
 CoilCombine[sig, cov] combines the coil signals sig. Where sig is {nCoils, ...} and cov the complex noise correlation matrix.
 CoilCombine[sig, cov, sens] combines the coil signals sig. Where sig is {nCoils, ...} and cov the complex noise correlation matrix and sense the coils sensItivity.
 
-Possible coil combination methods are \"Sum\", \"RootSumSquares\", \"RoemerEqualNoise\", \"RoemerEqualSignal\", \"WSVD\".
+Possible coil combination methods are \"Average\", \"RootSumSquares\", \"RoemerEqualNoise\", \"RoemerEqualSignal\", \"WSVD\". \"RSS\" is the same as \"RootSumSquares\" and \"Roemer\" is the same as \"RoemerEqualNoise\".
 RootSumSquares needs the signal. Can be performed with and without the noise covariance matrix
 RoemerEqualNoise needs the signal and the noise covariance matrix. Can be performed with and without the sense data, without sense data the sensItivity is estimated using the signal and the RSS reconstruction of the signal.
 RoemerEqualSignal needs the signal and the noise covariance matrix and the sense data.
-WSVD needs the signal and the noise covariance matrix."
+WSVD needs the signal and the noise covariance matrix, the signal is always pre whitened.
+With \"RootSumSquaresSNR\", \"RoemerEqualNoiseSNR\" and \"RoemerEqualSignalSNR\" the output is the magnitude scaled by Sqrt[2]. For the first two this is the absolute SNR if the signal has the same noise level as the noise used for cov.
+
+CoilCombine[] is based on DOI: 10.1002/mrm.1910160203 (Roemer), 10.1002/mrm.22230 and 10.1002/mrm.25618 (WSVD), and 10.1002/mrm.20713 (SNR scaling)."
 
 NormalizeSpectra::usage = 
 "NormalizeSpectra[spec] normalizes spectra to be scaled to the max value of the absolute signal = 1000. Can be any dimension." 
 
 MakeSense::usage = 
-"MakeSense[coils, cov] makes a sense map for coils. Each coil signal is divided by the RSS reconstruction of the coils."
+"MakeSense[coils, cov] makes a sense map for coils. Each coil signal is divided by the RSS reconstruction of the coils, see SenseWeight.
+
+MakeSense[] is based on DOI: 10.1002/mrm.10092 and 10.1002/(SICI)1522-2594(199911)42:5<952::AID-MRM16>3.0.CO;2-S."
 
 NoisePrewhitening::usage = 
-"NoisePrewhitening[sig, cov] prewhiten the signal sig using the noise covariance matrix cov. The signal and covariance matrix can be any dimension."
+"NoisePrewhitening[sig, cov] prewhiten the signal sig using the noise covariance matrix cov. The signal and covariance matrix can be any dimension.
+
+NoisePrewhitening[] is based on DOI: 10.1002/mrm.1241."
 
 
 MakeHammingFilter::usage = 
@@ -132,7 +139,9 @@ HammingFilterCSI::usage =
 
 DeconvolveCSIdata::usage = 
 "DeconvolveCSIdata[spectra] deconvolves the CSI spectra after HammingFilterCSI to revert the blurring of the Hamming filtering.
-DeconvolveCSIdata[spectra, ham] deconvolves the CSI spectra with the acquired weighting ham to revert the blurring of the kspace weighting." 
+DeconvolveCSIdata[spectra, ham] deconvolves the CSI spectra with the acquired weighting ham to revert the blurring of the kspace weighting.
+
+DeconvolveCSIdata[] is based on DOI: 10.1002/mrm.28654." 
 
 FourierRescaleData::usage = 
 "FourierRescaleData[data] rescales the data to double the dimensions using zero padding in fourier space. 
@@ -140,10 +149,23 @@ FourierRescaleData[data, factor] rescales the data to factor times the dimension
 
 CoilWeightedReconCSI::usage =
 "CoilWeightedReconCSI[kspace, noise, head] performs reconstruction of raw 3D CSI data. The input kspace, noise and head are obtained using ReadListData.
-The coil combination Methods can be \"Roemer\" or \"WSVD\"."
+CoilWeightedReconCSI[kspace, noise, head, sense] uses the given coil sensItivity, which should not be pre whitened.
+The coil combination Methods can be \"Roemer\", \"WSVD\" or any of the other methods of CoilCombine.
+The magnitude methods, \"RootSumSquares\" and those ending in \"SNR\", combine the spectra of the coils and are not denoised or filtered. Those ending in \"SNR\" are also not normalized.
+
+CoilWeightedReconCSI[] is based on DOI: 10.1002/mrm.28654."
+
+ReconstructCSIdata::usage = 
+"ReconstructCSIdata[file] reconstructs the spectra and fids directly from a 2D or 3D CSI list/data file. The noise is taken from the CSI data itself.
+ReconstructCSIdata[file, noiseFile] uses the list/data file of a separate noise scan for the noise.
+Output is {spectra, fids}, both {z, y, x, samples}.
+All options of CoilWeightedReconCSI can be used. With HammingFilter True, the default, the k-space is given an exact Hamming weighting before the reconstruction, also if the averages were already acquired with a weighting. With False the acquired weighting is kept."
 
 CoilWeightedRecon::usage =
 "CoilWeightedRecon[kspace, noise, head] performs reconstruction of raw MS2D MRI data. The input kspace, noise and head are obtained using ReadListData.
+The kspace is {coils, ..} or {sets, coils, ..}. Sets share one sense map made from the mean of all sets, which keeps the phase and amplitude between the sets (e.g. N_mix, N_dyn or N_echo).
+Only if the number of sets is the number of locations (N_loca) in head each set gets its own sense map.
+CoilWeightedRecon[kspace, noise, head, sense] uses the given coil sensItivity, which is {coils, ..} or {sets, coils, ..}.
 The coil combination Methods can be \"Roemer\" or \"RSS\"."
 
 
@@ -160,7 +182,8 @@ HammingFilter::usage =
 "HammingFilter is an option for CoilWeightedReconCSI. If True it applies a spatial hamming filter to the data." 
 
 CoilSamples::usage = 
-"CoilSamples is an option for CoilWeightedReconCSI and specifies how many fud samples are used to calculate the coil sensItivity for Roemer reconstruction."
+"CoilSamples is an option for CoilWeightedReconCSI and specifies the range {first, last} of the fid samples used to calculate the coil sensItivity for Roemer reconstruction.
+The first fid sample can be corrupted, therefore the default is {2, 5}. A single integer n is the same as {2, n}."
 
 NormalizeOutputSpectra::usage = 
 "NormalizeOutputSpectra is an option for CoilWeightedReconCSI."
@@ -187,7 +210,11 @@ SenseSmoothing::usage =
 "SenseSmoothing is an option for MakeSense. If set True the data and sense maps are smoothed using hamming filters."
 
 SenseWeight::usage = 
-"SenseWeight is an option for MakeSense. Is a integer between 0 and Infinity and define the amount of SOS weighting in the SENSE map."
+"SenseWeight is an option for MakeSense, CoilWeightedRecon and CoilWeightedReconCSI. Is a number between 0 and Infinity, the coil signals are divided by RSS^(1/(1 + SenseWeight)).
+The default 0 is the full RSS weighting, which keeps the image contrast. Higher values flatten the contrast of \"RoemerEqualSignal\" reconstructions, a negative value uses no RSS weighting and flattens the most.
+Where the RSS is low the flattening is limited such that the background noise is amplified at most about 3 times. The limit is 0.1 of the maximum RSS for SenseWeight 1 and scales with SenseWeight.
+With SenseSmoothing the flattened images can have dark or bright edges. It has no effect on \"RoemerEqualNoise\" or if the sense map is given.
+In CoilWeightedReconCSI the flattening is applied after denoising and filtering."
 
 ReconFilter::usage = 
 "ReconFilter is an option for CoilWeighted recon. If true the reconstruction gets a hamming filter."
@@ -199,6 +226,12 @@ ReconFilter::usage =
 ReadListData::file = "files not found: `1`"
 
 ReadListData::part = "the data is incomplete, `1` has `2` values but the header expects `3`"
+
+ReconstructCSIdata::csi = "the file `1` does not contain 2D or 3D CSI data"
+
+ReconstructCSIdata::coil = "the noise has `1` coils but the data has `2`"
+
+ReconstructCSIdata::dim = "the data has multiple values for `1`, only the first is used"
 
 OrderKspace::mis = "the types `1` are missing"
 
@@ -655,6 +688,8 @@ SyntaxInformation[FourierKspaceCSI] = {"ArgumentsPattern" -> {_, _, _.}}
 
 FourierKspaceCSI[kspace_, 4, "3D"]:= (ShiftedInverseFourier /@ kspace)
 
+FourierKspaceCSI[kspace_, 3, "2D"]:= (ShiftedInverseFourier /@ kspace)
+
 FourierKspaceCSI[kspace_, head_]:= FourierKspaceCSI[kspace, head, "3D"]
 
 FourierKspaceCSI[kspace_, head_, "3D"]:=Block[{ksPad,dim,shift,kspaceP,imData},
@@ -766,37 +801,40 @@ CoilCombine[sigI_, covI_?MatrixQ, opts : OptionsPattern[]] := CoilCombine[sigI, 
 
 CoilCombine[sigI_, sen_, opts : OptionsPattern[]] := CoilCombine[sigI, IdentityMatrix[Length@sen], sen, opts]
 
-CoilCombine[sigI_, covI_, sen_, opts : OptionsPattern[]] := Block[{met, sig, sent, cov, white},
+CoilCombine[sigI_, covI_, sen_, opts : OptionsPattern[]] := Block[{met, sig, sent, cov, icov, white},
 
-	met = OptionValue[Method];
-	white = OptionValue[NoisePrewhiten];
+	met = OptionValue[Method] /. {"Roemer" -> "RoemerEqualNoise", "RSS" -> "RootSumSquares"};
 
-	(*pre whiten signal and noise*)
-	white = covI =!= 1 && white;
+	(*pre whiten signal and noise, WSVD has no covariance so always needs it*)
+	white = covI =!= 1 && (OptionValue[NoisePrewhiten] || met === "WSVD");
 	sig = If[white, NoisePrewhitening[sigI, covI], sigI];
 	cov = If[white, IdentityMatrix[Length@covI], covI];
 
-	(*coils are first index but not for WSVD which is only called by CSI recon*)
-	sig = RotateDimensionsLeft@If[met === "WSVD", RotateDimensionsLeft[Transpose[sig]], sig];	
+	icov = If[cov === 1, 1, Inverse[cov]];
 
 	(*Make sensItivity map if needed put n coils as last dimensions sensItivity*)
-	sent = If[met=!="WSVD" && (StringTake[met, 6] === "Roemer"), 
-		sent = If[sen === 1, MakeSense[sig, SenseSmoothing -> OptionValue[SenseSmoothing]], sen];
-		RotateDimensionsLeft[If[white, NoisePrewhitening[sent, covI], sent]]
-		,
+	sent = If[StringStartsQ[met, "Roemer"], 
+		RotateDimensionsLeft@Which[
+			sen === 1, MakeSense[sig, cov, SenseSmoothing -> OptionValue[SenseSmoothing]],
+			white, NoisePrewhitening[sen, covI],
+			True, sen
+		],
 		sen
 	];
+
+	(*coils are first index but not for WSVD which is only called by CSI recon*)
+	sig = RotateDimensionsLeft@If[met === "WSVD", RotateDimensionsLeft[Transpose[sig]], sig];
 
 	(*perform ND reconstruction for (coils,ND)*)
 	If[met =!="Average" && met =!= "RootSumSquares" && cov === 1, Return[$Failed]];
 	Switch[met,
 		"Average", MeanCombine[sigI],
-		"RootSumSquares", If[covI === 1, RSSCombine[sig], RSSCovCombine[sig, cov]],
-		"RootSumSquaresSNR", Sqrt[2] Abs@RSSCovCombine[sig, cov],
-		"RoemerEqualNoise", RoemerNCombine[sig, sent, cov],
-		"RoemerEqualNoiseSNR", Sqrt[2] Abs@RoemerNCombine[sig, sent, cov],
-		"RoemerEqualSignal", RoemerSCombine[sig, sent, cov],
-		"RoemerEqualSignalSNR", Sqrt[2] Abs@RoemerSCombine[sig, sent, cov],
+		"RootSumSquares", If[covI === 1, RSSCombine[sig], RSSCovCombine[sig, icov]],
+		"RootSumSquaresSNR", Sqrt[2] Abs@RSSCovCombine[sig, icov],
+		"RoemerEqualNoise", RoemerNCombine[sig, sent, icov],
+		"RoemerEqualNoiseSNR", Sqrt[2] Abs@RoemerNCombine[sig, sent, icov],
+		"RoemerEqualSignal", RoemerSCombine[sig, sent, icov],
+		"RoemerEqualSignalSNR", Sqrt[2] Abs@RoemerSCombine[sig, sent, icov],
 		"WSVD", WSVDCombine[sig],
 		_, Return[$Failed]
 	]
@@ -809,31 +847,38 @@ CoilCombine[sigI_, covI_, sen_, opts : OptionsPattern[]] := Block[{met, sig, sen
 
 Options[MakeSense] = {
 	SenseSmoothing -> "Hamming",
-	SenseWeight -> 1
+	SenseWeight -> 0
 }
 
 SyntaxInformation[MakeSense] = {"ArgumentsPattern" -> {_, _., OptionsPattern[]}};
 
 MakeSense[coils_, opts:OptionsPattern[]] := MakeSense[coils, 1, opts]
 
-MakeSense[coils_, cov_, OptionsPattern[]] := Block[{sos, smooth, w, coilsF},
+MakeSense[coils_, cov_, OptionsPattern[]] := Block[{sos, smooth, w, lim, coilsF},
 	
 	{smooth, w} = OptionValue[{SenseSmoothing, SenseWeight}];
 
 	(*See if and how data needs to bee smoothed*)
 	coilsF = Which[
 		smooth === True || smooth === "Hamming", 
-		HammingFilterData[coils],
+		HammingFilterData /@ coils,
 		smooth === "Gaussian",
 		GaussianFilter[#, 2] & /@ coils,
 		True,
 		coils
 	];
 
-	(*normalize the coil signal with sos, if w is negative sos=1*)
-	sos = CoilCombine[Abs[coilsF], cov, Method -> "RootSumSquares"];
-	w = If[w < 0, 0., (1. / (1 + w))];
-	DivideNoZero[#1, sos^w] & /@ coilsF
+	(*normalize the coil signal with sos*)
+	sos = CoilCombine[coilsF, cov, Method -> "RootSumSquares"];
+
+	(*flatten the contrast, 0 is none and 1 is full, the limit prevents amplification of low signal*)
+	w = If[w < 0, 1., w / (1. + w)];
+	If[w > 0,
+		lim = Max[sos] 0.1^(0.5 / w);
+		sos = DivideNoZero[sos, (sos^2 + lim^2)^(w / 2)]
+	];
+
+	DivideNoZero[#1, sos] & /@ coilsF
 ]
 
 
@@ -849,8 +894,8 @@ RSSCombine = Compile[{{sig, _Complex, 1}},
 , RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 
-RSSCovCombine = Compile[{{sig, _Complex, 1}, {cov, _Complex, 2}}, 
-	Abs@Sqrt[Conjugate[sig].cov.sig]
+RSSCovCombine = Compile[{{sig, _Complex, 1}, {icov, _Complex, 2}}, 
+	Abs@Sqrt[Conjugate[sig].icov.sig]
 , RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 
@@ -858,8 +903,8 @@ RSSCovCombine = Compile[{{sig, _Complex, 1}, {cov, _Complex, 2}},
 (*Roemer equal noise*)
 
 
-RoemerNCombine = Compile[{{sig, _Complex, 1}, {sen, _Complex, 1}, {cov, _Complex, 2}}, 
-	(Conjugate[sen].cov.sig) / Sqrt[Conjugate[sen].cov.sen]
+RoemerNCombine = Compile[{{sig, _Complex, 1}, {sen, _Complex, 1}, {icov, _Complex, 2}}, 
+	(Conjugate[sen].icov.sig) / Sqrt[Conjugate[sen].icov.sen]
 , RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 
@@ -867,8 +912,8 @@ RoemerNCombine = Compile[{{sig, _Complex, 1}, {sen, _Complex, 1}, {cov, _Complex
 (*Roemer equal signal*)
 
 
-RoemerSCombine = Compile[{{sig, _Complex, 1}, {sen, _Complex, 1}, {cov, _Complex, 2}}, 
-	(Conjugate[sen].cov.sig) / (Conjugate[sen].cov.sen)
+RoemerSCombine = Compile[{{sig, _Complex, 1}, {sen, _Complex, 1}, {icov, _Complex, 2}}, 
+	(Conjugate[sen].icov.sig) / (Conjugate[sen].icov.sen)
 , RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 
@@ -941,7 +986,8 @@ HammingFilterData[data_]:= Block[{ham},
 
 ZeroPad[data_] := Block[{dim},
 	dim = Dimensions[data];
-	ShiftedInverseFourier[ArrayPad[ShiftedFourier[data], Thread[{Floor[dim/2], Ceiling[dim/2]}]]]
+	(*keep the signal level, fourier is scaled with 1/Sqrt[n]*)
+	Sqrt[2.^Length[dim]] ShiftedInverseFourier[ArrayPad[ShiftedFourier[data], Thread[{Floor[dim/2], Ceiling[dim/2]}]]]
 ]
 
 
@@ -951,7 +997,7 @@ ZeroPad[data_] := Block[{dim},
 
 SyntaxInformation[HammingFilterCSI]={"ArgumentsPattern"->{_,_.}}
 
-HammingFilterCSI[data_] := RotateDimensionsLeft[HammingFilterData[RotateDimensionsRight[data]]]
+HammingFilterCSI[data_] := RotateDimensionsLeft[HammingFilterData /@ RotateDimensionsRight[data]]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -1009,8 +1055,9 @@ FourierRescaleData[data_, factor_:2] := Block[{dim, pad, scale, fac, new},
 	];
 
 	fac = N@Clip[If[NumberQ[factor], (0 dim + 1) factor, factor/dim], {0.0001, Infinity}];
-	scale = Times@@fac;
 	new = Round[dim fac] /. 0 -> 1;
+	(*keep the signal level, fourier is scaled with 1/Sqrt[n]*)
+	scale = Sqrt[N[Times@@(new/dim)]];
 
 	pad = {Ceiling[#], Floor[#]}&/@N[(new - dim)/2];
 
@@ -1034,6 +1081,7 @@ Options[CoilWeightedRecon] = {
 	EchoShiftData -> 0, 
 	Method -> "RoemerEqualSignal", 
 	OutputSense->False,
+	SenseWeight->0,
 	RescaleRecon->True,
 	ReconFilter->False
 	};
@@ -1043,8 +1091,9 @@ SyntaxInformation[CoilWeightedRecon]={"ArgumentsPattern"->{_, _, _, _., OptionsP
 CoilWeightedRecon[kspace_, noise_, head_, ops:OptionsPattern[]]:=CoilWeightedRecon[kspace, noise, head, 0,  ops]
 
 CoilWeightedRecon[kspace_, noise_, head_, sensI_, OptionsPattern[]] := Block[{shift, coilData, cov, sens, 
-	arrD, cDim, recon, encDim},
+	arrD, cDim, recon, encDim, weight},
 	shift = OptionValue[EchoShiftData];
+	weight = OptionValue[SenseWeight];
 	encDim = "number_of_encoding_dimensions"/.head;
 	cDim = (encDim + 1);
 
@@ -1065,16 +1114,19 @@ CoilWeightedRecon[kspace_, noise_, head_, sensI_, OptionsPattern[]] := Block[{sh
 		], {i, 1, Length[coilData]}]
 	];
 
-	If[sensI===0,
-		(*make coil sensItivity*)
-		sens = MakeSense[coilData, cov],
-		sens = sensI
+	(*make coil sensItivity, sets share the sense map unless they are different locations*)
+	sens = Which[
+		sensI =!= 0, sensI,
+		cDim === arrD, MakeSense[coilData, cov, SenseWeight -> weight],
+		Length[coilData] === ("N_loca" /. head), MakeSense[#, cov, SenseWeight -> weight] & /@ coilData,
+		True, MakeSense[Mean[coilData], cov, SenseWeight -> weight]
 	];
 
 	(*perform the recon*)
-	recon = If[cDim === arrD,
-		CoilCombine[coilData, cov, sens, Method -> OptionValue[Method]],
-		CoilCombine[#, cov, sens, Method -> OptionValue[Method]] & /@ coilData
+	recon = Which[
+		cDim === arrD, CoilCombine[coilData, cov, sens, Method -> OptionValue[Method]],
+		ArrayDepth[sens] === arrD, MapThread[CoilCombine[#1, cov, #2, Method -> OptionValue[Method]] &, {coilData, sens}],
+		True, CoilCombine[#, cov, sens, Method -> OptionValue[Method]] & /@ coilData
 	];
 
 	(*scale to proper values*)
@@ -1093,7 +1145,8 @@ CoilWeightedRecon[kspace_, noise_, head_, sensI_, OptionsPattern[]] := Block[{sh
 
 Options[CoilWeightedReconCSI] = {
 	HammingFilter -> False, 
-	CoilSamples -> 5, 
+	CoilSamples -> {2, 5}, 
+	SenseWeight -> 0,
 	Method -> "RoemerEqualNoise", 
 	NormalizeOutputSpectra->True, 
 	AcquisitionMethod->"Fid",
@@ -1106,15 +1159,22 @@ SyntaxInformation[CoilWeightedReconCSI]={"ArgumentsPattern"->{_, _, _, _., Optio
 CoilWeightedReconCSI[kspace_, noise_, head_, ops:OptionsPattern[]]:=CoilWeightedReconCSI[kspace, noise, head, 0, ops]
 
 CoilWeightedReconCSI[kspace_, noise_, head_, sense_, ops:OptionsPattern[]] := Block[{
-		fids, spectra, cov, sens, readout, dim, 
-		nEnc, met, noCoils, white, denoise, nCoil, normalize, filter
+		fids, spectra, cov, coils, sens, readout, dim, 
+		nEnc, met, noCoils, white, denoise, nCoil, normalize, filter, weight, gain, mag, snr
 	},
-	{readout, white, denoise, nCoil, normalize, filter, met} = OptionValue[{AcquisitionMethod, NoisePrewhiten, 
-		DenoiseCSI, CoilSamples, NormalizeOutputSpectra, HammingFilter, Method}];
+	{readout, white, denoise, nCoil, normalize, filter, weight, met} = OptionValue[{AcquisitionMethod, NoisePrewhiten, 
+		DenoiseCSI, CoilSamples, NormalizeOutputSpectra, HammingFilter, SenseWeight, Method}];
 
 	nEnc = If[IntegerQ[head], head, "number_of_encoding_dimensions" /. head];
 	dim = Switch[nEnc, 3, "2D", 4, "3D"];
 	noCoils = ArrayDepth[kspace] =!= nEnc + 1;
+	nCoil = If[IntegerQ[nCoil], {2, Max[2, nCoil]}, nCoil];
+	sens = sense;
+	gain = 1;
+
+	(*the magnitude methods lose the phase so have to be combined as spectra*)
+	snr = !noCoils && StringEndsQ[met, "SNR"];
+	mag = !noCoils && (snr || MemberQ[{"RSS", "RootSumSquares"}, met]);
 
 	fids = If[noCoils,
 
@@ -1129,7 +1189,8 @@ CoilWeightedReconCSI[kspace_, noise_, head_, sense_, ops:OptionsPattern[]] := Bl
 		cov = NoiseCovariance[noise];
 		If[white,
 			fids = ToPackedArray[Chop@NoisePrewhitening[fids, cov], Complex];
-			cov = Chop@NoiseCovariance[NoisePrewhitening[noise, cov]];
+			If[sens =!= 0, sens = NoisePrewhitening[sens, cov]];
+			cov = N@IdentityMatrix[Length[cov]];
 		];
 
 		(*denoise coils if needed*)
@@ -1139,9 +1200,18 @@ CoilWeightedReconCSI[kspace_, noise_, head_, sense_, ops:OptionsPattern[]] := Bl
 		];
 
 		(*calculate sense map if needed*)
-		sens = If[met=!="WSVD" && sense === 0 , 
-			MakeSense[Mean[fids[[2 ;; nCoil]]], SenseWeight ->1, SenseSmoothing -> True], 
-			sense];
+		If[met=!="WSVD" && sens === 0, 
+			coils = Mean[fids[[Span @@ nCoil]]];
+			sens = MakeSense[coils, cov, SenseSmoothing -> True];
+			(*the flattening is one scale per voxel, applied after denoising which needs homogenous noise*)
+			If[StringStartsQ[met, "RoemerEqualSignal"] && weight != 0,
+				gain = MakeSense[coils, cov, SenseWeight -> weight, SenseSmoothing -> True];
+				gain = DivideNoZero[1., CoilCombine[gain, cov, Method -> "RootSumSquares"]]
+			]
+		];
+
+		(*make the spectra per coil if needed*)
+		If[mag, fids = RotateDimensionsRight[Map[ShiftedFourier[#, readout] &, RotateDimensionsLeft[fids], {-2}]]];
 
 		(*Perform the coil combination*)
 		Switch[met,
@@ -1152,13 +1222,89 @@ CoilWeightedReconCSI[kspace_, noise_, head_, sense_, ops:OptionsPattern[]] := Bl
 	];
 
 	(*Make spectra and denoise, normalize and filter spectra if needed*)
-	spectra = Map[ShiftedFourier[#, readout] &, Exp[-I Pi] fids, {-2}];
-	If[denoise === "Spectra" || denoise ===True, spectra = DenoiseCSIdata[spectra]];
-	If[filter, spectra = HammingFilterCSI[spectra]];
-	If[normalize, spectra = NormalizeSpectra[spectra]];
+	spectra = If[mag, fids, Map[ShiftedFourier[#, readout] &, Exp[-I Pi] fids, {-2}]];
+	If[!mag && (denoise === "Spectra" || denoise ===True), spectra = DenoiseCSIdata[spectra]];
+	If[!mag && filter, spectra = HammingFilterCSI[spectra]];
+	spectra = gain spectra;
+	If[normalize && !snr, spectra = NormalizeSpectra[spectra]];
 
 	(*make 2D 3D*)
 	If[nEnc===3, {spectra}, spectra]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*ReconstructCSIdata*)
+
+
+Options[ReconstructCSIdata] = Join[{HammingFilter -> True}, Options[CoilWeightedReconCSI]];
+
+SyntaxInformation[ReconstructCSIdata] = {"ArgumentsPattern" -> {_, _., OptionsPattern[]}};
+
+ReconstructCSIdata[file_?StringQ, opts:OptionsPattern[]] := ReconstructCSIdata[file, None, opts]
+
+ReconstructCSIdata[file_?StringQ, noiseFile:(None | _?StringQ), opts:OptionsPattern[]] := Block[{
+		raw, kspace, noise, head, types, order, present, extra, pos, nAver, ham, outer, tail, spectra, fids
+	},
+
+	(*load the data*)
+	raw = ReadListData[file, False];
+	If[raw === $Failed, Return[$Failed]];
+	{{kspace, noise}, {head, types}} = raw;
+	Clear[raw];
+
+	(*get the order of the data and check if it is csi*)
+	order = Join[{"N_aver", "N_chan", "N_samp"}, 
+		Switch["number_of_encoding_dimensions" /. head, 
+			3, {"N_ky", "N_kx"}, 
+			4, {"N_kz", "N_ky", "N_kx"}, 
+			_, {}
+		]
+	];
+	If[Intersection[types, order[[4 ;;]]] === {} || !MemberQ[Keys[head], "N_kx"], 
+		Return[Message[ReconstructCSIdata::csi, file]; $Failed]];
+	extra = Complement[types, order];
+	If[extra =!= {}, Message[ReconstructCSIdata::dim, extra]];
+
+	(*put in right order, dimensions with one value are not in the data*)
+	present = Select[order, MemberQ[types, #] &];
+	kspace = First@OrderKspace[kspace, types, present];
+	kspace = ArrayReshape[kspace, order /. Append[Thread[present -> Dimensions[kspace]], _?StringQ -> 1]];
+
+	(*get the noise*)
+	If[noiseFile =!= None,
+		(*all samples per coil of the noise scan*)
+		raw = ReadListData[noiseFile, False];
+		If[raw === $Failed, Return[$Failed]];
+		{{noise, raw}, {raw, types}} = raw;
+		pos = FirstPosition[types, "N_chan", {0}][[1]];
+		noise = Flatten /@ If[pos === 0, {noise}, Transpose[noise, 1 <-> pos]];
+		,
+		(*end of the fids in the outer k-space, scaled to the noise of one average*)
+		nAver = Total[Unitize[Abs[kspace[[All, 1, 1]]]]];
+		ham = MakeHammingFilter[Dimensions[nAver]];
+		outer = Flatten[UnitStep[Quantile[Flatten[ham], 0.25] - ham] Unitize[nAver]];
+		tail = Total[kspace[[All, All, -Ceiling[Dimensions[kspace][[3]] / 4] ;;]]];
+		tail = Flatten /@ Map[Pick[Flatten[DivideNoZero[#, Sqrt[nAver]]], outer, 1] &, tail, {2}];
+		(*only use it if the level is that of the noise data, else it still contains signal*)
+		If[!ListQ[noise] || Max[Abs[Sqrt[Abs[Diagonal[NoiseCovariance[tail]] / Diagonal[NoiseCovariance[noise]]]] - 1]] < 0.2, 
+			noise = tail]
+	];
+	If[Length[noise] =!= Length[kspace[[1]]], 
+		Return[Message[ReconstructCSIdata::coil, Length[noise], Length[kspace[[1]]]]; $Failed]];
+
+	(*average the data, the filter is applied here and not in the recon*)
+	kspace = AverageKspace[kspace, If[OptionValue[HammingFilter], "Hamming", "Total"]];
+
+	(*perform the recon and put in the right orientation*)
+	spectra = CoilWeightedReconCSI[kspace, noise, head, 
+		HammingFilter -> False, Sequence @@ FilterRules[{opts}, Except[HammingFilter]]];
+	spectra = Reverse[spectra, {2, 3}];
+
+	(*make the fids*)
+	fids = Map[ShiftedInverseFourier[#, OptionValue[AcquisitionMethod]] &, spectra, {-2}];
+
+	{spectra, ToPackedArray[fids]}
 ]
 
 
