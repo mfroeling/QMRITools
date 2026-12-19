@@ -1491,7 +1491,8 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		nProducers, loadData, queueVars, produced, used, ready, activeProducers, trainingDone, index, 
 		deadL, nullCount, nVal, makeVal, maxProducers, links, patchNClass, batchOptsSeq, producerStatus, 
 		roundImage, freezeDepth, chanIn, lrMult, pretrain, testDataRaw, dispDat, testFile, 
-		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell, statusCell
+		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell,
+		showStatus, statusCells, statusTime
 	},
 
 	SetMXenvironment["StartTrain"];
@@ -1632,22 +1633,27 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		Style["Training Round: " <> ToString[ittTrain], Bold, Large],
 		Image[im, ImageSize->{Automatic, 400}]
 	}, Alignment -> Center];
-	(*static figure with live producer counts, the counts are only Dynamic between two monitor updates*)
-	roundCell = statusCell = {};
-	showRound[] := (
-		NotebookDelete[roundCell];
-		roundCell = PrintTemporary[roundImage[]];
+	(*figure and producer counts are printed by the training, a Dynamic times out when NetTrain blocks the kernel*)
+	roundCell = {};
+	statusTime = 0;
+	showRound[] := If[$Notebooks,
+		NotebookDelete[Flatten[{statusCells[], roundCell}]];
 		If[IntegerQ[activeProducers],
-			statusCell = PrintTemporary[Dynamic[producerStatus[False], UpdateInterval -> 1]]];
-	);
+			SetOptions[PrintTemporary[producerStatus[False]], CellTags -> "TrainStatus"]];
+		roundCell = PrintTemporary[roundImage[]];
+	];
+	(*called for every batch, replaces the counts above the figure at most once per second*)
+	statusCells[] := Cells[EvaluationNotebook[], CellTags -> "TrainStatus"];
+	showStatus[] := If[$Notebooks && AbsoluteTime[] - statusTime > 1,
+		NotebookWrite[#, Cell[BoxData[ToBoxes[producerStatus[False]]], "PrintTemporary", CellTags -> "TrainStatus"]]& /@ statusCells[];
+		statusTime = AbsoluteTime[];
+	];
 
 	(*Monitor function*)
 	With[{mon = <|"outName" -> outName, "ittString" -> ittString, "testData" -> testData,
 			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain,
 			"show" -> parallel =!= "Parallel"|>},
 		monitorFunction = (
-			(*no Dynamic while the update runs, else the front end can time out*)
-			If[mon["show"], NotebookDelete[statusCell]];
 			ittTrain += rep;
 			base = mon["outName"][mon["ittString"][#1]<>#2]&;
 			netMon = NetExtract[#Net, "net"];
@@ -1766,7 +1772,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 
 			(*train using the links as the batch source, always close the links after - trained or aborted*)
 			CheckAbort[
-				trained = trainFunc[GetFromBatchQueueL[links, nProducers, batch]&],
+				trained = trainFunc[(showStatus[]; GetFromBatchQueueL[links, nProducers, batch])&],
 				LinkClose /@ links; Abort[]
 			];
 
