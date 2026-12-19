@@ -215,8 +215,9 @@ reported memory is divided by 4 (an empirical factor).
    `{"net", …}`.
 9. `monitorFunction` runs every `MonitorInterval` rounds. It increments `ittTrain`, runs the test set on CPU, exports
    `_itt_NNNN.nii/.png/.wlnet`, and deletes the `.wlnet` from 2 intervals earlier. `showRound` then replaces the printed
-   figure and producer counts. Don't make that a `Dynamic`: the CPU test run blocks the kernel, so the front end times
-   out with the "Dynamic updating" popup. Only `"Parallel"` keeps a `Dynamic`, its trainer runs on a subkernel.
+   figure. The producer counts are a separate `Dynamic` cell that is deleted at the start of `monitorFunction` and
+   printed again by `showRound`: a `Dynamic` that is live during the update gave the front end's "Dynamic updating"
+   timeout popup. `"Parallel"` keeps one `Dynamic` for both, its trainer runs on a subkernel.
 10. `batchFunction[n]` = `GetTrainData[data, n, {patch, nClass}, PatchesPerSet, AugmentData, PadData, MaskedPretraining]`.
 11. `OneCycleSchedule[roundLength/batch, rounds, ittTrain]` gives a learning-rate multiplier: a cosine warm-up from
     0.2→1 over 15 %, a plateau to 50 %, a cosine decay to 0.1 at 95 %, then 0.1. By default a continued run resumes

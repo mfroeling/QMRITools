@@ -1491,7 +1491,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		nProducers, loadData, queueVars, produced, used, ready, activeProducers, trainingDone, index, 
 		deadL, nullCount, nVal, makeVal, maxProducers, links, patchNClass, batchOptsSeq, producerStatus, 
 		roundImage, freezeDepth, chanIn, lrMult, pretrain, testDataRaw, dispDat, testFile, 
-		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell
+		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell, statusCell
 	},
 
 	SetMXenvironment["StartTrain"];
@@ -1632,14 +1632,13 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		Style["Training Round: " <> ToString[ittTrain], Bold, Large],
 		Image[im, ImageSize->{Automatic, 400}]
 	}, Alignment -> Center];
-	(*printed by the training itself, a Dynamic times out while the test net blocks the kernel*)
-	roundCell = {};
+	(*static figure with live producer counts, the counts are only Dynamic between two monitor updates*)
+	roundCell = statusCell = {};
 	showRound[] := (
 		NotebookDelete[roundCell];
-		roundCell = PrintTemporary[If[IntegerQ[activeProducers],
-			Column[{producerStatus[False], roundImage[]}, Alignment -> Center],
-			roundImage[]
-		]];
+		roundCell = PrintTemporary[roundImage[]];
+		If[IntegerQ[activeProducers],
+			statusCell = PrintTemporary[Dynamic[producerStatus[False], UpdateInterval -> 1]]];
 	);
 
 	(*Monitor function*)
@@ -1647,6 +1646,8 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain,
 			"show" -> parallel =!= "Parallel"|>},
 		monitorFunction = (
+			(*no Dynamic while the update runs, else the front end can time out*)
+			If[mon["show"], NotebookDelete[statusCell]];
 			ittTrain += rep;
 			base = mon["outName"][mon["ittString"][#1]<>#2]&;
 			netMon = NetExtract[#Net, "net"];
