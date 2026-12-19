@@ -223,6 +223,10 @@ Export::niiDim="`1` compatible with the dimensions of the input data.";
 
 ExportNii::type = "NiiDataType should be \"Integer\", \"Real\", \"Complex\", or \"Automatic\"."
 
+ExtractNiiFiles::fail = "`1` could not be extracted and is kept, the archive is damaged or the nii file already exists."
+
+CompressNiiFiles::fail = "`1` could not be compressed and is kept."
+
 ExportNii::mirror = "The NiiOffset affine has the array x axis along world +x. The file is correct in world space, but ImportNii gives the array back mirrored in x with a matching affine."
 
 
@@ -419,8 +423,8 @@ typeSizeNii = {
 	256->8, 
 	512->16, 
 	768->32, 
-	1024->32, 
-	1280->32, 
+	1024->64, 
+	1280->64, 
 	1536->128, 
 	1792->128, 
 	2048->256,
@@ -953,13 +957,14 @@ ImportNiiHeader[file_, OptionsPattern[ImportNiiDefault]] := Block[{stream, verNi
 	SetStreamPosition[stream, 0];
 
 	hdrValues = GetNiiHeaderValues[verNii,file];
-	If[hdrValues===$Failed, Return[$Failed, Block]];
+	If[hdrValues===$Failed, Close[stream]; Return[$Failed, Block]];
 
 	(*read the header and convert all values to readable text and numbers*)
 	hdr = (
 		val = BinaryReadList[stream, #[[2]], #[[3]], ByteOrdering -> byteOrder];
 		#[[1]] -> If[#[[3]] === 1, First@val, If[#[[2]] === "Character8", JoinCharacters@val, val]]
 	) & /@ hdrValues;
+	Close[stream];
 
 	(*check if header is valid*)
 	If[hdr[[-1, -1]] === EndOfFile, Message[Import::niiHdr, file]; Return[$Failed, Block]];
@@ -970,8 +975,6 @@ ImportNiiHeader[file_, OptionsPattern[ImportNiiDefault]] := Block[{stream, verNi
 	hdr = ReplaceHeaderRule[hdr,"dataType",dataTypeNii];
 	hdr = ReplaceHeaderRule[hdr,"qFormCode",coordinateNii];
 	hdr = ReplaceHeaderRule[hdr,"sFormCode",coordinateNii];
-
-	Close[stream];
 
 	{"Header" -> hdr, "ByteOrder" -> byteOrder}
 ]
@@ -1260,7 +1263,7 @@ ExportNii[dato_, voxI_, fil_, OptionsPattern[]] := Block[{fileOut, data, type, o
 
 	(*if number type is integer, Round data*)
 	type=OptionValue[NiiDataType];
-	data = ToPackedArray@Switch[type,"Integer",Round[Normal@dato],_,N[Normal@dato]];
+	data = ToPackedArray@Switch[type, _String?(StringContainsQ["Integer" | "Byte"]), Round[Normal@dato], _, N[Normal@dato]];
 	(*for legacy reasons still allow Integer and Real*)
 	type = type/.{"Integer"->"Integer16","Real"->"Real32"};
 	off = OptionValue[NiiOffset];
@@ -1789,7 +1792,11 @@ SyntaxInformation[ExportBvalvec] = {"ArgumentsPattern" -> {_,_.,OptionsPattern[]
 
 Options[ExportBvalvec] = Options[ExportBvec]
 
-ExportBvalvec[{bv_, grad_}, opts:OptionsPattern[]] := ExportBvec[{bv, grad}, "", opts]
+ExportBvalvec[{bv_, grad_}, opts:OptionsPattern[]] := Block[{file},
+	file = FileSelect["FileSave", {"*.bval"}, "bval file", WindowTitle -> "Select the destination file"];
+	If[file === Null, Return[]];
+	ExportBvalvec[{bv, grad}, file, opts]
+]
 
 ExportBvalvec[{bv_, grad_}, fil_String, opts:OptionsPattern[]] := (
 	ExportBval[bv, fil];
@@ -1818,11 +1825,13 @@ ExtractNiiFiles[lim_?(!OptionQ[#]&), opt:OptionsPattern[]] := ExtractNiiFiles[Fi
 ExtractNiiFiles[folder_?StringQ, lim_?(!OptionQ[#]&), OptionsPattern[]] := Block[{files, file},
 	files = FileNames["*.nii.gz", folder, lim];
 	If[OptionValue[MonitorCalc], PrintTemporary[Dynamic[file]]];
-	(*extract next to the archive and delete the archive*)
-	Do[Quiet[
-		ExtractArchive[file, StringDrop[DirectoryName[file], -1]];
-		DeleteFile[file];
-	], {file, files}];
+	(*extract next to the archive and delete the archive, only when the nii was made*)
+	Do[
+		If[Quiet[ExtractArchive[file, StringDrop[DirectoryName[file], -1]]] === $Failed,
+			Message[ExtractNiiFiles::fail, file],
+			DeleteFile[file]
+		]
+	, {file, files}];
 ]
 
 
@@ -1840,15 +1849,17 @@ CompressNiiFiles[folder_?StringQ, opt:OptionsPattern[]] := CompressNiiFiles[fold
 
 CompressNiiFiles[lim_?(!OptionQ[#]&), opt:OptionsPattern[]] := CompressNiiFiles[FileSelect["Directory", WindowTitle -> "Select directory containing the nii files"], lim, opt]
 
-CompressNiiFiles[folder_?StringQ, lim_?(!OptionQ[#]&), OptionsPattern[]] := Block[{files, file},
+CompressNiiFiles[folder_?StringQ, lim_?(!OptionQ[#]&), OptionsPattern[]] := Block[{files, file, made},
 	files = FileNames["*.nii", folder, lim];
 	If[OptionValue[MonitorCalc], PrintTemporary[Dynamic[file]]];
-	(*replace an old archive and delete the nii*)
-	Do[Quiet[
-		DeleteFile[file <> ".gz"];
-		CreateArchive[file, file <> ".gz"];
-		DeleteFile[file];
-	], {file, files}];
+	(*replace an old archive and delete the nii, only when the archive was made*)
+	Do[
+		made = Quiet[CreateArchive[file, file <> ".gz", OverwriteTarget -> True]];
+		If[StringQ[made] && FileType[file <> ".gz"] === File,
+			DeleteFile[file],
+			Message[CompressNiiFiles::fail, file]
+		]
+	, {file, files}];
 ]
 
 

@@ -259,6 +259,8 @@ RegisterData::dir="Temporary directory not created."
 
 RegisterData::elastix="Elastix not found, check if QMRITools is installed in the $BaseDirectory or $UserBaseDirectory."
 
+RegisterData::run="`1` of the `2` elastix or transformix commands failed, see the output.txt files in `3`."
+
 RegisterData::par="`1` should be a number or a list of numbers with length `2`."
 
 RegisterData::fatal="Fatal error encountered."
@@ -636,7 +638,7 @@ ConcatenateTransformFiles[files_, outDir_] := Block[{len, filesI, transFile, f, 
 
 RunCommands[cmds_] := RunCommands[cmds, "E"]
 
-RunCommands[cmds_, f_] := Block[{list},
+RunCommands[cmds_, f_] := Block[{list, code},
 	list = Flatten[{cmds}];
 
 	debugElastix["Command list"<>If[Length[list]>1," 1/"<>ToString[Length[list]],""]<>":\n" <> First[list]];
@@ -645,7 +647,8 @@ RunCommands[cmds_, f_] := Block[{list},
 		StringRiffle[list, "\n"], "Text"
 	];
 	
-	If[Length[list] > 4, ParallelMap, Map][RunProcess[$SystemShell, "StandardOutput", #] &, list]
+	code = If[Length[list] > 4, ParallelMap, Map][RunProcess[$SystemShell, "ExitCode", #] &, list];
+	If[AnyTrue[code, # =!= 0 &], Message[RegisterData::run, Count[code, Except[0]], Length[list], $lastElastixTemp]];
 ]
 
 
@@ -944,7 +947,7 @@ RegisterDataI[
 
 	(*find the elastix program*)
 	elastix = GetAssetLocation["Elastix"];
-	If[elastix=="error", Message[RegisterData::elastix]; Return[Message[RegisterData::fatal]]];
+	If[elastix === $Failed, Message[RegisterData::elastix]; Return[Message[RegisterData::fatal]]];
 
 	(*check registration method*)
 	If[!MemberQ[{
@@ -1097,7 +1100,7 @@ RegisterDataI[
 				mMaskF = moveFolderI<>$PathnameSeparator<>"moveMask.nii"; 
 				ExportNii[If[dimMovM == dimMov, maskM[[#]], maskM], voxM, tempdir<>mMaskF]
 			];
-			If[(dimTarM == dimTar || dimTarM == Drop[dimTar,1]) && maskM!={1}, 
+			If[(dimTarM == dimTar || dimTarM == Drop[dimTar,1]) && maskT!={1}, 
 				fMaskF = inputFolderI<>$PathnameSeparator<>"targetMask.nii"; 
 				ExportNii[If[dimTarM == dimTar, maskT[[#]], maskT], voxT, tempdir<>fMaskF]
 			];

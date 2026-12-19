@@ -840,8 +840,10 @@ BuildBidsNameFromConfig[{folOut_, folIn_, parts_}, {datType_, all_}, tar_?ListQ]
 	target = DeleteDuplicates[tar];
 
 	(*see if target description has key and split target*)
-	isKey = MemberQ[all[[All, "Key"]], First[target]];
-	{key, type} = If[isKey, {First[target], Rest[target]}, {datType["Key"], target}];
+	(*the dataset keys are stored stripped*)
+	key = StringStrip[First[target]];
+	isKey = MemberQ[all[[All, "Key"]], key];
+	{key, type} = If[isKey, {key, Rest[target]}, {datType["Key"], target}];
 	
 	{type, suf} = {First[type], Rest[type]};
 
@@ -3741,6 +3743,9 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 			]
 		(*Close loop over dixon data types*)
 		, {dixType, {"Mixed", "Phase", "Real", "Imaginary"}}]
+		,
+		_,
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - unknown Process Method", datType["Process", "Method"], "!!!!!!!!!!!!!!!!!!!"}, 4]
 	]
 ]
 
@@ -3786,7 +3791,7 @@ BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, e
 				hdr = First@hdr;
 				aff = BidsAffine[aff];
 				,
-				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
+				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
 			]
 		];
 
@@ -3813,13 +3818,15 @@ BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, e
 
 			If[hasBval,
 				{data, grad, val, vox, aff, hdr} = BidsImportDiff[diffFile],
-				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! WARNING NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
+				(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - NO BVAL OR BVEC FILE !!!!!!!!!!!!!!!!!!!"}, 4];
 			];
-			(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
 		]
 	];
 
-	If[!noFiles,
+	(*without gradients there is no data, the raw files are kept*)
+	If[!noFiles && hasBval,
+		(*-----*)AddToLog[{"Dimensions:", Dimensions@data, "; Voxel size:", vox}, 4];
+
 		(*get the offset to add to header*)
 		{vz, vy, vx} = vox;
 		{sz, sy, sx} = vox Dimensions@data[[All, 1]];
@@ -3838,10 +3845,8 @@ BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, e
 		outFile = GenerateBidsFileName[fol, <|parts, "type"->type, GetClassName[class, stkName], 
 			"suf"->{datType["Suffix"]}|>];
 		(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
-		If[hasBval,
-			ExportBval[val, ConvertExtension[outFile, ".bval"]];
-			ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
-		];
+		ExportBval[val, ConvertExtension[outFile, ".bval"]];
+		ExportBvec[grad, ConvertExtension[outFile, ".bvec"]];
 		BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
 
 		(*Delete used files*)

@@ -154,7 +154,7 @@ the key and every Target/Segmentation list must start with a dataset key.
 2. `[{root, parts}, datType, con_String]`: per-stack input `.nii` names for contrast `con` (one per Label; `Volumes`
    only the first).
 3. `[{outRoot, (inRoot,) parts}, {datType, all}, targetList]`: resolves e.g. `["DIX_OS","megre","dix","wat"]`. If
-   `First[target]` is a known `Key` it is the key, else this dataset's key and the whole list is type+suf. Without
+   `First[target]` (stripped) is a known `Key` it is the key, else this dataset's key and the whole list is type+suf. Without
    `inRoot` one merged name; with `inRoot` the per-stack derived names of the target dataset (`tarStack` in Merge).
    Non-keyed targets pick the dataset by `InFolder` **and** `Type`, falling back to `InFolder === First[suf]` (Q2).
 
@@ -313,7 +313,7 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
 | | `Dixon-B` | Philips single 4D (mag/real/imag/phase interleaved), needs `EchoTime`; special case ImageType ending `FFE` (B0 only) | `""`, `ph`, `real`, `imag` |
 | | `Dixon-A` | **any vendor**. Every file with the exact ProtocolName gets a role from `DixonImageRole`: scanner maps by ImageType end without trailing `MAGNITUDE` (`dixonMapTags`), else (no `DIXON` tag) source type from the last tag (`MIXED`/`MAGNITUDE`, `PHASE`, `REAL`, `IMAGINARY`) or Siemens value 3 (`M`/`P`/`R`/`I`). No role → logged. One file per map (last), source echoes sorted by `EchoTime`, one series per echo time (last), scaled by `DixonSourceScale`: Philips `1000/2047`, phase `π(x-2047)/2047`; Siemens magnitude as stored, phase `π x/4096` (untested, Q15) | maps found (`wat fat inph outph fatfr t2star gof`) and `"" ph real imag` |
 | | `Dixon` | per-echo files per ImageType → 4D per ImageType. Philips R12+: `ORIGINAL` vs `DERIVED` reorder; older: Transpose | `""`, `ph`, `real`, `imag` |
-| | other | **nothing, silently** (Q12) | – |
+| | other | logged and skipped (Q12) | – |
 | dwi | Class `Volumes` | labels joined (`ConcatenateDiffusionData`), named after the first | Suffix |
 | | other | Siemens → `SeriesDescription`, else `ProtocolName` | Suffix + `.bval/.bvec`, json `Offset` |
 | mese | `Process.EchoTime` **and** non-consistent dcm2niix | single 4D nii (`ImportNiiT2` unless json has EchoTime+EchoTrainLength or Siemens); TE = `EchoTime·(1..n)` | Suffix |
@@ -643,7 +643,7 @@ step that ran (Convert and config steps never set 3). The script checks the wrap
 
 | # | Where | Issue |
 | --- | --- | --- |
-| Q1 ✔ | `BuildBidsNameFromConfig` vs `CheckDataDescription` | **Open.** `Key` is stripped (`DIX_OS`→`DIXOS`) but `isKey` compares the **unstripped** `First[target]`, so keys with `_ - . space` are never recognised in Merge/Segment/Tractography targets (boch config). Analysis strips correctly. |
+| Q1 ✔ | `BuildBidsNameFromConfig` vs `CheckDataDescription` | **Fixed.** `Key` is stored stripped (`DIX_OS`→`DIXOS`), so the first element of a target is stripped before it is compared. |
 | Q2 ✔ | `BuildBidsNameFromConfig` | **Fixed.** Non-keyed targets match `InFolder` and `Type` (megre and tse both in `dix`), fallback folder-only. |
 | Q3 ✔ | Merge `SplitRegistration` | **Fixed.** Example configs wrote `"Split"` (never read); renamed. |
 | Q4 ✔ | Analysis `MaskErosion` | **Fixed in configs.** Read from `Analysis`, not `Analysis.Options`; example configs moved. `TractWeighting` is read from `Analysis`. |
@@ -653,8 +653,8 @@ step that ran (Convert and config steps never set 3). The script checks the wrap
 | Q8 ✔ | `CheckDataDescription` | **Fixed.** `Chunks` missing from the label check, misplaced bracket. |
 | Q9 ✔ | Segment Registration | **Fixed.** Registered three single slices; string `"Automatic"` wrote `done` without running; missing files crashed. |
 | Q10 ✔ | Analysis | **Fixed.** `segF` not in Block locals. |
-| Q11 | Convert dwi | **Open.** Missing bval/bvec only warns; export then runs with undefined `data`/`vox`. |
-| Q12 | Convert megre/tse | **Open.** Unknown `Process.Method` has no default branch: silently nothing. Anat types are not converted. |
+| Q11 ✔ | Convert dwi | **Fixed.** Without bval/bvec the dataset is logged and skipped and the raw files are kept; it used to delete them without output. |
+| Q12 ✔ | Convert megre/tse | **Fixed.** An unknown `Process.Method` is logged and skipped. Anat types are still not converted. |
 | Q13 | Convert globbing | **Open.** Convert's own `*<label>*` glob matches longer labels (`DIXON1` ↔ `DIXON10`). Process uses `BidsJsonFiles` (whole entity). |
 | Q14 | `BidsFolderLoop` step 1 | **Open.** `CheckDataDescription` runs on the `conversion` block; result unused. |
 | Q15 | Convert Dixon-A Siemens | **Open.** Phase/real/imag scaling untested (no data); the log flags it. Magnitude tested. |
