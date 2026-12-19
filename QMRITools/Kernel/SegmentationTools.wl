@@ -99,7 +99,8 @@ reconstructed volume rather than class probabilities (e.g. a self-supervised pre
 ClassifyData::usage = 
 "ClassifyData[data, method] classifies the input data using the Body classification network. 
 Method \"Body\" returns {side, positions}. Any method containing \"Side\" returns the detected side only. 
-Any other method returns the raw network output."
+Any other method returns the raw network output.
+ClassifyData[{data, vox}, method] additionally gives the voxel size, used for the slice ranges of the positions. Without vox {5, 1, 1} mm is assumed."
 
 
 ShowTrainLog::usage =
@@ -214,6 +215,7 @@ SplitDataForSegmentation[data, what] splits for the specified region. What can b
 \"LowerLegs\", \"Hip\", \"Shoulder\", or \"Arm\".
 SplitDataForSegmentation[data, seg] splits both data and segmentation identically for \"Legs\".
 SplitDataForSegmentation[data, seg, what] does the same for the specified region.
+In all cases data can also be {data, vox}, vox is used for the slice ranges of the locations. Without vox {5, 1, 1} mm is assumed.
 Output is {{patches, ranges, dim}, locations}."
 
 
@@ -388,6 +390,8 @@ TrainSegmentationNetwork::loss = "Unknown loss function should be one of {\"Dice
 
 TrainSegmentationNetwork::nofiles = "No training data files found."
 
+TrainSegmentationNetwork::empty = "No training data files found in `1`, the folder is missing or empty and is skipped."
+
 TrainSegmentationNetwork::nullbatch = "A producer link returned Null instead of a training batch."
 
 
@@ -439,25 +443,30 @@ Begin["`Private`"]
 $BodyPositionClasses = {"LowerLegs", "Knee", "UpperLegs", "Hip", "Torso", "Shoulder", "HeadNeck"};
 
 
+(*voxel size in mm assumed if none is given, rather too small than too big such that the ranges of the locations are not cut*)
+$DefaultVoxelSize = {5., 1., 1.};
+
+
+(*Offset is in mm and shifts the start and end of the slices found by the PositionClasses*)
 $SegmentationLocations = <|
 	"LowerLegs" -> <|"Net2D" -> "SegLegMuscle2D", "Net3D" -> "SegLegMuscle3D",
 		"TrainLabels" -> "LegLowerTrainLabels", "PositionClasses" -> {"LowerLegs", "Knee"}, 
-		"Offset" -> {0, 5}|>,
+		"Offset" -> {0, 30}|>,
 	"UpperLegs" -> <|"Net2D" -> "SegThighMuscle2D", "Net3D" -> "SegThighMuscle3D",
-		"TrainLabels" -> "LegUpperTrainLabels", "PositionClasses" -> {"Knee", "UpperLegs", "Hip"}, 
-		"Offset" -> {-5, 0}|>,
+		"TrainLabels" -> "LegUpperTrainLabels", "PositionClasses" -> {"Knee", "UpperLegs"}, 
+		"Offset" -> {-30, 210}|>,
 	"Hip" -> <|"Net2D" -> "SegHipMuscle2D", "Net3D" -> "SegHipMuscle3D",
 		"TrainLabels" -> "HipTrainLabels", "PositionClasses" -> {"Hip", "Torso"}, 
-		"Offset" -> {-25, 5}|>,
+		"Offset" -> {-150, 30}|>,
 	"Torso" -> <|"Net2D" -> Missing["NotImplemented"], "Net3D" -> Missing["NotImplemented"],
 		"TrainLabels" -> "TorsoTrainLabels", "PositionClasses" -> {"Hip", "Torso", "Shoulder"}, 
-		"Offset" -> {-5, 0}|>,
+		"Offset" -> {-30, 0}|>,
 	"Shoulder" -> <|"Net2D" -> "SegShoulderMuscle2D", "Net3D" -> "SegShoulderMuscle3D",
 		"TrainLabels" -> "ShoulderTrainLabels", "PositionClasses" ->{"Torso", "Shoulder", "HeadNeck"}, 
-		"Offset" -> {-5, 0}|>,
+		"Offset" -> {-30, 0}|>,
 	"HeadNeck" -> <|"Net2D" -> Missing["NotImplemented"], "Net3D" -> Missing["NotImplemented"],
 		"TrainLabels" -> "HeadNeckTrainLabels", "PositionClasses" -> {"Shoulder", "HeadNeck"}, 
-		"Offset" -> {-5, 0}|>,
+		"Offset" -> {-30, 0}|>,
 	"Arm" -> <|"Net2D" -> Missing["NotImplemented"], "Net3D" -> "SegArmMuscle3D",
 		"TrainLabels" -> "ArmTrainLabels" (*no PositionClasses/Offset*)|>
 |>;
@@ -658,7 +667,9 @@ Options[ClassifyData] = {
 
 SyntaxInformation[ClassifyData] = {"ArgumentsPattern" -> {_, _, OptionsPattern[]}};
 
-ClassifyData[dat_, met_, OptionsPattern[]] := Block[{
+ClassifyData[dat_?ArrayQ, met_, opts:OptionsPattern[]] := ClassifyData[{dat, $DefaultVoxelSize}, met, opts]
+
+ClassifyData[{dat_?ArrayQ, vox_?VectorQ}, met_, OptionsPattern[]] := Block[{
 		dev, mask, mon, net, imSize, ims, class, side
 	},
 
@@ -680,7 +691,7 @@ ClassifyData[dat_, met_, OptionsPattern[]] := Block[{
 	side = Last@Keys@Sort@Counts@class["Side"];
 	Switch[met,
 		"Side", side,
-		"Body", {side, FindBodyPos[class["Position"], mon, False]},
+		"Body", {side, FindBodyPos[class["Position"], mon, False, First@vox]},
 		_, class
 	]
 ]
@@ -694,7 +705,9 @@ FindBodyPos[class_] := FindBodyPos[class, False, False]
 
 FindBodyPos[class_, mon_]:=FindBodyPos[class, mon, False]
 
-FindBodyPos[class_, mon_, debug_] := Block[{selection, locations, locationsR, len, classI, classN, n, xVars, eVars, dVars,
+FindBodyPos[class_, mon_, debug_] := FindBodyPos[class, mon, debug, First@$DefaultVoxelSize]
+
+FindBodyPos[class_, mon_, debug_, thick_] := Block[{selection, locations, locationsR, len, classI, classN, n, xVars, eVars, dVars,
 	pad, x, e, d, cons, sol, classF, offset, what, lab, pos, found, classIn, plot},
 
 	(*pull per-location classifier ranges and offsets from the central location table*)
@@ -750,7 +763,8 @@ FindBodyPos[class_, mon_, debug_] := Block[{selection, locations, locationsR, le
 
 	(*figure out which slices belong to which body pos*)
 	selection = Select[{#, $SegmentationLocations[#, "PositionClasses"]}& /@ Keys[$SegmentationLocations], ListQ[Last[#]] &];
-	offset = $SegmentationLocations[#, "Offset"]&;
+	(*offsets are in mm, convert to slices*)
+	offset = Round[$SegmentationLocations[#, "Offset"] / thick]&;
 
 	(*classes actually found*)
 	found = DeleteDuplicates[classF] /. locations;
@@ -1007,7 +1021,7 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 
 		(*split the data in anatomical based patches for segmentation*)
 		time = First@AbsoluteTiming[
-			{{patch, pts, dim}, loc} = SplitDataForSegmentation[data, what, 
+			{{patch, pts, dim}, loc} = SplitDataForSegmentation[{data, If[rescale === Automatic, $DefaultVoxelSize, rescale[[2]]]}, what, 
 				Monitor -> monO, TargetDevice -> dev];
 		];
 
@@ -1026,6 +1040,9 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 			Return[$Failed, Block]
 		];
 
+		(*the confidence is also needed if parts can overlap*)
+		If[Length[loc] > 1, netOut = "Both"];
+
 		(*Perform the segmentation*)
 		time = First@AbsoluteTiming[
 			{seg, conf} = Transpose[MapThread[(
@@ -1034,13 +1051,16 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 				mon[{#2, net}, "Performing segmentation for: "];
 				seg = ApplySegmentationNetwork[#1, net, TargetDevice -> dev,
 					MaxMemorySize -> max, Monitor -> monO, NetworkOutput -> netOut];
-				{seg, conf} = If[bothOut, seg, {seg, 0 seg}];
+				{seg, conf} = If[netOut === "Both", seg, {seg, 0 seg}];
 				seg = ReplaceLabels[seg, #2, what];
 				{seg, conf}
 			) &, {patch, loc}]]];
 		mon["--------------------"];
 		mon[Round[time, .1], "Total time for segmentations [s]: "];
 		mon["--------------------"];
+
+		(*where parts overlap keep the most certain label*)
+		If[Length[loc] > 1, {seg, conf} = KeepMostCertain[seg, conf, pts, dim]];
 
 		(*Merge all segmentations for all expected labels*)
 		labs = GetSegmentationLabels /@ seg;
@@ -1067,6 +1087,26 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 	mon["--------------------"];
 
 	If[bothOut, {seg, conf}, seg]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*KeepMostCertain*)
+
+
+KeepMostCertain[seg_, conf_, pts_, dim_] := Block[{best, cer, rng},
+	(*integer confidence of the labels only, background does not compete*)
+	cer = MapThread[Round[1000 Normal[#1]] Unitize[Normal[#2]]&, {conf, seg}];
+	rng = Apply[Span, pts, {2}];
+
+	(*highest confidence of all parts per voxel*)
+	best = ConstantArray[0, dim];
+	Do[With[{r = Sequence @@ rng[[i]]},
+		best[[r]] += Ramp[cer[[i]] - best[[r]]]
+	], {i, Length[cer]}];
+
+	(*remove labels that are less certain and their confidence, with equal confidence both are kept*)
+	Transpose@MapThread[With[{keep = UnitStep[#3 - best[[Sequence @@ #4]]]}, {#1 keep, #2 keep}]&, {seg, conf, cer, rng}]
 ]
 
 
@@ -1113,17 +1153,19 @@ Options[SplitDataForSegmentation] = {
 
 SyntaxInformation[SplitDataForSegmentation] = {"ArgumentsPattern" -> {_, _., _., OptionsPattern[]}};
 
-SplitDataForSegmentation[data_?ArrayQ, seg_?ArrayQ, opt:OptionsPattern[]] := SplitDataForSegmentation[data, seg, "Legs", opt]
+SplitDataForSegmentation[data_, seg_?ArrayQ, opt:OptionsPattern[]] := SplitDataForSegmentation[data, seg, "Legs", opt]
 
-SplitDataForSegmentation[data_?ArrayQ, seg_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := Block[{dat,pts,dim,loc, segPatch},
+SplitDataForSegmentation[data_, seg_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := Block[{dat,pts,dim,loc, segPatch},
 	{{dat, pts, dim}, loc} = SplitDataForSegmentation[data, what, opt];
 	segPatch = GetPatch[seg, pts];
 	{{dat, pts, dim}, {segPatch, pts, dim}, loc}
 ]
 
-SplitDataForSegmentation[data_?ArrayQ, opt:OptionsPattern[]] := SplitDataForSegmentation[data, "Legs", opt]
+SplitDataForSegmentation[data_, opt:OptionsPattern[]] := SplitDataForSegmentation[data, "Legs", opt]
 
-SplitDataForSegmentation[data_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := Block[{
+SplitDataForSegmentation[data_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := SplitDataForSegmentation[{data, $DefaultVoxelSize}, what, opt]
+
+SplitDataForSegmentation[{data_?ArrayQ, vox_?VectorQ}, what_?StringQ, opt:OptionsPattern[]] := Block[{
 		dim, whatSide, side, whatPos, dat, right, left, cut, pts, loc,
 		monO, mon, overP, dev, over, locs, class
 	},
@@ -1133,7 +1175,7 @@ SplitDataForSegmentation[data_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := B
 
 	(*Based on the body location tag decide what to do with the classification*)
 	class = Switch[$SegmentationGroups[what, "Classify"],
-		"Position", ClassifyData[data, "Body", TargetDevice -> "CPU", Monitor -> monO],
+		"Position", ClassifyData[{data, vox}, "Body", TargetDevice -> "CPU", Monitor -> monO],
 		"Side", {ClassifyData[data, "Side", TargetDevice -> "CPU", Monitor -> monO], 
 			{#, {1, dim[[1]]}}& /@ $SegmentationGroups[what, "Locations"]},
 		"None", {"Both", {#, {1, dim[[1]]}}& /@ $SegmentationGroups[what, "Locations"]},
@@ -1280,7 +1322,8 @@ ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 		{patch, pts} = DataToPatches[data, size, PatchNumber -> 0, PatchPadding->pad];
 		mon[{size, Length@patch}, "Patch size and created number of patches is:"];
 		mon[mem, "Estimated memory need is:"];
-		patch = If[is2D, ({#}& /@ normF[#])& /@ patch, {normF[#]}&/@patch];
+		(*2D networks are trained on slices normalized one by one*)
+		patch = If[is2D, (normF[{#}]& /@ #)& /@ patch, {normF[#]}&/@patch];
 
 		(*perform the segmentation*)
 		If[node==="",
@@ -1444,7 +1487,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		netOpts, batch, roundLength, rounds, data, nChan, nClass, outName, ittString,
 		patch, augment, netIn, ittTrain, testData, testVox, testSeg, im, patches, pLen, is2D,
 		monitorFunction, netMon, netOut, trained, l2reg, pad, batchFunction, trainFunc, trainOpts, base,
-		validation, files, loss, rep, learningRate, schedule, dims, tar, logFile, allOpts, parallel,
+		validation, files, file, loss, rep, learningRate, schedule, dims, tar, logFile, allOpts, parallel,
 		nProducers, loadData, queueVars, produced, used, ready, activeProducers, trainingDone, index, 
 		deadL, nullCount, nVal, makeVal, maxProducers, links, patchNClass, batchOptsSeq, producerStatus, 
 		roundImage, freezeDepth, chanIn, lrMult, pretrain, testDataRaw, dispDat, testFile, 
@@ -1486,7 +1529,11 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 	pad = If[NumberQ[pad] && !is2D, Round[pad], False];
 
 	(*get the train data files*)
-	files = Flatten[FileNames["*.wxf", #] & /@ Flatten[{inFol}]];
+	files = Flatten[(
+		file = FileNames["*.wxf", #];
+		If[file === {}, Message[TrainSegmentationNetwork::empty, #]];
+		file
+	)& /@ Flatten[{inFol}]];
 	If[files === {}, 
 		Return[Message[TrainSegmentationNetwork::nofiles]; $Failed],
 		MonitorFunction[Length@files, "Files for training: "];
@@ -2118,7 +2165,7 @@ AugmentTrainingData[dat_?ArrayQ, vox_, aug_?AssociationQ, opts:OptionsPattern[]]
 
 
 AugmentTrainingDataI[{dat_?ArrayQ, seg_}, vox_, aug_?AssociationQ, OptionsPattern[]] := Block[{
-		datT, segT, cr, w, s, dim, flip, rot, scale, noise, blur, bias, isNot2D, datOnly, datC
+		datT, segT, cr, w, s, flip, rot, scale, noise, blur, bias, isNot2D, datOnly, datC
 	},
 
 	(*prep data*)
@@ -2169,9 +2216,7 @@ AugmentTrainingDataI[{dat_?ArrayQ, seg_}, vox_, aug_?AssociationQ, OptionsPatter
 	];
 	(*Augmentation of bias field, a smooth multiplicative field mimicking coil sensitivity variation, only on foreground*)
 	If[bias && Coin[], 
-		dim = Dimensions@datT;
-		datT = datT RescaleData[(1 + GaussianFilter[RandomReal[{-.5, .5}, 
-			Ceiling[dim/2]], Max[dim/2]/RandomReal[{3, 10}]]), dim];
+		datT = datT BiasField[Dimensions@datT, RandomReal[{0.2, 0.6}]]
 	];
 	(*Augmentation of noise*)
 	If[noise && Coin[], datT = AddSaltAndRice[datT, RandomReal[{5, 50}], CoinN[] RandomReal[{0.001, 0.01}]]];
@@ -2184,6 +2229,21 @@ AugmentTrainingDataI[{dat_?ArrayQ, seg_}, vox_, aug_?AssociationQ, OptionsPatter
 			{ToPackedArray[N[datT]], ToPackedArray[Round[segT]]}
 		]
 	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BiasField*)
+
+
+(*smooth field from a few random points, weighted per direction so it never exceeds 1 +/- amp*)
+BiasField[dim_, amp_] := Block[{n, weights},
+	n = RandomInteger[{3, 6}, 3];
+	weights = MapThread[
+		#/Total[#]& /@ Exp[-2. Outer[Subtract, Subdivide[1., #2, Max[#1 - 1, 1]][[;; #1]], Range[#2]]^2]&, 
+		{dim, n}];
+	(*apply the weights along each direction, the transpose cycles the dimensions*)
+	Fold[Transpose[#2 . #1, {3, 1, 2}]&, RandomReal[{1 - amp, 1 + amp}, n], weights]
 ]
 
 
@@ -2354,7 +2414,7 @@ GetTrainData[dataSets_, nBatch_, {patch:{__Integer}, nClass_}, OptionsPattern[]]
 			AugmentTrainingData[dat, vox, aug, "Augment2D" -> is2D, "MaskedPretraining" -> True],
 			AugmentTrainingData[{dat, Normal@seg}, vox, aug, "Augment2D" -> is2D]
 		];
-		{dat, seg} = PatchTrainingData[{dat, seg}, patch, nSet];
+		{dat, seg} = PatchTrainingData[{dat, seg}, patch, nSet, !pretrain];
 
 		datO = Join[datO, dat];
 		segO = Join[segO, seg];
@@ -2411,7 +2471,7 @@ AddPadding[dat_, seg_, p_] := Block[{datPatch, segPatch, pad},
 (*PatchTrainingData*)
 
 
-PatchTrainingData[{dat_, seg_}, patch_, n_] := Block[{
+PatchTrainingData[{dat_, seg_}, patch_, n_, labelPatch_:True] := Block[{
 		pLen, dLen, patchI, nI, pts, datP, segP, slice, sel
 	},
 	pLen = Length@patch;
@@ -2419,8 +2479,13 @@ PatchTrainingData[{dat_, seg_}, patch_, n_] := Block[{
 	{patchI, nI} = If[pLen === 2, {Prepend[patch, dLen], 1}, {patch, n}];
 
 	(*by overlapping patches with PatchNumber more random patches per data are created*)
-	{datP, pts} = DataToPatches[dat, patchI, nI, PatchNumber -> 2];
-	segP = First@DataToPatches[seg, patchI, pts];
+	pts = If[labelPatch,
+		(*patches that contain a random label, each label has the same chance*)
+		GetLabelPatchRanges[GetPatchRanges[dat, patchI, "All", {2, 0}], seg, nI],
+		GetPatchRanges[dat, patchI, nI, {2, 0}]
+	];
+	datP = GetPatch[dat, patchI, pts];
+	segP = GetPatch[seg, patchI, pts];
 
 	(*for 2D patches randomly select slices from single patch*)
 	{datP, segP} = Switch[pLen,
@@ -2434,6 +2499,26 @@ PatchTrainingData[{dat_, seg_}, patch_, n_] := Block[{
 	(*only select patches where the data is not 0.*)
 	sel = Unitize[Mean[Flatten[#]]& /@ datP];
 	{Pick[datP, sel, 1], Pick[segP, sel, 1]}
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*GetLabelPatchRanges*)
+
+
+GetLabelPatchRanges[pts_, seg_, n_] := Block[{vec, labs, lab, vox},
+	vec = Round@Flatten[seg];
+	labs = DeleteCases[DeleteDuplicates[vec], 0];
+	If[labs === {}, Return[RandomSample[pts, Min[{n, Length@pts}]], Block]];
+
+	DeleteDuplicates@Table[
+		(*random voxel of a random label*)
+		lab = RandomChoice[labs];
+		vox = RandomChoice@Pick[Range@Length@vec, vec, lab];
+		vox = 1 + IntegerDigits[vox - 1, MixedRadix[Dimensions@seg], 3];
+		(*random patch containing that voxel*)
+		RandomChoice@Select[pts, And @@ MapThread[#1[[1]] <= #2 <= #1[[2]]&, {#, vox}]&]
+	, {n}]
 ]
 
 

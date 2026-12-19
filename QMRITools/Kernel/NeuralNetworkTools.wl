@@ -1134,8 +1134,8 @@ ClassConfidence[data_] := ToPackedArray@ClassConfidenceC[Normal[data]]
 
 (*confidence = 1 - normalized entropy, the epsilon avoids Log[0] for zero-probability classes*)
 ClassConfidenceC = Compile[{{prob, _Real, 1}},
-	Round[Abs[Total[prob Log[prob + 1.*^-12]]/Log[Length[prob]]],.001]
-, RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}]
+	Round[1. - Abs[Total[prob Log[prob + 1.*^-12]]/Log[Length[prob]]],.001]
+, RuntimeAttributes -> {Listable}, Parallelization -> True, RuntimeOptions -> {"Speed", "WarningMessages" -> False}]
 
 
 (* ::Subsection::Closed:: *)

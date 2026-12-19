@@ -55,19 +55,19 @@ Everything anatomy-related is driven by three private tables. **Add or change an
 $BodyPositionClasses = {"LowerLegs","Knee","UpperLegs","Hip","Torso","Shoulder","HeadNeck"};  (* classifier output order = index *)
 
 $SegmentationLocations = <| loc -> <|"Net2D"->asset, "Net3D"->asset, "TrainLabels"->asset,
-                                    "PositionClasses"->{classes that count as this loc}, "Offset"->{startShift, endShift}|> |>
+                                    "PositionClasses"->{classes that count as this loc}, "Offset"->{startShift, endShift} in mm|> |>
 $SegmentationGroups    = <| what -> <|"Locations"->{loc..}, "Split"->"Find"|"Auto",
                                      "Classify"->"Position"|"Side"|"None", "OutputLabels"->asset|> |>
 ```
 
 | Location | Net2D / Net3D asset (file) | TrainLabels asset | PositionClasses | Offset |
 | --- | --- | --- | --- | --- |
-| LowerLegs | `SegLegMuscle2D/3D` (N6_LowerLeg_*) | `LegLowerTrainLabels` | LowerLegs, Knee | {0,0} |
-| UpperLegs | `SegThighMuscle2D/3D` (N5_UpperLeg_*) | `LegUpperTrainLabels` | Knee, UpperLegs, Hip | {0,0} |
-| Hip | `SegHipMuscle2D/3D` (N4_Hip_*) | `HipTrainLabels` | Hip, Torso | {-25,5} |
-| Torso | *NotImplemented* | `TorsoTrainLabels` | Hip, Torso, Shoulder | {-5,0} |
-| Shoulder | `SegShoulderMuscle2D/3D` (N2_Shoulder_*) | `ShoulderTrainLabels` | Torso, Shoulder, HeadNeck | {-5,0} |
-| HeadNeck | *NotImplemented* | `HeadNeckTrainLabels` | Shoulder, HeadNeck | {-5,0} |
+| LowerLegs | `SegLegMuscle2D/3D` (N6_LowerLeg_*) | `LegLowerTrainLabels` | LowerLegs, Knee | {0,30} |
+| UpperLegs | `SegThighMuscle2D/3D` (N5_UpperLeg_*) | `LegUpperTrainLabels` | Knee, UpperLegs | {-30,210} |
+| Hip | `SegHipMuscle2D/3D` (N4_Hip_*) | `HipTrainLabels` | Hip, Torso | {-150,30} |
+| Torso | *NotImplemented* | `TorsoTrainLabels` | Hip, Torso, Shoulder | {-30,0} |
+| Shoulder | `SegShoulderMuscle2D/3D` (N2_Shoulder_*) | `ShoulderTrainLabels` | Torso, Shoulder, HeadNeck | {-30,0} |
+| HeadNeck | *NotImplemented* | `HeadNeckTrainLabels` | Shoulder, HeadNeck | {-30,0} |
 | Arm | 3D only `SegArmMuscle3D` (N7_Arm_3D) | `ArmTrainLabels` | – (no position classifier) | – |
 
 `what` groups (the second argument of `SegmentData`, and the `Segment.Location` value in BIDS configs):
@@ -105,6 +105,9 @@ SegmentData[{data, vox}, what, opts]            overloads: data | {data,vox} | d
   check Net2D/Net3D exists for every loc, else Return[$Failed]
   per part: ApplySegmentationNetwork[part, netAsset, NetworkOutput->...]      (§3.2)
             ReplaceLabels[seg, {loc, side}, what]                             train labels -> output labels
+  KeepMostCertain[seg, conf, pts, dim]          only with > 1 part: in overlaps the label with the highest ClassConfidence
+                                                wins, background does not compete, ties go to the largest label (§4);
+                                                the confidence of the removed labels is removed too, so "Both" gives that of the kept label
   PatchesToData[segs, pts, dim, allLabels]      per-label largest component, overlaps resolved (§4)
   ReverseCrop -> RescaleSegmentation back to original dims
   NetworkOutput -> "Both" returns {seg, conf}; anything else returns seg only
@@ -138,14 +141,16 @@ Key facts:
 `FindBodyPos` fits a monotone integer staircase to the noisy per-slice position labels with
 `LinearOptimization` (an fit with jumps of 0 or 1, at most one jump per 4 consecutive slices, restricted to the
 largest gap-free run of observed labels). Each location's slice range is the union of its `PositionClasses`, shifted
-by `Offset`. Legacy class names `"Lower"`/`"Upper"` are mapped to `LowerLegs`/`UpperLegs`.
+by `Offset` (mm, converted with the slice thickness; `$DefaultVoxelSize` = {5, 1, 1} when no vox is given, rather too
+small than too big so nothing is cut). UpperLegs does not use the Hip class: its end is 210 mm past the UpperLegs class,
+so the thigh net does not run over the whole pelvis, where it was never trained. Legacy class names `"Lower"`/`"Upper"` are mapped to `LowerLegs`/`UpperLegs`.
 
 ### 3.2 `ApplySegmentationNetwork`
 
 - Single dataset: accepts an array, a nii path, or a 4D array (takes `[[All,1]]`). It autocrops, pads by
   `DataPadding`, then calls `FindPatchDim` to pick the **largest patch that fits `MaxMemorySize`** (default 32 GB on
   CPU, 8 GB on GPU). `ChangeNetDimensions` resizes the net, `DataToPatches` cuts the data, each patch is normalised
-  (`NormalizeData[.., "Uniform"]`), and the patches go through the net (`WorkingPrecision` is `"Mixed"` on a Windows
+  (`NormalizeData[.., "Uniform"]`; for a 2D net each slice on its own, as in training), and the patches go through the net (`WorkingPrecision` is `"Mixed"` on a Windows
   GPU, otherwise `"Real32"`).
 - `NetworkOutput`:
   - `"Segmentation"` → `ClassDecoder`, merged per label
@@ -184,7 +189,8 @@ reported memory is divided by 4 (an empirical factor).
 
 1. `SetMXenvironment["StartTrain"]`. Options are split into `MakeUnet` options (`netOpts`, via `FilterRules`) and
    training options. All option values are written to `<name>_settings.txt`.
-2. Training files: `*.wxf` in `inFol` (a string or a list of folders). Each file is `{data, seg, vox}` as written by
+2. Training files: `*.wxf` in `inFol` (a string or a list of folders). A missing or empty folder gives `::empty` and is
+   skipped. Each file is `{data, seg, vox}` as written by
    `PrepareTrainingData`.
 3. **Test set**: made by `MakeTestData` from the **first file** (2D: about 9 slices; 3D: a slab of 2×patch depth) and
    saved as `<name>_testSet.nii`. It is reused if its dimensions match the patch.
@@ -257,7 +263,10 @@ GetTrainData[dataSets, nBatch, {patch, nClass}, PatchesPerSet, AugmentData, PadD
     pick a random dataset: a .wxf path (Import) | {dat.nii, seg.nii} | in-memory {dat, seg, vox}
     4D data -> ONE random channel (multichannel is not really supported, see Q3)
     AugmentTrainingData (on the whole volume)
-    PatchTrainingData -> PatchesPerSet random patches (PatchNumber->2 overlap grid; 2D: full-slice patch, random slices)
+    PatchTrainingData -> PatchesPerSet patches from the overlap grid (PatchNumber->2), each chosen to contain a random
+      voxel of a random label (GetLabelPatchRanges), so small muscles count as much as large ones; pretraining or no
+      labels: random grid patches; 2D: full-slice patch, random slices on purpose, picking slices by label would
+      mean the net never sees a slice without muscle
     drop all-zero patches
   random subsample to nBatch; optional AddPadding (PadData: zero a random 0..p top/bottom slab in 30% of samples)
   NormalizeData "Uniform" per sample
@@ -281,7 +290,7 @@ or a partial association. Each step fires with probability 0.5 (`Coin[]`):
 | Rotate | z ±30°. y/x ±15° (not in 2D mode) |
 | Scale | per axis 0.6–1.6 (z not in 2D mode). Transforms use `DataTransformation` (data: order 1, seg: order 0) followed by a crop |
 | Blur | Gaussian blur σ 0.5–2, or an unsharp-mask sharpen of the foreground (50/50) |
-| Bias | a smooth multiplicative field |
+| Bias | `BiasField[dim, amp]`: smooth multiplicative field from 3–6 random points per direction, amplitude 0.2–0.6; never exceeds 1 ± amp. Don't make it by smoothing per-voxel noise, that averages to about 1 % |
 | Noise | `AddSaltAndRice`: Rician noise at SNR 5–50, plus salt/pepper in 50 % of cases (`SaltAndRiceC` writes 1./0.) |
 
 - In `"MaskedPretraining"` mode it returns `{corrupted, clean}`, where *clean* is the data **after the geometric steps
@@ -427,6 +436,7 @@ producer-status grid (Produced/Used per link), and check `ReadLinkL` timeouts (1
 | `DataToPatches`, `GetPatch`, `GetPatchRanges`, `GetPatchRangeI` | volume → patches |
 | `SetMXenvironment` | MXNet env presets `StartSegment`/`StartTrain`/`Reset` |
 | `SegmentData` | inference entry |
+| `KeepMostCertain` | resolve overlapping parts by confidence |
 | `ReplaceLabels` | train → output labels |
 | `SplitDataForSegmentation`, `CropPart` | anatomical splitting |
 | `ApplySegmentationNetwork` | run a net on data or a folder |
