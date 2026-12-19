@@ -281,6 +281,13 @@ F[x_] := ...
   `ListConvolve` for the mean and `MedFilter` (GeneralTools) for the median. The image `MedianFilter` is only correct
   for values in 0–1, which is why `MedFilter` rescales. `GaussianFilter`, `TotalVariationFilter` and the
   morphological functions are fine on arrays.
+- The sum of two `SparseArray`s can hold its values **out of voxel order**, so `["ExplicitValues"]` does not match
+  `["ExplicitPositions"]` of another array with the same pattern, without any message. Rebuild it first:
+  `SparseArray[sum]["ExplicitValues"]`. This is in the sparse path of `DataToVector` (GeneralTools), which feeds many
+  fits and `RemoveMaskOverlaps`: it adds an offset so that zeros inside the mask stay stored, and subtracts it again.
+  Wrong values after vectorizing: look there first. After a change there, check that
+  `First@DataToVector[SparseArray[d], m]` equals `First@DataToVector[d, m]` for 3D and 4D data with zeros and negative
+  values inside the mask.
 - The standard parallel idiom is `fun = If[par, DistributeDefinitions[...]; ParallelMap, Map]`. The link-based
   producer/consumer pool in `TrainSegmentationNetwork` is a bespoke exception, not a template.
 

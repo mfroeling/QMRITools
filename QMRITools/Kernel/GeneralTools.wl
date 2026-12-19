@@ -899,8 +899,9 @@ DataToVector[dataIn_, maskIn_] := Module[{data, sp, mask, depthDat, depthMask, d
 			(*to prevent memory blowup for large sparse arrays*)
 			min = (-Min[data] + 1) mask;
 			vec = mask data + min;
-			vec = vec["ExplicitValues"];
-			If[depth === 1,	Partition[vec, Last@Dimensions@data], vec] + min["ExplicitValues"]
+			(*SparseArray restores the voxel order, a sum can have its values out of order*)
+			vec = SparseArray[vec]["ExplicitValues"];
+			If[depth === 1,	Partition[vec, Last@Dimensions@data], vec] - min["ExplicitValues"]
 			,
 			(*normal data*)
 			Extract[data, coor]
