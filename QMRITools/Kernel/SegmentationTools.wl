@@ -1491,7 +1491,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		nProducers, loadData, queueVars, produced, used, ready, activeProducers, trainingDone, index, 
 		deadL, nullCount, nVal, makeVal, maxProducers, links, patchNClass, batchOptsSeq, producerStatus, 
 		roundImage, freezeDepth, chanIn, lrMult, pretrain, testDataRaw, dispDat, testFile, 
-		restartCycle, cycleRounds, cycleItt, valOut, makeTest
+		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell
 	},
 
 	SetMXenvironment["StartTrain"];
@@ -1632,10 +1632,20 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		Style["Training Round: " <> ToString[ittTrain], Bold, Large],
 		Image[im, ImageSize->{Automatic, 400}]
 	}, Alignment -> Center];
+	(*printed by the training itself, a Dynamic times out while the test net blocks the kernel*)
+	roundCell = {};
+	showRound[] := (
+		NotebookDelete[roundCell];
+		roundCell = PrintTemporary[If[IntegerQ[activeProducers],
+			Column[{producerStatus[False], roundImage[]}, Alignment -> Center],
+			roundImage[]
+		]];
+	);
 
 	(*Monitor function*)
 	With[{mon = <|"outName" -> outName, "ittString" -> ittString, "testData" -> testData,
-			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain|>},
+			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain,
+			"show" -> parallel =!= "Parallel"|>},
 		monitorFunction = (
 			ittTrain += rep;
 			base = mon["outName"][mon["ittString"][#1]<>#2]&;
@@ -1653,6 +1663,8 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 			(*export network, delete the previous itt*)
 			Export[base[ittTrain,".wlnet"], netMon];
 			Quiet@DeleteFile[base[ittTrain-2 rep, ".wlnet"]];
+			(*the "Parallel" trainer runs on a subkernel, there the master shows the figure*)
+			If[mon["show"], showRound[]];
 		)&;
 	];
 
@@ -1735,8 +1747,6 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 	(*start training*)
 	Switch[parallel,
 		False,
-			(*sequential monitor and train*)
-			PrintTemporary[Dynamic[roundImage[], UpdateInterval -> 1]];
 			trained = trainFunc[batchFunction];
 		,
 		True,
@@ -1751,8 +1761,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 
 			(*Monitor training and producing*)
 			Pause[5]; (*give everything time to settle*)
-			PrintTemporary[Dynamic[Column[{producerStatus[False], roundImage[]}
-				, Alignment -> Center], UpdateInterval -> 1]];
+			showRound[];
 
 			(*train using the links as the batch source, always close the links after - trained or aborted*)
 			CheckAbort[
