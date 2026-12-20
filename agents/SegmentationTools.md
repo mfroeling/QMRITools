@@ -157,6 +157,10 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
   - `"Confidence"` → `ClassConfidence`, averaged
   - `"Both"`
   - `"Volume"` → a raw averaged volume (for pretrained reconstruction nets)
+- `MirrorInference -> True` (default `False`, also on `SegmentData`) runs each patch a second time left-right mirrored and
+  averages the class probabilities before `ClassDecoder`/`ClassConfidence`. Doubles the network time. Last axis only, the
+  only flip used in training (§7): level 4 of the net input (`{1,z,y,x}`, 2D `{z,1,y,x}`) and level 3 of its output
+  (`{z,y,x,class}`); a net trained with `"Flip" -> False` should not use it.
 - The third argument `node` returns the activation of a named layer for the **first patch only** (for debugging and
   feature inspection).
 - Folder mode `ApplySegmentationNetwork[{datFol,outFol} | {{datFol,outFol},{inTag,outTag}} | {{..},startIndex}, net]`

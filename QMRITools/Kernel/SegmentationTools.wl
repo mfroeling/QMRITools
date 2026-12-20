@@ -310,6 +310,10 @@ MaxMemorySize::usage =
 SegmentationDimension::usage = 
 "SegmentationDimension is an option for SegmentData. The default value is \"3D\" but can also be set to \"2D\" to used 2D slice by slice segmentation."
 
+MirrorInference::usage = 
+"MirrorInference is an option for SegmentData and ApplySegmentationNetwork. If True the network is also applied to the left-right mirrored data
+and the class probabilities of both are averaged. Doubles the network time. Only use for networks trained with flip augmentation."
+
 DataPadding::usage = 
 "DataPadding is an option for ApplySegmentationNetwork. Defines how much to pad the data patches in all directions."
 
@@ -970,6 +974,7 @@ Options[SegmentData] = {
 	MaxMemorySize->Automatic,
 	SegmentationDimension -> "3D",
 	NetworkOutput -> "Segmentation",
+	MirrorInference -> False,
 	Monitor->False
 };
 
@@ -987,14 +992,14 @@ SegmentData[datI_, vox_?VectorQ, what_?StringQ, opts:OptionsPattern[]] := Segmen
 
 SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 		dev, max, mon, patch, pts, dim ,loc, net, seg, all, data, mask, conf, dimR, crop,
-		time, timeAll, monO, sDim, dimI, rescale, labs, netOut, bothOut, GetNetwork
+		time, timeAll, monO, sDim, dimI, rescale, labs, netOut, bothOut, mirror, GetNetwork
 	},
 
 	SetMXenvironment["StartSegment"];
 
 	timeAll = First@AbsoluteTiming[
-		{dev, max, mon, sDim, netOut} = OptionValue[{TargetDevice, MaxMemorySize, Monitor,
-			SegmentationDimension, NetworkOutput}];
+		{dev, max, mon, sDim, netOut, mirror} = OptionValue[{TargetDevice, MaxMemorySize, Monitor,
+			SegmentationDimension, NetworkOutput, MirrorInference}];
 		sDim = If[MemberQ[{"2D", "3D"}, sDim], sDim, "2D"];
 		bothOut = netOut === "Both";
 		netOut = If[bothOut, "Both", "Segmentation"];
@@ -1050,7 +1055,8 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 				mon["--------------------"];
 				mon[{#2, net}, "Performing segmentation for: "];
 				seg = ApplySegmentationNetwork[#1, net, TargetDevice -> dev,
-					MaxMemorySize -> max, Monitor -> monO, NetworkOutput -> netOut];
+					MaxMemorySize -> max, Monitor -> monO, NetworkOutput -> netOut,
+					MirrorInference -> mirror];
 				{seg, conf} = If[netOut === "Both", seg, {seg, 0 seg}];
 				seg = ReplaceLabels[seg, #2, what];
 				{seg, conf}
@@ -1238,7 +1244,8 @@ Options[ApplySegmentationNetwork] = {
 	DataPadding->0,
 	MaxMemorySize->Automatic,
 	Monitor->False,
-	NetworkOutput->"Segmentation"
+	NetworkOutput->"Segmentation",
+	MirrorInference->False
 }
 
 SyntaxInformation[ApplySegmentationNetwork] = {"ArgumentsPattern" -> {_, _, _., OptionsPattern[]}};
@@ -1282,10 +1289,11 @@ ApplySegmentationNetwork[dat_, netI_, opt:OptionsPattern[]] := ApplySegmentation
 ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 		dev, pad , lim, data, crp, net, dim, time, nodes, mem, dimO, size,
 		patch, pts, seg, mon, nClass, precision, normF,
-		is2D, netOut, segRaw, conf, merge
+		is2D, netOut, segRaw, conf, merge, mirror, applyNet
 	},
 
-	{dev, pad, lim, mon, netOut} = OptionValue[{TargetDevice, DataPadding, MaxMemorySize, Monitor, NetworkOutput}];
+	{dev, pad, lim, mon, netOut, mirror} = OptionValue[{TargetDevice, DataPadding, MaxMemorySize, Monitor,
+		NetworkOutput, MirrorInference}];
 	If[lim === Automatic, lim = If[dev==="CPU", 32, 8]];(*memory limit in GB*)
 	mon = If[mon, MonitorFunction, List];
 
@@ -1332,9 +1340,15 @@ ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 				PatchesToData[ArrayPad[#, -pad] & /@ p, Map[# + {pad, -pad} &, pts, {2}], dim, labs], -pad
 			], dimO, crp];
 
+			applyNet[inp_] := net[inp, TargetDevice->dev, WorkingPrecision ->precision];
+
 			time = First@AbsoluteTiming[
 				(*actually perform the segmentation with the NN*)
-				segRaw = net[#, TargetDevice->dev, WorkingPrecision ->precision]& /@ patch;
+				segRaw = If[mirror,
+					(*average probabilities with those of the left-right mirrored data*)
+					(Normal@applyNet[#] + Reverse[Normal@applyNet[Reverse[#, 4]], 3]) / 2.,
+					applyNet[#]
+				]& /@ patch;
 				If[netOut === "Volume", seg = merge[segRaw]];
 				If[MemberQ[{"Segmentation", "Both"}, netOut], seg = merge[ClassDecoder /@ segRaw, Range[nClass]]];
 				If[MemberQ[{"Confidence", "Both"}, netOut], conf = merge[ClassConfidence /@ segRaw]];
@@ -1632,9 +1646,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		Style["Training Round: " <> ToString[ittTrain], Bold, Large],
 		Image[im, ImageSize->{Automatic, 400}]
 	}, Alignment -> Center];
-	(*the front end pulls the display so training never waits for it. NetTrain can block longer than the default timeout,
-	set for the session since every Dynamic on screen can time out, also the one in the printed network.
-	the image is only sent when it changes, a front end that stalls while receiving it blocks the kernel*)
+	(*show the producer counts and the training figure*)
 	showRound[] := (
 		If[$Notebooks, SetOptions[$FrontEndSession, DynamicEvaluationTimeout -> 3600]];
 		If[IntegerQ[activeProducers], PrintTemporary[Dynamic[producerStatus[False], UpdateInterval -> 1]]];
