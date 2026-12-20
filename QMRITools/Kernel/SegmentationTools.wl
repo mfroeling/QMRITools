@@ -305,7 +305,8 @@ previous run left off."
 
 
 MaxMemorySize::usage = 
-"MaxMemorySize is an option for SegmentData and ApplySegmentationNetwork. Defines the maximum memory a patch can use in Gb. Higher is better."
+"MaxMemorySize is an option for SegmentData and ApplySegmentationNetwork. Defines the maximum memory a patch can use in GB.
+Lower values give more and smaller patches, which is slower but can recover a missed muscle."
 
 SegmentationDimension::usage = 
 "SegmentationDimension is an option for SegmentData. The default value is \"3D\" but can also be set to \"2D\" to used 2D slice by slice segmentation."
