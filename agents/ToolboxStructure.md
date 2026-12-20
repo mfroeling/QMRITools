@@ -7,12 +7,24 @@ the docs, and whenever something "works on the second load only".
 - Index of all agent docs: [AGENTS.md](../AGENTS.md). Style: [CodeStyle.md](CodeStyle.md) (§2 has the file
   anatomy of a single subpackage). Code maps: [MuscleBidsTools.md](MuscleBidsTools.md),
   [SegmentationTools.md](SegmentationTools.md).
-- Counts below were measured with wolframscript at version 4.11.0 (2026-09-22) and only show the scale. Current
+- Counts below were measured with wolframscript at version 4.11.0 and only show the scale. Current
   per-package numbers, layers and cycles: `agents/callgraph/overview.md` (`wolframscript -file agents/callgraph.wls`).
 
 ---
 
-## 1. Repository and paclet layout
+## 1. Rules
+
+- The second `Get` pass is required. Never turn the load loop into `Needs` and do not reorder `$SubPackages` as if it were
+  a dependency order: the packages have cycles (§4, §6).
+- Keep top-level package code free of symbols from other packages (§4).
+- `...Private`PublicName` shadow symbols are normal leftovers, not a bug (§4).
+- Restart the kernel after changing private helpers; a reload does not clear them (§4).
+- A new user-settable `$` variable goes in the Unprotect list of `QMRITools.wl` (§3).
+- Documentation notebooks and guide pages are rebuilt by the user in one batch before a release. Do not edit them or run
+  `guidecheck.wls` per change; only mention that they are stale (§7).
+- Network weights and external binaries are not in git (§2).
+
+## 2. Repository and paclet layout
 
 ```text
 QMRITools/                         repo root
@@ -28,7 +40,7 @@ QMRITools/                         repo root
   agents/                          agent guides (this folder), callgraph.wls, guidecheck.wls, build_pdf.py
   docs/                            qmritools.com Jekyll site (index.md + images), not the paclet docs
   scripts/                         Install_QMRITools.wls, Segment_Nii.wls, MuscleBids.wls (CLI), segmentGUI.nb
-  buildscripts.nb                  build/release notebook (§6)
+  buildscripts.nb                  build/release notebook (§7)
   build/, build_tools/             build output and release notes (git-ignored)
   BIDS-config.docx                 old Muscle-BIDS manual (v1.1), replaced by `BIDS Example/BIDS-config.md` (+ .pdf)
 ```
@@ -41,16 +53,14 @@ with the released `.paclet`, or have to be copied in.
 | Group | Asset names → files |
 | --- | --- |
 | Resources | `Logo`, `Functions` (All-Functions.nb), `Demo`, `Demo_Unet`, `DemoData`, `ColorData` (SCMv8txt.zip), `GradientTool` |
-| NeuralNetworks | `Body` (position/side classifier), `Seg{Shoulder,Hip,Thigh,Leg}Muscle{2D,3D}`, `SegArmMuscle3D`; train label files `*TrainLabels` (N1–N7); output label files `MuscleLabels`, `MuscleLegLabels`, `MuscleShoulderLabels`, `MuscleArmLabels`, `MusclesAllLabels`, `MusclesLegAllLabels` (see SegmentationTools.md §2) |
+| NeuralNetworks | `Body` (position/side classifier), `Seg{Shoulder,Hip,Thigh,Leg}Muscle{2D,3D}`, `SegArmMuscle3D`; train label files `*TrainLabels` (N1–N7); output label files `MuscleLabels`, `MuscleLegLabels`, `MuscleShoulderLabels`, `MuscleArmLabels`, `MusclesAllLabels`, `MusclesLegAllLabels` (see SegmentationTools.md §3) |
 | Windows-x86-64 | `Elastix`, `Transformix`, `ElastixLib`, `pigz`, `DcmToNii` (current dcm2niix), `DcmToNii-Own`, `DcmToNii-25/24/23/21/20/19/17` (older dcm2niix versions, picked with `DcmToNii[UseVersion->]` / BIDS `conversion.Version`) |
 | MacOSX-x86-64 and MacOSX-ARM64 | `Elastix`, `Transformix`, `ElastixLib` (×2), `DcmToNii`. Both point at the same universal binaries in `Applications/MacOSX-x86-64` |
 | Linux | **none declared.** Registration and DICOM conversion have no bundled binaries on Linux |
 
----
+## 3. The loader, `Kernel/QMRITools.wl`, step by step
 
-## 2. The loader, `Kernel/QMRITools.wl`, step by step
-
-`Get["QMRITools`"]` (or `<< QMRIToolsDev``, see §4) runs this file:
+`Get["QMRITools`"]` (or `<< QMRIToolsDev``, see §5) runs this file:
 
 1. **`$HistoryLength = 0`** for the whole session (saves memory with large arrays). This is a user-visible side
    effect: `Out[n]` and `%` history stop working after loading.
@@ -61,7 +71,7 @@ with the released `.paclet`, or have to be copied in.
    - `$Legacy`: also load `Legacy.wl`, 69 public symbols
    - `$Loaded`, `$LoadedColor`: internal state that marks a reload
 4. `$SubPackages` is the ordered package list. The grouping comments in it ("core", "specific data types", "lots of
-   dependencies") are **not** a real dependency order (§3). `$Contexts` = `"QMRITools`" <> #`.
+   dependencies") are **not** a real dependency order (§4). `$Contexts` = `"QMRITools`" <> #`.
    `$InstalledVersion` is read from the PacletInfo of the paclet the loader file sits in (`$InputFileName`), so a
    dev load reports the dev version, not the newest installed one; `PacletFind` is only the fallback.
 5. **Reload branch** (only if `$Loaded` is True, i.e. a second `Get` in the same kernel):
@@ -88,9 +98,7 @@ so **every package sees every other package's public symbols**. Public symbols a
 Measured: a fresh load takes about 2 s; 953 public symbols (1022 with Legacy); 29 `QMRITools` contexts on
 `$ContextPath`; no public short name is defined in two packages.
 
----
-
-## 3. How loading really works: the depth-first cascade and the two passes
+## 4. How loading really works: the depth-first cascade and the two passes
 
 This is non-obvious and load-bearing.
 
@@ -117,16 +125,14 @@ Consequences and rules:
   `compress = ($OperatingSystem === "Windows")`). Put anything that needs another package inside a function, or in
   the loader after the loop (like the colour-data step).
 - Seeing a symbol like `QMRITools`X`Private`SomePublicName` while debugging is normal. It is only a problem if a live
-  definition uses it. The check script in §8 finds those.
+  definition uses it. The check script in §9 finds those.
 - **Dev reload caveat.** The reload branch clears only **public** symbols. Private definitions survive a second `Get`:
   - A renamed or re-patterned private helper keeps its old `DownValues` next to the new ones.
   - Memoised private caches persist (for example `GetNeuralNetI`, the segmentation network cache).
   - When private helpers are removed or their argument patterns change, **restart the kernel** (or `ClearAll` that
     private context) instead of relying on the reload.
 
----
-
-## 4. Development loading
+## 5. Development loading
 
 - `QMRIToolsDev` is a tiny local paclet (kept outside this repo) whose kernel file does
   `PacletDirectoryLoad["<repo>/QMRITools"]; PacletDataRebuild[]; Get["QMRITools`"]`, with `<repo>` the local clone.
@@ -137,9 +143,7 @@ Consequences and rules:
 - Because of the `Protected` attribute, redefining a public function in a notebook fails unless you `Unprotect` it
   first. Reloading via `<< QMRIToolsDev`` is the normal way to pick up edits.
 
----
-
-## 5. Package map and measured dependencies
+## 6. Package map and measured dependencies
 
 Columns: the guide page's description, which packages it **uses** (references their public symbols), and **used by**
 (how many packages reference it).
@@ -191,20 +195,18 @@ Reading the graph:
   `agents/callgraph.wls` recomputes these as strongly connected groups.
 
   This is why the all-see-all
-  `BeginPackage` plus two passes (§3) is needed. **No package order could load in a single pass.** Don't try to
+  `BeginPackage` plus two passes (§4) is needed. **No package order could load in a single pass.** Don't try to
   "fix" the order.
 - Where a helper lives is not always where you'd guess. For example `JoinSets` and `SplitSets` are in
   ProcessingTools, `DcmToNii` is in NiftiTools, `GetAssetLocation`, `ConvertExtension` and `MonitorFunction` are in
   GeneralTools, `CheckFile` and `MakeCheckFile` are in LoggingTools. Grep for `^Name\[` in `Kernel/` before assuming.
 
----
-
-## 6. Documentation and build
+## 7. Documentation and build
 
 **Paclet documentation** (`QMRITools/Documentation/English`):
 
 - **Main guide** `Guides/QMRITools.nb`: an abstract, then one `GuideText` cell per package (a link plus a one-line
-  description, the source of the descriptions in §5).
+  description, the source of the descriptions in §6).
 - **Package guides** `Guides/<Package>.nb` (28, hand-maintained): a title, an abstract, and flat
   `InlineGuideFunctionListing` groups of function links. Only GeneralTools uses `GuideFunctionsSubsection`
   subsections. **Options are not listed on guides**, only functions.
@@ -229,15 +231,13 @@ Reading the graph:
 agents/guidecheck.wls` reports the gaps. The docs (`.nb`) are rebuilt by the user in one batch before a release; don't
 edit them per change.
 
----
-
-## 7. Checklists
+## 8. Checklists
 
 **Add a public function to an existing package:**
 
 1. Add the `::usage` string in the front "Usage Notes" section, and a `::tag` message in "Error Messages" if needed.
 2. Add `Options[f]` and `SyntaxInformation[f]`, then the definition in its own `(* ::Subsubsection::Closed:: *)` cell.
-3. Keep top-level code free of cross-package symbols (§3).
+3. Keep top-level code free of cross-package symbols (§4).
 4. The docs are the user's pre-release build step (reference page, guide link). Mention it; don't hand-edit
    notebooks unasked.
 5. Reload with `<< QMRIToolsDev``. After changing private helper patterns, restart the kernel.
@@ -250,14 +250,12 @@ Unprotect list at the end of `QMRITools.wl`**.
 1. Create `Kernel/NewTools.wl` with the standard `BeginPackage[... Complement[QMRITools`$Contexts, ...]]` header.
 2. Add it to `$SubPackages` in `QMRITools.wl`, after the packages it mostly uses.
 3. Add `Guides/NewTools.nb` and a `GuideText` link on the main guide.
-4. Update §5 of this guide and AGENTS.md if it gets its own agent guide.
+4. Update §6 of this guide and AGENTS.md if it gets its own agent guide.
 
 **Add an asset:** put the file under `Resources/`, `NeuralNetworks/` or `Applications/<SystemID>/`, register it in
 `PacletInfo.wl` (per SystemID for binaries), and fetch it with `GetAssetLocation["Name"]`. Remember the Linux gap.
 
----
-
-## 8. Reproducing the measurements
+## 9. Reproducing the measurements
 
 All checks are short wolframscript scripts that load the dev paclet
 (`PacletDirectoryLoad[...]; Get["QMRITools`"]`) and then:

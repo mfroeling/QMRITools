@@ -7,7 +7,7 @@ before changing that file.
 
 - Find functions with a grep for `^Name\[`.
 - Index of all agent docs: [AGENTS.md](../AGENTS.md). House style: [CodeStyle.md](CodeStyle.md). The main consumer of `SegmentData` is the BIDS pipeline:
-  [MuscleBidsTools.md](MuscleBidsTools.md) §6.5.
+  [MuscleBidsTools.md](MuscleBidsTools.md) §7.5.
 - Network *construction* (`MakeUnet`, `AddLossLayer`, `ChangeNetDimensions`, `NetDimensions`, `ClassEncoder`/`ClassDecoder`/
   `ClassConfidence`, `MakeClassifyImage`, loss layers) lives in **NeuralNetworkTools.wl**. Segmentation label helpers
   (`SplitSegmentations`, `MergeSegmentations`, `ReplaceSegmentations`, `RemoveMaskOverlaps`, `RescaleSegmentation`,
@@ -17,15 +17,27 @@ before changing that file.
 
 ---
 
-## 1. The five subsystems
+## 1. Rules
+
+- Add or change anatomy in the tables (§3), not in code branches. Train and output label files must use the same names (§10).
+- Pass `{data, vox}`: without `vox` nothing is rescaled (§4).
+- All network inputs are normalised with `"Uniform"`, in training and inference (§4.2, §7).
+- The training counters and monitor state are `Block` locals shared through dynamic scoping. Do not convert them to
+  `Module` or move the helpers out of the call chain (§6.2).
+- Never push the training display to the front end: a stalled notebook halts the training (§6.1).
+- `nClass` and the test set come from the first training file on purpose (Q5). Dead producers are not relaunched (§6.2).
+- The augmentation and masking choices are intentional (§8, CodeStyle.md §11).
+- Splice master values with `With` in every `LinkWrite` (CodeStyle.md §5).
+
+## 2. The five subsystems
 
 | # | Subsystem | Entry points | Section |
 | --- | --- | --- | --- |
-| A | **Inference**: anatomy-aware whole-body segmentation | `SegmentData`, `SplitDataForSegmentation`, `ApplySegmentationNetwork`, `ClassifyData` | §3 |
-| B | **Patching**: data ↔ patches, merging | `DataToPatches`, `PatchesToData`, `FindPatchDim` | §4 |
-| C | **Training**: network training loop and batch producers | `TrainSegmentationNetwork`, `GetTrainData`, `AugmentTrainingData`, `FreezeEncoderLayers` | §5–§7 |
-| D | **Data prep and QC**: nii pairs → `.wxf` training sets | `PrepareTrainingData`, `CheckSegmentation`, `Make*Image/Grid`, `ShowTrainLog` | §8 |
-| E | **Metrics, labels and external tools** | `DiceSimilarity`, `JaccardSimilarity`, `SurfaceDistance`, `MakeDistanceMap`, `ImportITKLabels`, `MuscleLabelToName`, `RunMuscleMap`, `SegmentDataGUI` | §9 |
+| A | **Inference**: anatomy-aware whole-body segmentation | `SegmentData`, `SplitDataForSegmentation`, `ApplySegmentationNetwork`, `ClassifyData` | §4 |
+| B | **Patching**: data ↔ patches, merging | `DataToPatches`, `PatchesToData`, `FindPatchDim` | §5 |
+| C | **Training**: network training loop and batch producers | `TrainSegmentationNetwork`, `GetTrainData`, `AugmentTrainingData`, `FreezeEncoderLayers` | §6–§8 |
+| D | **Data prep and QC**: nii pairs → `.wxf` training sets | `PrepareTrainingData`, `CheckSegmentation`, `Make*Image/Grid`, `ShowTrainLog` | §9 |
+| E | **Metrics, labels and external tools** | `DiceSimilarity`, `JaccardSimilarity`, `SurfaceDistance`, `MakeDistanceMap`, `ImportITKLabels`, `MuscleLabelToName`, `RunMuscleMap`, `SegmentDataGUI` | §10 |
 
 Typical user flows:
 
@@ -45,9 +57,7 @@ TrainSegmentationNetwork[{trainFol, preFol}, "Start", MaskedPretraining -> True]
 TrainSegmentationNetwork[{trainFol, outFol}, preFol <> "/..._final.wlnet", FreezeEncoderDepth -> 3];
 ```
 
----
-
-## 2. Central tables: locations, groups, networks, labels
+## 3. Central tables: locations, groups, networks, labels
 
 Everything anatomy-related is driven by three private tables. **Add or change anatomy here, not in code branches.**
 
@@ -84,16 +94,14 @@ position/side classifier). They are resolved by `GetAssetLocation`. The label fi
 
 `SegmentationInfo[what, dim]` (private, right after the tables) reports what `SegmentData` uses for a group: locations,
 split, classify, the classifier and per location the network asset with its file name. `MuscleBidsSegmentI` writes it
-into the segmentation json (MuscleBidsTools.md §6). Keep it in sync when the tables change shape.
+into the segmentation json (MuscleBidsTools.md §7). Keep it in sync when the tables change shape.
 
 `GetNeuralNet[name]` loads a net from a file path or an asset name and **caches it per session** through the
 memoised helper `GetNeuralNetI`. `GetNeuralNet["Clear"]` resets the cache. NetGraph and NetChain inputs pass through
 unchanged. Only a loaded net is cached, so a fixed asset is found again without a restart. `SegmentData` loads the
 nets of the found locations before segmenting and returns `$Failed` with `SegmentData::net` when one does not load.
 
----
-
-## 3. Inference pipeline (`SegmentData`)
+## 4. Inference pipeline (`SegmentData`)
 
 ```text
 SegmentData[{data, vox}, what, opts]            overloads: data | {data,vox} | data,vox ; what default "Body"
@@ -101,14 +109,14 @@ SegmentData[{data, vox}, what, opts]            overloads: data | {data,vox} | d
   4D -> data[[All,1]]
   rescale vox -> {6,1.5,1.5} (3D) or {vox1,1.5,1.5} (2D)   ONLY if vox =!= {1,1,1}
   Mask[..,10] -> MaskData -> AutoCropData
-  SplitDataForSegmentation[data, what]  -> {{patches, pts, dim}, loc}         (§3.1)
+  SplitDataForSegmentation[data, what]  -> {{patches, pts, dim}, loc}         (§4.1)
   check Net2D/Net3D exists for every loc, else Return[$Failed]
-  per part: ApplySegmentationNetwork[part, netAsset, NetworkOutput->...]      (§3.2)
+  per part: ApplySegmentationNetwork[part, netAsset, NetworkOutput->...]      (§4.2)
             ReplaceLabels[seg, {loc, side}, what]                             train labels -> output labels
   KeepMostCertain[seg, conf, pts, dim]          only with > 1 part: in overlaps the label with the highest ClassConfidence
-                                                wins, background does not compete, ties go to the largest label (§4);
+                                                wins, background does not compete, ties go to the largest label (§5);
                                                 the confidence of the removed labels is removed too, so "Both" gives that of the kept label
-  PatchesToData[segs, pts, dim, allLabels]      per-label largest component, overlaps resolved (§4)
+  PatchesToData[segs, pts, dim, allLabels]      per-label largest component, overlaps resolved (§5)
   ReverseCrop -> RescaleSegmentation back to original dims
   NetworkOutput -> "Both" returns {seg, conf}; anything else returns seg only
 ```
@@ -121,7 +129,7 @@ Key facts:
 - A group containing a location without a net for the chosen dimension (`Torso`, `HeadNeck`, or `Arm` in 2D) returns
   `$Failed`.
 
-### 3.1 `SplitDataForSegmentation`
+### 4.1 `SplitDataForSegmentation`
 
 1. The group's `Classify` setting decides how the body is classified:
    - `"Position"` → `ClassifyData[data,"Body"]` → `{side, {{loc, {startSlice, endSlice}}..}}`
@@ -145,7 +153,7 @@ by `Offset` (mm, converted with the slice thickness; `$DefaultVoxelSize` = {5, 1
 small than too big so nothing is cut). UpperLegs does not use the Hip class: its end is 210 mm past the UpperLegs class,
 so the thigh net does not run over the whole pelvis, where it was never trained. Legacy class names `"Lower"`/`"Upper"` are mapped to `LowerLegs`/`UpperLegs`.
 
-### 3.2 `ApplySegmentationNetwork`
+### 4.2 `ApplySegmentationNetwork`
 
 - Single dataset: accepts an array, a nii path, or a 4D array (takes `[[All,1]]`). It autocrops, pads by
   `DataPadding`, then calls `FindPatchDim` to pick the **largest patch that fits `MaxMemorySize`** (default 32 GB on
@@ -159,7 +167,7 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
   - `"Volume"` → a raw averaged volume (for pretrained reconstruction nets)
 - `MirrorInference -> True` (default `False`, also on `SegmentData`) runs each patch a second time left-right mirrored and
   averages the class probabilities before `ClassDecoder`/`ClassConfidence`. Doubles the network time. Last axis only, the
-  only flip used in training (§7): level 4 of the net input (`{1,z,y,x}`, 2D `{z,1,y,x}`) and level 3 of its output
+  only flip used in training (§8): level 4 of the net input (`{1,z,y,x}`, 2D `{z,1,y,x}`) and level 3 of its output
   (`{z,y,x,class}`); a net trained with `"Flip" -> False` should not use it.
 - The third argument `node` returns the activation of a named layer for the **first patch only** (for debugging and
   feature inspection).
@@ -171,9 +179,7 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
 about ¼ of the in-plane size), then the larger in-plane dimension (down to 75 % of the ratio), then the other. The
 reported memory is divided by 4 (an empirical factor).
 
----
-
-## 4. Patching
+## 5. Patching
 
 - `GetPatchRangeI`: the number of patches per dimension is `Ceiling[(dim-2pad)/(patch-2pad)] + PatchNumber`, spread
   evenly. If `dim <= patch`, there is one range `{1,dim}` and the patch is **zero-padded on the right** by `GetPatch`.
@@ -185,11 +191,9 @@ reported memory is divided by 4 (an empirical factor).
   the largest connected component (`SmoothMask[MaskComponents->1]`), resolves overlaps (`RemoveMaskOverlaps`), and
   calls `MergeSegmentations`. **This is where "one cluster per muscle" is enforced.**
 
----
+## 6. Training: `TrainSegmentationNetwork`
 
-## 5. Training: `TrainSegmentationNetwork`
-
-### 5.1 Sequence
+### 6.1 Sequence
 
 1. `SetMXenvironment["StartTrain"]`. Options are split into `MakeUnet` options (`netOpts`, via `FilterRules`) and
    training options. All option values are written to `<name>_settings.txt`.
@@ -239,7 +243,7 @@ Output folder content (`<name>` = the output folder's base name): `<name>_settin
 `_validation.wxf`, `_itt_NNNN.{nii,png,wlnet}` (only the last 2 wlnets are kept), `<yyyymmddThhmmss>.json` logs (read
 by `ShowTrainLog`), `_trained.wxf`, `_final.wlnet`, `_final.onnx`.
 
-### 5.2 Batch sources: `UseParallelKernels`
+### 6.2 Batch sources: `UseParallelKernels`
 
 | Value | Path | How batches reach NetTrain |
 | --- | --- | --- |
@@ -263,9 +267,7 @@ Robustness rules shared by both parallel paths:
 - Machine gotcha: set the front-end option "Launch parallel kernels" to *not* "At startup". Otherwise every linked
   kernel spawns its own pool.
 
----
-
-## 6. `GetTrainData` and patch sampling
+## 7. `GetTrainData` and patch sampling
 
 ```text
 GetTrainData[dataSets, nBatch, {patch, nClass}, PatchesPerSet, AugmentData, PadData, MaskedPretraining]
@@ -287,9 +289,7 @@ GetTrainData[dataSets, nBatch, {patch, nClass}, PatchesPerSet, AugmentData, PadD
 
 `AugmentData`: `True`/`False`, `"2D"` (in-plane only: no out-of-plane rotation and no z-scaling), or `"3D"`.
 
----
-
-## 7. Augmentation (`AugmentTrainingData`)
+## 8. Augmentation (`AugmentTrainingData`)
 
 The switches are `AugmentationDefaults` = `Flip, Rotate, Scale, Noise, Blur, Bias` (all True). Pass `True`/`False`
 or a partial association. Each step fires with probability 0.5 (`Coin[]`):
@@ -313,12 +313,10 @@ or a partial association. Each step fires with probability 0.5 (`Coin[]`):
 in `MakeBlockMask`; target = `clean·mask` without dilation (dilation was tried and reverted); mask fill applied to the
 background too. Details are in CodeStyle.md §11.
 
----
-
-## 8. Training data preparation and QC
+## 9. Training data preparation and QC
 
 Optional first step, `MakeTrainData[{{d1, d2, n}..}]` (WIP): builds 4D contrast-blended data (for example Dixon
-outph→inph and wat→fat blends as channels). This is the intended input for the random-channel training (§6).
+outph→inph and wat→fat blends as channels). This is the intended input for the random-channel training (§7).
 
 `PrepareTrainingData[{labFol, datFol}, outFol]`:
 
@@ -342,9 +340,7 @@ monitor PNGs and the BIDS `_grid` images.
 `LoadLog` stitching the runs together. Gridlines mark run boundaries. It offers loss/metric toggles, log scale,
 Gaussian smoothing, browse/reload, and export to `TrainLogPlot.png`.
 
----
-
-## 9. Metrics, labels, external tools
+## 10. Metrics, labels, external tools
 
 - `DiceSimilarity` / `JaccardSimilarity`: per class, with **+1 smoothing** in numerator and denominator, so two empty
   segmentations score 1. A single class uses a compiled function. A list of classes uses `ClassOverlap`, which gets the
@@ -381,30 +377,6 @@ Gaussian smoothing, browse/reload, and export to `TrainLogPlot.png`.
   `Monitor->True` reports the steps through `MonitorFunction`. It returns `{seg, json}`.
 - `SegmentDataGUI[]` is a simple dialog (Legs/UpperLegs/LowerLegs/Shoulder, CPU only). See Q2.
 
----
-
-## 10. Known quirks and likely bugs
-
-✔ = confirmed with wolframscript. Ask the user before fixing an open one.
-
-| # | Where | Issue |
-| --- | --- | --- |
-| Q1 ✔ | `MakeDistanceMap` usage | **Fixed.** Positive inside, negative outside; usage says so. |
-| Q2 ✔ | `SegmentDataGUI` | **Fixed** asset name. **The GUI is dormant work in progress** (4 regions, CPU only, no vox passed). Only minimal fixes; ask before polishing. |
-| Q3 ✔ | `MultiChannel` | **Resolved: deferred.** It was a silent no-op (`ArrayDepth` on the ragged `{dat, seg, vox}`); now `nChan = 1` and the usage says the option has no effect yet. Real behaviour for 4D data: **random-channel training, first-channel inference**. A real implementation must also fix the channel count (4D layout is `{z, c, y, x}`), `MakeTestData`, inference and the `{#}` input wrapping. |
-| Q4 ✔ | `GetTrainData` overloads | **Fixed.** The core overload requires `{patch:{__Integer}, nClass_}`; keep the patch integer-typed. |
-| Q5 | `TrainSegmentationNetwork` | **Intentional.** `nClass` and the test set come from the first file; `PrepareTrainingData` guarantees consistent labels. Do not add a scan over all files. |
-| Q6 | `SegmentData` / `SplitDataForSegmentation` usage | **Fixed.** Both list all `what` groups; keep them in sync with `$SegmentationGroups`. |
-| Q7 | `FindBodyPos` comment | **Fixed** ("at most one jump within 4 slices"). |
-| Q8 | leaked private globals | **Fixed.** **Intentional globals (keep):** `segmentWindow` (GUI closes its previous window), `GetNeuralNetI` (session cache), `data`/`batchFunctionL` on producer link kernels, `data` and `queue1..n` on Parallel kernels. |
-| Q9 ✔ | `SegmentData` net check | **Fixed.** Loads the nets of the found locations, `SegmentData::net`, resets MX, returns `$Failed`; BIDS logs it and writes check `"error"`. |
-| Q10 | `SplitDataForSegmentation` | **Open, maybe intentional.** `TargetDevice` ignored for the classifier (hard-coded CPU, small net). |
-| Q11 | `MakeTrainData` / `NormDat` | **Needed, WIP.** From the author's shoulder-segmentation notebook: contrast-blended multi-channel training data. Its private `NormDat` shares the name with an unrelated MaskingTools `NormDat` (no clash). |
-| Q12 | `CopyTrainedNetwork` without `dim` | **Open.** Gives `N5_UpperLeg_.wlnet`, which matches no asset. |
-| Q13 ✔ | `GetNeuralNet` | **Fixed.** Failed loads are no longer memoised. |
-
----
-
 ## 11. Recipes
 
 **Add a body location or a new network:**
@@ -430,8 +402,6 @@ after `datC` is captured for pretraining).
 
 **Debug training throughput:** use `UseParallelKernels -> {True, 2}` for a small-scale run, watch the
 producer-status grid (Produced/Used per link), and check `ReadLinkL` timeouts (120 s at launch).
-
----
 
 ## 12. Function index
 
@@ -471,3 +441,30 @@ producer-status grid (Produced/Used per link), and check `ReadLinkL` timeouts (1
 | `ShowTrainLog`, `LoadLog` | training log viewer |
 | `SegmentDataGUI` | dialog |
 | `RunMuscleMap`, `FindMuscleMap`, `FindMuscleMapEnv`, `ImportMMLabels` | external MuscleMap |
+
+## 13. Quirks: open and intentional
+
+✔ = confirmed with wolframscript. Ask the user before fixing an open one.
+
+| # | Where | Issue |
+| --- | --- | --- |
+| Q2 ✔ | `SegmentDataGUI` | **Fixed** asset name. **The GUI is dormant work in progress** (4 regions, CPU only, no vox passed). Only minimal fixes; ask before polishing. |
+| Q3 ✔ | `MultiChannel` | **Resolved: deferred.** It was a silent no-op (`ArrayDepth` on the ragged `{dat, seg, vox}`); now `nChan = 1` and the usage says the option has no effect yet. Real behaviour for 4D data: **random-channel training, first-channel inference**. A real implementation must also fix the channel count (4D layout is `{z, c, y, x}`), `MakeTestData`, inference and the `{#}` input wrapping. |
+| Q5 | `TrainSegmentationNetwork` | **Intentional.** `nClass` and the test set come from the first file; `PrepareTrainingData` guarantees consistent labels. Do not add a scan over all files. |
+| Q8 | leaked private globals | **Fixed.** **Intentional globals (keep):** `segmentWindow` (GUI closes its previous window), `GetNeuralNetI` (session cache), `data`/`batchFunctionL` on producer link kernels, `data` and `queue1..n` on Parallel kernels. |
+| Q10 | `SplitDataForSegmentation` | **Open, maybe intentional.** `TargetDevice` ignored for the classifier (hard-coded CPU, small net). |
+| Q11 | `MakeTrainData` / `NormDat` | **Needed, WIP.** From the author's shoulder-segmentation notebook: contrast-blended multi-channel training data. Its private `NormDat` shares the name with an unrelated MaskingTools `NormDat` (no clash). |
+| Q12 | `CopyTrainedNetwork` without `dim` | **Open.** Gives `N5_UpperLeg_.wlnet`, which matches no asset. |
+
+## 14. Log: fixed quirks
+
+Kept so they are not fixed again.
+
+| # | Where | Issue |
+| --- | --- | --- |
+| Q1 ✔ | `MakeDistanceMap` usage | **Fixed.** Positive inside, negative outside; usage says so. |
+| Q4 ✔ | `GetTrainData` overloads | **Fixed.** The core overload requires `{patch:{__Integer}, nClass_}`; keep the patch integer-typed. |
+| Q6 | `SegmentData` / `SplitDataForSegmentation` usage | **Fixed.** Both list all `what` groups; keep them in sync with `$SegmentationGroups`. |
+| Q7 | `FindBodyPos` comment | **Fixed** ("at most one jump within 4 slices"). |
+| Q9 ✔ | `SegmentData` net check | **Fixed.** Loads the nets of the found locations, `SegmentData::net`, resets MX, returns `$Failed`; BIDS logs it and writes check `"error"`. |
+| Q13 ✔ | `GetNeuralNet` | **Fixed.** Failed loads are no longer memoised. |

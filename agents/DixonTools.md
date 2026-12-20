@@ -3,26 +3,39 @@
 Map of [QMRITools/Kernel/DixonTools.wl](../QMRITools/Kernel/DixonTools.wl): chemical-shift-encoded water-fat
 separation. It covers the field-map initialisation (`DixonPhase`), the IDEAL fit with a multi-peak or
 composition-based fat model (`DixonReconstruct`), fat fractions, simulation, echo-time optimisation and unwrapping. Read
-this before changing that file. Code state: 5.6.0 (2026-12-03). Find functions with a grep for `^Name\[`.
+this before changing that file. Code state: 5.6.0. Find functions with a grep for `^Name\[`.
 
 - Index: [AGENTS.md](../AGENTS.md). Style: [CodeStyle.md](CodeStyle.md). Units: [DataConventions.md](DataConventions.md)
-  §5. Main consumer: `BidsProcessDixon` ([MuscleBidsTools.md](MuscleBidsTools.md) §6.3).
+  §6. Main consumer: `BidsProcessDixon` ([MuscleBidsTools.md](MuscleBidsTools.md) §7.3).
 - Method: Froeling & Heskamp, NMR Biomed 2024, 10.1002/nbm.5217 (fat models, constrained vs unconstrained phase). The
-  code has changed since (Q19, Q20, §4b).
+  code has changed since (Q19, Q20, §5b).
 - `CholeskySolve` (used in `DixonFitC`) is in GeneralTools, `T2Fit` in RelaxometryTools, `PCADeNoise` in DenoiseTools.
-- Validation data and scripts for the 2026-11 work are in the author's MOTION research folder (`drift_report.md`,
-  `paper.md`, `scripts/inmodel_test.wls`, `scripts/toolbox_test.wls`), not in this repo.
+- Validation data and scripts are with the author, not in this repo.
 
 ---
 
-## 1. The pipeline (BIDS `Dixon-A`, raw complex echoes)
+## 1. Rules
+
+- **Echo times in seconds**, B0 in Hz, θ0 and φ0 in cycles, θ1 in Hz (§3).
+- A wrong B0 or θ0 alias is a water-fat swap that the fit cannot repair; only `DixonPhase` can (§7). Rerun the regression
+  stacks (§11) after changing `DixonPhase`.
+- With complex amplitudes φ0 is not fitted: the fit would be singular (§5).
+- `DixonPhaseCorrection` and `DixonFixBonds` are off by default, and off must stay identical (`===`) to the code without
+  them (§5b). Use both together for "CallDB"/"FitDB".
+- The echo phase is one smooth field over the whole mask, never per leg or object (§5b).
+- Do not use `FindEdgeCut` (silently returns an empty cut, §4) and do not re-add `FillBackground` before the median
+  filter (Q13).
+- `DixonFitC` must compile without `MainEvaluate` and `CompiledFunctionCall`; test the parallel path too (§8).
+- Fit Dixon on its own data (user decision). Other contrasts (EPG) are for comparison only.
+
+## 2. The pipeline (BIDS `Dixon-A`, raw complex echoes)
 
 ```text
 real, imag {z, echo, y, x}
   → background mask (Mask 15, MaskComponents -> 2, dilation 1) → PCADeNoise (complex, patch, kernel 5)
-  → DixonPhase       : start maps {b0, t2star, phi0, phib} + echoes used, graph cut (§3)
-  → DixonReconstruct : IDEAL per voxel, "CallDB" (>6 echoes) or "Fixed" (§4); BIDS drops phbpt at ≤ 4, phbp at ≤ 3 echoes
-       → optional echo phase correction (DixonPhaseCorrection, §4b)
+  → DixonPhase       : start maps {b0, t2star, phi0, phib} + echoes used, graph cut (§4)
+  → DixonReconstruct : IDEAL per voxel, "CallDB" (>6 echoes) or "Fixed" (§5); BIDS drops phbpt at ≤ 4, phbp at ≤ 3 echoes
+       → optional echo phase correction (DixonPhaseCorrection, §5b)
        → DixonFit/DixonFitC (complex amplitudes; constrained mode: two stages)
        → R2 clip, φ0 = Arg(W+F), median filter field maps, DixonFitFC refit
        → optional fixed double bond in low-fat voxels (DixonFixBonds)
@@ -33,7 +46,7 @@ real, imag {z, echo, y, x}
 One stack (320 × 320 × 31, 10 echoes, 3 T) takes ~2 min (denoise 25–55 s, `DixonPhase` 20–40 s, reconstruct 20–30 s
 parallel, 33–71 s with phase correction), peak ~4.5 GB.
 
-## 2. Signal model, conventions and units
+## 3. Signal model, conventions and units
 
 `S(t_n) = exp(ψ(t_n)) · Σ_species ρ_s A_s(t_n)`, `ψ(t) = −R2'·t + 2πi(B0·t + θ0·(−1)^n + φ0 + θ1·(−1)^n·t)` (Froeling
 2024 eq. 7).
@@ -59,12 +72,12 @@ parallel, 33–71 s with phase correction), peak ~4.5 GB.
   instead gives the classic fixed multi-peak model (`dixAmp`). Water and fat are converted to proton density with the
   model's proton count; extra signals (`dbond`) are ratios to fat.
 
-## 3. `DixonPhase`: start maps
+## 4. `DixonPhase`: start maps
 
 Returns `{{b0 (Hz), t2star (s), phi0 (cycles), phib (cycles)}, {e1, e2, n}}`. Loop (`MaxIterations` 15), each estimate
 removed before the next:
 
-1. **B0** from the phase difference of echoes `e1, e2` (`FindInPhaseEchos`; motion protocol TE 1.24 + 1 ms: echoes
+1. **B0** from the phase difference of echoes `e1, e2` (`FindInPhaseEchos`; for example TE 1.24 + 1 ms: echoes
    {2, 4}, dt 2 ms), unwrapped with weighted least-squares DCT (`UnwrapDCTi`).
 2. **θ0** from echo triplets `S_n² / (S_{n−1} S_{n+1})` (B0 cancels).
 3. **φ0** from Bydder 2011 eq. 10; `ph1` holds 2φ0.
@@ -102,7 +115,7 @@ removed before the next:
 - φ0 gets one **global** sign correction (phase of summed W+F); per voxel it soaks up the B0 fat bias and noise.
 - Known limitation: echoes 2 and 4 are 0.15 cycles apart in fat phase, so B0 in fat starts ≈ 70 Hz off (Q16).
 
-## 4. `DixonReconstruct` and the IDEAL fit
+## 5. `DixonReconstruct` and the IDEAL fit
 
 - Overloads fill missing start maps with 0. Options and outputs: usage strings.
 - `sel` = requested phases (`DixonPhases`, default R2 and B0). **With complex amplitudes (`DixonConstrainPhase ->
@@ -118,9 +131,9 @@ removed before the next:
 - Output filter (`DixonFilterOutput`, default True): R2 clipped [1, 200], field maps median filtered
   (`DixonFilterType`, `DixonFilterSize`), then `DixonFitFC` refits amplitudes. `res` always scaled like the signals.
 - Output: `{{watFr, fatFr}, {watSig, fatSig, model params…}, {inph, outph}, {{b0, phb, ph0, phbt}[[sel]], {t2, r2}},
-  itt, res}`, plus a 7th element with §4b options.
+  itt, res}`, plus a 7th element with §5b options.
 
-## 4b. Echo phase correction and fixed double bond
+## 5b. Echo phase correction and fixed double bond
 
 Both off by default; off gives output identical (`===`) to the code without them.
 
@@ -143,7 +156,7 @@ Both off by default; off gives output identical (`===`) to the code without them
     One map step suffices (alternating rounds converge at once). Still useful from 5.5.0: subtracting the water-fat
     signal is needed; without fixed bonds the free db absorbs leftover phase, so use both options together for
     "CallDB"/"FitDB"; the full refit after correction matters.
-  - Order 3: the MOTION residual after the quadratic field has a small reproducible x³ (left-right) part; the y/z cubic
+  - Order 3: the residual after the quadratic field in the author's data has a small reproducible x³ (left-right) part; the y/z cubic
     terms trade with the quadratic ones over the short AP/FH extent. The field is fitted on muscle and applied to the
     whole mask, so a cubic extrapolates further into the subcutaneous fat edge. Opt-in, not validated against EPG.
   - 6 echoes: BIDS uses "Fixed" (no free db, `DixonFixBonds` off), the correction runs; not validated against EPG.
@@ -166,7 +179,7 @@ Both off by default; off gives output identical (`===`) to the code without them
   `DixonSignalMask`, `DixonGeometryType`, `ObjectMasks` (`AlignBipolar`, `SelectAlias`). `FitGradientMap`
   (GeneralTools) solves with `LeastSquares` on a monomial basis.
 
-## 5. Other functions
+## 6. Other functions
 
 - **`DixonToPercent`**: magnitude discrimination (Liu 2007) in both modes, minor = 1 − major/|W+F| (can be slightly
   negative). `clip` only sets the range. For ROI means use `DixonClipFraction -> False`.
@@ -176,7 +189,7 @@ Both off by default; off gives output identical (`===`) to the code without them
 - **Unwrapping**: `UnwrapDCT`/`UnwrapDCTi` (least squares, PCG with DCT preconditioner, zero mean) in `DixonPhase`;
   `Unwrap`/`UnwrapSplit` (quality-guided) only in BIDS `Dixon-B`.
 
-## 6. Why water-fat swaps happen
+## 7. Why water-fat swaps happen
 
 - IDEAL is a local Gauss-Newton fit; capture range ≈ half the fat shift (±200 Hz at 3 T). Everything depends on the
   start B0.
@@ -187,59 +200,14 @@ Both off by default; off gives output identical (`===`) to the code without them
 - Remaining: isolated voxels (0.2–0.4%) at fat/muscle edges (Q16) and sub-block striping where two minima are equally
   deep (Q15).
 
-## 7. Known quirks
-
-✔ = confirmed with wolframscript. Ask the user before fixing an open one.
-
-| # | Where | Status |
-| --- | --- | --- |
-| Q1 ✔ | `DixonToPercent` | **Fixed.** `clip=True` used \|F\|/\|W+F\| in water voxels (noise biased). |
-| Q2 ✔ | BIDS `Dixon-B` start B0 | **Fixed.** Divided by n·ΔTE instead of the first-to-last span. |
-| Q3 ✔ | usage strings | **Fixed.** Units, defaults, output structure. |
-| Q4 ✔ | `DixonPhase` unwrap | **Fixed.** Zero-mean DCT lost the global phase → `RestoreDC`. |
-| Q5 ✔ | B0 alias | **Fixed**, superseded by Q25/Q27 (§3). |
-| Q6 ✔ | φ0 sign step | **Fixed.** Added Arg to the 2φ0 variable. |
-| Q7 ✔ | φ0 with complex amplitudes | **Fixed.** Singular; not fitted, output Arg(W+F). |
-| Q8 ✔ | constrained mode | **Fixed.** Diverged in fat; starts from the complex fit. |
-| Q9 ✔ | `DixonFitC` speed | **Fixed.** `PseudoInverse` via `MainEvaluate` → inlined `CholeskySolve` (plain `Function`: a compiled call crashed subkernels). |
-| Q10 ✔ | `DixonFitPhase -> True` | **Fixed.** Loop over `Length[sel]` instead of 5 maps. |
-| Q11 ✔ | `DixonFitC` output | **Fixed.** ρ/rms belonged to the previous φ. |
-| Q12 ✔ | `res` | **Fixed.** Scaled only with the output filter. |
-| Q13 | output median filter | **Intentional.** Pulls B0 to 0 at the mask edge. `FillBackground` was tried and **removed on request**. Do not re-add. |
-| Q14 ✔ | BIDS `Dixon-B` | **Fixed.** No `DixonFieldStrength` (always 3 T). |
-| Q15 ◐ | local swaps | **Partly fixed** by `GraphCutField` (user judged it an improvement). Sub-block striping remains where both minima are equally deep. Option if swaps remain: a post-fit check per object (T2* or FF far from the other objects). |
-| Q16 | B0 in fat | **Open.** Echoes {2, 4} not exactly in phase for fat: start ≈ 70 Hz off. |
-| Q17 | input shapes | **Open.** `DixonReconstruct` needs 2D/3D images (mask uses `Closing`); `DixonPhase` hangs on one 2D image. Guards: all-zero data → `::empty` + zero maps; < 3 echoes → `DixonPhase::echo`, `$Failed`; non-ascending echoes skip the graph cut (`::order`); `DixonSignalMask` quantile over numeric values only. |
-| Q18 | `SimulateDixonSignal` | **Kept.** `fr` = water fraction, for existing notebooks. |
-| Q19 | "CallDB" coefficients | **Intentional.** Newer than the paper. |
-| Q20 ◐ | BIDS settings | **T2 part done.** BIDS Dixon-A uses `DixonFixT2 -> True` (R2' fitted, intrinsic T2 fixed to `DixonRelaxivity`); exports `t2prime`/`r2prime` and effective `r2star` = R2' + (1−FF)·R2w + FF·R2f. T1 correction still off. A bipolar **amplitude** term was tested and rejected. |
-| Q21 | `DixonPrecessions` | **Checked, not auto-set.** `DixonPrecessionCheck`: current vs opposite sense on 20000 random voxels above the 0.9 FF quantile; ratio < 0.9 ok, > 1.1 warning, else undecided. High-FF voxels separate best (water voxels carry nothing). Conjugated data = wrong sense, a free test case. |
-| Q22 ◐ | left-right FF gradient | **Option added** (`DixonPhaseCorrection` + `DixonFixBonds`, §4b), off by default. Cause: unmodelled bipolar eddy-current echo phase absorbed by free db. Thigh still to be checked against EPG after the MOTION rerun. |
-| Q23 ✔ | `Unwrap` family | **Fixed.** Unused locals removed; a union-find variant gave no real speedup, not kept. |
-| Q24 ✔ | BIDS `Dixon-A` | **Fixed.** No field strength to `DixonPhase` (1.5 T data swapped globally). |
-| Q25 ✔ | `SelectAlias` (5.3.0) | **Fixed.** Global alias with mean alignment swapped whole calves (θ0 quarter-cycle alias in one leg, or residual at the fat-biased start field). |
-| Q26 ✔ | BIDS `Dixon-B` single limb | **Fixed.** `UnwrapSplit` assumed two legs; `DixonUnwrapSplit` key added. |
-| Q27 ✔ | θ0 per leg, graph cut bias | **Fixed.** θ0 aligned across the gap left one leg off → absolute per object; graph cut block minimum biased in lean muscle → blend (§3). |
-| Q28 ✔ | θ0 plane on the hip | **Fixed.** Signal⁸-weighted triplet slopes made one plane over the joined pelvis too steep → unit-weight `Sign[trip]`. |
-| Q29 ✔ | unequal echo spacing | **Guarded.** Steps differing > 1 % skip `AlignBipolar` with `DixonPhase::spacing`. |
-| Q30 | odd/even echo amplitude | **Open, maybe later.** The signal model has no term for an odd/even amplitude difference of the bipolar readout (A_n ~ 1 + ε (−1)ⁿ; leg-mirrored, ~1–2 % right − left on a Philips 3T). In the complex fit little reaches FF: about −0.03 pp per 1 % at 3–5 % fat (removing a measured smooth ε map in vivo changed thigh R−L by −0.03 pp), but it grows with FF (+0.37 pp at 50 % fat for 2 %) and is large in a magnitude fit. Candidate fix: a (−1)ⁿ log-amplitude term fitted next to the field in `DixonPhaseMap`, on the same low-fat voxels and spatial basis, with an FF regressor for the fat's own alternation; one coefficient per basis function, not per echo, so it cannot take up decay. Needs the single-voxel and synthetic-slab checks before use. |
-
-## 8. Validation record
-
-Regression sets used for the alias fixes (all K:\MOTION or `7_motion_long`, author's data, BIDS settings): Q25 on
-DIXON3/5/6 of subjects 001–015 (42 stacks: 37 identical, 4 swapped calves fixed); Q27 on 31 stacks (003, 009, 013, 014,
-019, 023, 026, 029, 050, 063, 064, 069, 084, 100, 103, 104, 106, 107, 116, 128, 129, 130, 137, 142 and sub-001
-ses-005/006 DIXON6), all symmetric and clean, θ0 within 0.01–0.03 of the raw triplet θ0; Q28 on 11 hip stacks. Rerun
-the relevant set after changing `DixonPhase`.
-
-## 9. Recipes
+## 8. Recipes
 
 **Synthetic phantom.** Two discs (legs), subcutaneous fat ring (FF 0.92), muscle (0.03), marrow (0.95); smooth B0 plus
 a global offset; φ0 0.15 cycles; θ0 left-right gradient; R2 40 s⁻¹; noise 1%; echoes `(1.24 + Range[0, 9])/1000.`.
 Signal `msk Exp[-40 t + 2πi(φ0 + B0 t + (−1)^e θ0)] ((1 − FF) + FF fatBasis[t])`, `fatBasis` from
 `GenerateAmps["Fixed"]` normalised, layout `{z, echo, y, x}`. Score: median B0 error and voxels with |FF − true| > 0.4.
 
-**Light tests** (see the memory notes on resource limits):
+**Light tests** (limits: CodeStyle.md §12):
 
 - One kernel, `Parallelize -> False`, 2–4 slices.
 - Anything through `ParallelMap`/`DistributeDefinitions`: also once with `LaunchKernels[2]` (Q9 crashed only there).
@@ -247,16 +215,66 @@ Signal `msk Exp[-40 t + 2πi(φ0 + B0 t + (−1)^e θ0)] ((1 − FF) + FF fatBas
   again. Without `Unprotect` the reload silently fails.
 - `CompilePrint`: no `MainEvaluate`, no `CompiledFunctionCall`.
 
-## 10. Function index
+## 9. Function index
 
 | Functions | Role |
 | --- | --- |
 | `DixonPhase`, `ApplyPhase`, `DotAc` | start maps; compiled helpers |
-| `RestoreDC`, `AlignBipolar`, `BipolarPlane`, `SelectAlias`, `AliasResidual`, `ObjectMasks` | DC restore, θ0 per object, B0 alias (§3) |
+| `RestoreDC`, `AlignBipolar`, `BipolarPlane`, `SelectAlias`, `AliasResidual`, `ObjectMasks` | DC restore, θ0 per object, B0 alias (§4) |
 | `GraphCutField`, `BlockSum`, `EdgeParts`, `GraphCutCandidatesC` | graph cut start B0 |
 | `FixDixonFlips`, `FindComplexFlips` | 180° volume flips (commented out in BIDS) |
 | `DixonReconstruct`, `DixonFit`, `TotalPhase`, `InOutPhase`, `DixonFitC`, `DixonFitFC` | IDEAL fit |
-| `DixonPhaseMap`, `DixonGeometryType`, `DixonSpatialBasis`, `DixonFixBond` | §4b |
+| `DixonPhaseMap`, `DixonGeometryType`, `DixonSpatialBasis`, `DixonFixBond` | §5b |
 | `DixonAmpComplex`, `DixonAmpMatrix`, `DixonComplexSignal`, `DixonSignalPD`, `DixonFatFraction`, `DixonSignalMask` | shared helpers |
-| `GenerateAmps`, `DixonToPercent`, `DixonPrecessionCheck`, `SimulateDixonSignal`, `FindInPhaseEchos`, `OptimizeDixonEcho` | §5 |
+| `GenerateAmps`, `DixonToPercent`, `DixonPrecessionCheck`, `SimulateDixonSignal`, `FindInPhaseEchos`, `OptimizeDixonEcho` | §6 |
 | `Wrap`, `UnwrapList`, `Unwrap`, `UnwrapSplit` / `UnwrapDCT`, `UnwrapDCTi`, `MakeWeights`, `MaskWeights`, `SolvePoisson` | quality-guided / least-squares unwrapping |
+
+## 10. Quirks: open and intentional
+
+✔ = confirmed with wolframscript. Ask the user before fixing an open one.
+
+| # | Where | Status |
+| --- | --- | --- |
+| Q13 | output median filter | **Intentional.** Pulls B0 to 0 at the mask edge. `FillBackground` was tried and **removed on request**. Do not re-add. |
+| Q15 ◐ | local swaps | **Partly fixed** by `GraphCutField` (user judged it an improvement). Sub-block striping remains where both minima are equally deep. Option if swaps remain: a post-fit check per object (T2* or FF far from the other objects). |
+| Q16 | B0 in fat | **Open.** Echoes {2, 4} not exactly in phase for fat: start ≈ 70 Hz off. |
+| Q17 | input shapes | **Open.** `DixonReconstruct` needs 2D/3D images (mask uses `Closing`); `DixonPhase` hangs on one 2D image. Guards: all-zero data → `::empty` + zero maps; < 3 echoes → `DixonPhase::echo`, `$Failed`; non-ascending echoes skip the graph cut (`::order`); `DixonSignalMask` quantile over numeric values only. |
+| Q18 | `SimulateDixonSignal` | **Kept.** `fr` = water fraction, for existing notebooks. |
+| Q19 | "CallDB" coefficients | **Intentional.** Newer than the paper. |
+| Q20 ◐ | BIDS settings | **T2 part done.** BIDS Dixon-A uses `DixonFixT2 -> True` (R2' fitted, intrinsic T2 fixed to `DixonRelaxivity`); exports `t2prime`/`r2prime` and effective `r2star` = R2' + (1−FF)·R2w + FF·R2f. T1 correction still off. A bipolar **amplitude** term was tested and rejected. |
+| Q21 | `DixonPrecessions` | **Checked, not auto-set.** `DixonPrecessionCheck`: current vs opposite sense on 20000 random voxels above the 0.9 FF quantile; ratio < 0.9 ok, > 1.1 warning, else undecided. High-FF voxels separate best (water voxels carry nothing). Conjugated data = wrong sense, a free test case. |
+| Q22 ◐ | left-right FF gradient | **Option added** (`DixonPhaseCorrection` + `DixonFixBonds`, §5b), off by default. Cause: unmodelled bipolar eddy-current echo phase absorbed by free db. The thigh is still to be checked against EPG on the author's data. |
+| Q30 | odd/even echo amplitude | **Open, maybe later.** The signal model has no term for an odd/even amplitude difference of the bipolar readout (A_n ~ 1 + ε (−1)ⁿ; leg-mirrored, ~1–2 % right − left on a Philips 3T). In the complex fit little reaches FF: about −0.03 pp per 1 % at 3–5 % fat (removing a measured smooth ε map in vivo changed thigh R−L by −0.03 pp), but it grows with FF (+0.37 pp at 50 % fat for 2 %) and is large in a magnitude fit. Candidate fix: a (−1)ⁿ log-amplitude term fitted next to the field in `DixonPhaseMap`, on the same low-fat voxels and spatial basis, with an FF regressor for the fat's own alternation; one coefficient per basis function, not per echo, so it cannot take up decay. Needs the single-voxel and synthetic-slab checks before use. |
+
+## 11. Log: fixed quirks and validation
+
+Kept so they are not fixed again.
+
+| # | Where | Status |
+| --- | --- | --- |
+| Q1 ✔ | `DixonToPercent` | **Fixed.** `clip=True` used \|F\|/\|W+F\| in water voxels (noise biased). |
+| Q2 ✔ | BIDS `Dixon-B` start B0 | **Fixed.** Divided by n·ΔTE instead of the first-to-last span. |
+| Q3 ✔ | usage strings | **Fixed.** Units, defaults, output structure. |
+| Q4 ✔ | `DixonPhase` unwrap | **Fixed.** Zero-mean DCT lost the global phase → `RestoreDC`. |
+| Q5 ✔ | B0 alias | **Fixed**, superseded by Q25/Q27 (§4). |
+| Q6 ✔ | φ0 sign step | **Fixed.** Added Arg to the 2φ0 variable. |
+| Q7 ✔ | φ0 with complex amplitudes | **Fixed.** Singular; not fitted, output Arg(W+F). |
+| Q8 ✔ | constrained mode | **Fixed.** Diverged in fat; starts from the complex fit. |
+| Q9 ✔ | `DixonFitC` speed | **Fixed.** `PseudoInverse` via `MainEvaluate` → inlined `CholeskySolve` (plain `Function`: a compiled call crashed subkernels). |
+| Q10 ✔ | `DixonFitPhase -> True` | **Fixed.** Loop over `Length[sel]` instead of 5 maps. |
+| Q11 ✔ | `DixonFitC` output | **Fixed.** ρ/rms belonged to the previous φ. |
+| Q12 ✔ | `res` | **Fixed.** Scaled only with the output filter. |
+| Q14 ✔ | BIDS `Dixon-B` | **Fixed.** No `DixonFieldStrength` (always 3 T). |
+| Q23 ✔ | `Unwrap` family | **Fixed.** Unused locals removed; a union-find variant gave no real speedup, not kept. |
+| Q24 ✔ | BIDS `Dixon-A` | **Fixed.** No field strength to `DixonPhase` (1.5 T data swapped globally). |
+| Q25 ✔ | `SelectAlias` (5.3.0) | **Fixed.** Global alias with mean alignment swapped whole calves (θ0 quarter-cycle alias in one leg, or residual at the fat-biased start field). |
+| Q26 ✔ | BIDS `Dixon-B` single limb | **Fixed.** `UnwrapSplit` assumed two legs; `DixonUnwrapSplit` key added. |
+| Q27 ✔ | θ0 per leg, graph cut bias | **Fixed.** θ0 aligned across the gap left one leg off → absolute per object; graph cut block minimum biased in lean muscle → blend (§4). |
+| Q28 ✔ | θ0 plane on the hip | **Fixed.** Signal⁸-weighted triplet slopes made one plane over the joined pelvis too steep → unit-weight `Sign[trip]`. |
+| Q29 ✔ | unequal echo spacing | **Guarded.** Steps differing > 1 % skip `AlignBipolar` with `DixonPhase::spacing`. |
+
+### Validation record
+
+Regression sets for the alias fixes (author's data, BIDS settings; the stack lists are with the author): Q25 on 42
+stacks (37 identical, 4 swapped calves fixed); Q27 on 31 stacks, all symmetric and clean, θ0 within 0.01–0.03 of the raw
+triplet θ0; Q28 on 11 hip stacks. Rerun the relevant set after changing `DixonPhase`.

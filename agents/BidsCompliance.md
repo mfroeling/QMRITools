@@ -3,7 +3,7 @@
 Where the files that [MuscleBidsTools.wl](../QMRITools/Kernel/MuscleBidsTools.wl) writes differ from
 [BIDS](https://bids-specification.readthedocs.io/) and from ORMIR-MIDS, and what could be changed later. Nothing here is
 decided: every fix is the author's call. The code map is [MuscleBidsTools.md](MuscleBidsTools.md), the naming rules are
-in its section 4.
+in its section 5.
 
 - **ORMIR-MIDS**: Santini et al., *JBMR Plus* 2026;10(3):ziag013, doi 10.1093/jbmrpl/ziag013 (Froeling co-author).
   Compared against its Table 1 and text on 2026-11-18. It extends BIDS and MIDS for musculoskeletal imaging.
@@ -15,7 +15,16 @@ in its section 4.
 - Scope: the converted data in `02_rawdata` and, where noted, the derivatives. ORMIR-MIDS does not cover the later
   pipeline folders (derived maps per stack, merged data, analysis).
 
-## 1. Where Muscle-BIDS already agrees
+---
+
+## 1. Rules
+
+- Nothing here is decided: every fix is the author's call. Ask before starting one.
+- Additive fixes (F1–F6) come first. Decide on the renaming fixes F7–F9 together, with one migration (§4, §5).
+- Keep `EchoTime` in seconds and the 4D echo layout.
+- Check the BIDS points against the current specification before a publication cites them.
+
+## 2. Where Muscle-BIDS already agrees
 
 | Aspect | Muscle-BIDS | BIDS | ORMIR-MIDS |
 | --- | --- | --- | --- |
@@ -28,7 +37,7 @@ in its section 4.
 | Diffusion with `.bval`/`.bvec` in `dwi/` | yes | yes | no (see D8) |
 | `seg` folder for segmentations | yes | – | yes |
 
-## 2. Deviations
+## 3. Deviations
 
 | # | What | Muscle-BIDS now | BIDS | ORMIR-MIDS |
 | --- | --- | --- | --- | --- |
@@ -46,10 +55,10 @@ in its section 4.
 | D12 | Derivatives | own folders `03_derivatives`, `04_merged`, `05_analysis`; map names as trailing words (`_fatfr`, `_t2star`) | `derivatives/<pipeline>/` with its own `dataset_description.json` (`GeneratedBy`), entities `desc-`, `space-`, qMRI suffixes (`T2starmap`, `MWFmap`, ...) | maps in `mr-quant` |
 | D13 | Folder names of the study root | `01_sourcedata` ... `05_analysis` (configurable) | `sourcedata/`, raw at the root, `derivatives/` | as BIDS |
 
-## 3. Possible fixes
+## 4. Possible fixes
 
 Effort: **S** additive, no existing file changes; **M** a code change in a few places; **L** renames files or json
-keys that later steps and existing studies read, so it needs a migration path (see section 4).
+keys that later steps and existing studies read, so it needs a migration path (see section 5).
 
 | Fix | For | Effort | What to change | Risk |
 | --- | --- | --- | --- | --- |
@@ -71,7 +80,7 @@ keys that later steps and existing studies read, so it needs a migration path (s
 Suggested order: F1–F6 first (additive, no study breaks, and they close the most visible gaps for a reviewer). Then
 decide on the naming group F7–F9 together, because each renames the same files and one migration is cheaper than three.
 
-## 4. If names change: migration
+## 5. If names change: migration
 
 Any L fix needs, in the same release:
 

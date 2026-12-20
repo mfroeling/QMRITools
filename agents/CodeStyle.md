@@ -1,9 +1,8 @@
 # QMRITools code style and working agreements (for agents)
 
 These are the house conventions for the Wolfram Language code in `QMRITools/Kernel/*.wl` (~30 files, ~45k lines),
-and for how to work with the author (Martijn Froeling). They come from repeated corrections across many sessions and
-from a survey of the whole Kernel folder. **Match the surrounding code, and follow these rules even when your own
-default differs.**
+and for how to work with the author (Martijn Froeling). **Match the surrounding code, and follow these rules even when
+your own default or a plugin says otherwise.**
 
 Index of all agent docs: [AGENTS.md](../AGENTS.md). Related: [MuscleBidsTools.md](MuscleBidsTools.md)
 (BIDS pipeline map), [SegmentationTools.md](SegmentationTools.md) (segmentation map),
@@ -11,25 +10,23 @@ Index of all agent docs: [AGENTS.md](../AGENTS.md). Related: [MuscleBidsTools.md
 
 ---
 
-## 1. The five rules that get corrected most often
+## 1. Checklist for every edit
 
-1. **Comments: a short line at each step inside a function body, stating *what* the code does, never *why*.** Code
-   without any comments is not wanted either. No comment blocks above a function or definition, no multi-line
-   comments, and no rationale in an edit unless the user asks for it. Short inline `(*what*)` labels at each distinct
-   step of the body are the norm.
-2. **Variable lists hold bare symbols only**, for `Block`, `Module` and `DynamicModule` alike. No initialisers in the
-   header, all initialisation and logic is in the body, so the list never has to be scanned for logic. Write
-   `Block[{t0}, t0 = AbsoluteTime[]; ...]`, not `Block[{t0 = AbsoluteTime[]}, ...]`, and
-   `DynamicModule[{sel, upd}, sel = {}; upd = 0; ...]`, not `DynamicModule[{sel = {}, upd = 0}, ...]`.
-3. **`Block` is the default scoping construct. Use `With` only when a value must survive scope exit** (a returned
-   closure, a value embedded in a data structure, code sent to another kernel). Avoid `Module` in new code.
-   A `DynamicModule` view that needs a slow scan computes it in an enclosing `With` and assigns it in the body
-   (`With[{scan = ...}, DynamicModule[{rows}, rows = scan; ...]]`): assignments in the body run when the window is
-   drawn, so a scan there ends in "Unresolved Dynamic Content" (MuscleBidsTools.md §8).
-4. **No duplicated logic.** Before adding a case that resembles existing ones, restructure the dispatch: a `Switch`
-   becomes gated `If`s, a pattern alternation gets broader, a helper gets extracted. Never copy a body and tweak it.
-5. **Compact code.** Pull setup or teardown shared by both `If` branches out so it runs once. Test a condition once
-   instead of three times nearby. Pure functions and `/@` beat `Do`/`For`/`Table[With[...]]`.
+The core rules are in [AGENTS.md](../AGENTS.md). Check these points on the diff before reporting:
+
+- [ ] Design choices were discussed and answered before building. No existing function already does this.
+- [ ] No copied bodies: the dispatch is restructured instead (§4). Nothing added that was not asked.
+- [ ] Comments: one short what-line per step inside the body, none above definitions, no reasons, nearby ones still
+      accurate (§7).
+- [ ] Descriptive names, also for iterators; no single letters (§6).
+- [ ] Variable lists hold bare names, every local is declared, `With` only where a value must outlive the scope (§5).
+- [ ] One statement per line; long expressions broken at the main conditions (§3).
+- [ ] New public symbol: usage string in the front section, `Options` and `SyntaxInformation`. New message: declared in
+      the front "Error Messages" block (§2).
+- [ ] Debug code and `(*close ...*)` markers kept (§3, §7).
+- [ ] Behaviour you rely on was tested with wolframscript when not obvious (§12).
+- [ ] MuscleBids: output names unchanged, or every later step updated (MuscleBidsTools.md §5, §10).
+- [ ] The guide of the changed file is updated.
 
 ---
 
@@ -104,7 +101,7 @@ EndPackage[]
 
 ## 3. Formatting
 
-- **Tabs** for indentation.
+- **Tabs** for indentation, no alignment with spaces.
 - A long `Block` locals list (`Module`, `DynamicModule` alike) wraps with the locals at two tabs and `},` at one tab.
   Keep them on one line when they fit, and only group them over several lines when they run long:
 
@@ -142,10 +139,13 @@ EndPackage[]
   `, {set, sets}](*close loop over sets*)`, `];(*close method switch*)`.
 - Visual separators inside long functions: `(*-------------------------------------------*)` banners around
   each `Switch` case, and `(* -------------- Logging -------------- *)` style dividers.
-- Ordinary tab indentation. No alignment gymnastics.
 
 ## 4. Definitions and dispatch
 
+- **No duplicated logic.** Before adding a case that resembles existing ones, restructure the dispatch: a `Switch`
+  becomes gated `If`s, a pattern gets broader, a helper gets extracted. Never copy a body and tweak it.
+- **Compact code.** Setup or teardown shared by both `If` branches runs once, outside them. Test a condition once. Pure
+  functions and `/@` instead of `Do`/`For`; `Table` when the body needs a named iterator (§3).
 - Public function scaffold: `Options[f]` → `SyntaxInformation[f]` → the definitions.
 - **Optional or polymorphic arguments use overloads, not internal `If[Head[x]===...]`:**
   - *Arity overloading*: the short form fills defaults and tail-calls the full form:
@@ -153,13 +153,13 @@ EndPackage[]
   - *Shape overloading*: dispatch on pattern tests (`_?StringQ`, `_?AssociationQ`, `_?ListQ`, `list:{_?AssociationQ ..}`).
     Lists usually map onto the scalar form: `GenerateBidsName[list:{_?AssociationQ..}] := GenerateBidsName /@ list`.
   - Pipeline entry points use a 3-tier chain: `f[dir]` → `f[dir, config]` → `f[in, out, desc]`
-    (see MuscleBidsTools.md §3).
+    (see MuscleBidsTools.md §4).
 - **Overload on the shape of an argument, `Switch` on its value.** An argument that is one of a few literal strings
   (`"Protocol"`, `"Labels"`, `"Convert"` in `BidsCheckRows`) is a value, not a shape: use one definition with a `Switch`
   so the cases sit together and share their setup. Do not write one overload per literal string.
 - **`Switch` on string option values** for mutually exclusive dispatch. Use `Which` for condition chains. When a new
-  variant shares behaviour with several existing cases, **convert to independent `MemberQ`-gated `If`s** so the
-  bodies are reused. The precedent is `Dixon-A` in `BidsProcessDixon`:
+  variant shares behaviour with several existing cases, use independent `MemberQ`-gated `If`s. The
+  precedent is `Dixon-A` in `BidsProcessDixon`:
 
   ```wolfram
   If[MemberQ[{"Dixon-S", "Dixon-P", "Dixon-A"}, met], (*branch 1*) ...];
@@ -174,12 +174,21 @@ EndPackage[]
 
 - `Block` everywhere, with dynamic scope. `Module` is legacy (mostly in `Legacy.wl` and a few older files), so do not
   introduce it.
+- **Variable lists hold bare names only**, for `Block`, `Module` and `DynamicModule`:
+  `Block[{t0}, t0 = AbsoluteTime[]; ...]`, not `Block[{t0 = AbsoluteTime[]}, ...]`. All logic is in the body.
+- A `DynamicModule` view that needs a slow scan computes it in an enclosing `With` and assigns it in the body
+  (`With[{scan = ...}, DynamicModule[{rows}, rows = scan; ...]]`): the body runs when the window is drawn, so a scan
+  there ends in "Unresolved Dynamic Content" (MuscleBidsTools.md §9).
+- A `Dynamic` passed into a nested `DynamicModule` view needs a unique variable name. An inner variable with the same
+  name captures it, because both become `x$$` (check with `ToBoxes`).
 - `With` is correct and required when:
   - a closure or pure function is **returned** or **stored** (for example in an options list), which would otherwise
     capture a `Block` local that vanishes;
   - code is sent to a remote kernel with `LinkWrite[link, Unevaluated[...]]`. Master-side values must be spliced in:
     `With[{l = load}, LinkWrite[link, Unevaluated[Get[l]]]]`. Plain function parameters (`f[link_, x_] := ...`,
-    `#1`) are already substituted and **do not** need `With`;
+    `#1`) are already substituted and **do not** need `With`.
+    A public symbol in the same expression as the `Get` that loads its package arrives as an empty `Global``
+    symbol: send its full name as a string and `ToExpression` it after the load;
   - `ParallelSubmit`/`DistributeDefinitions` closures bake in runtime-local values.
 - When a nested `With` exists only to share one computed value, promote that value to a **function parameter**
   instead (`OneCycleSchedule[br_, rounds_, itt_]`).
@@ -196,7 +205,7 @@ EndPackage[]
 - Internal worker of a public function: suffix `I` (`MuscleBidsProcessI`, `BidsDcmToNiiI`).
 - Compiled variants: suffix `C` (`DotC`, `SaltAndRiceC`). Vectorised or interpreted siblings: `V` or `I`.
 - Locals are short lowercase abbreviations, reused consistently: `dat`/`data`, `vox`, `dim`, `mask`, `seg`, `grad`,
-  `val` (bvals), `mon`, `fol`, `out`, `met`, `opts`, `pos`, `n`.
+  `val` (bvals), `mon`, `fol`, `out`, `met`, `opts`, `pos`.
 - Package flags get a `$` prefix: `$AmaresT1Values`. Message tags are short fragments: `Mask::tresh`,
   `CheckDataDescription::man`.
 - MuscleBids outputs: **the local variable name equals the output file suffix**. Files are exported with
@@ -205,7 +214,11 @@ EndPackage[]
   A loop that looks up symbols by name (`ToExpression[con <> name]`) shares the Private context with its iterator, so
   a short iterator can collide with a local or an output name without any error.
 
-## 7. Comments: examples
+## 7. Comments
+
+One short line at each step inside a function body, saying *what* the code does, never *why*. Code without any comments
+is not wanted either; only one-line definitions go without. No comments above a definition (a
+description goes as the first line in the body), no multi-line comments.
 
 Good (existing style):
 
@@ -255,6 +268,8 @@ F[x_] := ...
 - Pipeline code logs and skips (`AddToLog[...]; Return[]`) instead of throwing, so one bad subject does not stop a
   batch. When the data itself is refused it also writes `Check -> "error"`, so the report shows it as an error and the
   next run tries again. Missing inputs (an earlier step did not run) only log.
+- Prefer a usable empty result over a `$Failed` that every caller must catch, e.g. `FindCrop` gives the full range for an
+  empty mask.
 - `Quiet@` is used around known-noisy calls (`Quiet[CreateDirectory[...]]`, `Quiet@GetConfig`). Do not spread it
   further.
 
@@ -297,44 +312,39 @@ F[x_] := ...
   Q99 = 1); only the last axis is flipped (left-right mirroring); scale range `{0.6, 1.6}` per axis. (Data now uses
   interpolation order 1 and the seg order 0.)
 - `FiberTractography`: the serial branch builds one multi-valued interpolator and the parallel branch builds N depth-3
-  ones (cheaper to broadcast). The commented-out `vecInt = MakeInt[...]` in the parallel branch documents this on
-  purpose.
+  ones (only depth-3 data gets the compact packed form, which is much cheaper to broadcast). The commented-out
+  `vecInt = MakeInt[...]` in the parallel branch documents this on purpose.
 - Pretraining (`AugmentMask`): `input = data(1-mask) + fill·mask`, `target = data·mask` (not dilated, which was
   tried and reverted); the `MakeBlockMask` `2*RandomReal[{0.1,0.5}]` factor; `FreezeEncoderDepth` is a contiguous
   cutoff.
+- `PCADeNoise` (DenoiseTools.wl, Patch method): the z padding is filled with reversed slices from the **far** end, so every
+  row in a patch has independent noise. A true mirror or zero padding biases sigma low.
+  `PCADeNoiseRows` drops all-zero rows and skips a kernel with less than a quarter of data, for the same reason.
 - `FindActC` (FasciculationTools.wl) is the published algorithm: zero samples are excluded and never flagged, the loop
-  SD comes from the samples above `fr`·mean only. Do not merge the two selections (FasciculationTools.md §2–3).
+  SD comes from the samples above `fr`·mean only. Do not merge the two selections (FasciculationTools.md §3, §8).
 - MuscleBids: the Dixon gated-`If` branches (§4). Also the quirk lists of every code map (marked intentional), e.g.
-  MuscleBidsTools.md §9, DixonTools.md Q13: ask before changing any of it.
+  MuscleBidsTools.md §12, DixonTools.md Q13: ask before changing any of it.
 
-## 12. Working with the user
+## 12. Working with the user and testing
 
 - **Treat proposals as drafts.** The user iterates, often redirecting a fix toward a cleaner shape (a parameter
   instead of `With`, gated `If`s instead of a new case). Offer the diff and expect a redirect. Do not defend the first
   version.
 - **Verify semantics empirically before asserting them**, especially holding, evaluation order, `With`/`Block`
   capture, and what a pattern matches. The user pushes back with "are you sure". Answer with a small test:
-  `wolframscript -file "<scratchpad>\test.wls"`, loading the dev package as in AGENTS.md ("Essentials"). Keep test
+  `wolframscript -file "<scratchpad>\test.wls"`, loading the dev package as in AGENTS.md ("Working in this repo"). Keep test
   scripts in the session scratchpad, not in the repo.
 - The user debugs from live notebook output they paste in (including parallel-kernel prints). Trace the actual
   evaluation to find the mismatch instead of guessing from the error text.
 - When fixing ordering or capture bugs, **trace every affected call site**. Do not patch only the reported symptom.
-- Scope discipline: do what was asked. Mention nearby issues you notice, but do not fix them unasked (especially in
-  MuscleBidsTools, where file names on disk depend on current behaviour).
+- **Keep test runs small.** Run one small probe first and check its output before anything bigger: an undefined value can
+  make Mathematica run symbolically until the memory is full. One kernel at a time, `Parallelize -> False`,
+  `$HistoryLength = 0`, `MemoryConstrained` around risky calls. Ask before a large run, and check that no test kernels
+  are left.
+- Compare old and new code in one kernel: run, `Unprotect` the package symbols, `Get` the file from `git show HEAD:...`,
+  run again. Without the `Unprotect` the reload fails silently.
+- Anything sent through `ParallelMap` or `DistributeDefinitions` also needs one small test with `LaunchKernels[2]`.
+- Under `wolframscript`, `First[$CommandLine]` is not the kernel. Test `LinkLaunch[First[$CommandLine] <> " -wstp"]` code
+  with `WolframKernel -noprompt -script test.wls` and write the results to a file (it has no console).
 - Before `LinkLaunch`-based development, the front-end setting "Launch parallel kernels: At startup" must be off.
   Otherwise every launched sub-kernel spawns its own pool, and hundreds of processes appear.
-- Commit or push only when asked. The main branch is `master`.
-
-## 13. Pre-flight checklist for any edit
-
-- [ ] New public symbol? Usage string in the front section, and `Options`/`SyntaxInformation` present.
-- [ ] New message? Declared in the front Error Messages block.
-- [ ] `Block`, `Module` and `DynamicModule` headers have bare symbols only, and every new local is declared (no leaked globals).
-- [ ] `With` only where a value must escape the scope.
-- [ ] Iterators and helper locals have descriptive names, no single letters (§6).
-- [ ] No copied branch bodies. Dispatch restructured instead.
-- [ ] Comments: a short what-label at each step of the body, none above definitions, no rationale, nearby comments still accurate.
-- [ ] No dense one-liners: `If` branches, `Which` pairs, association keys and multi-argument calls broken over lines (§3).
-- [ ] Debug scaffolding and `(*close ...*)` markers preserved.
-- [ ] Semantics you relied on were verified with wolframscript when not obvious.
-- [ ] MuscleBids: output names unchanged, or every downstream stage updated (see MuscleBidsTools.md §4, §10).

@@ -1,7 +1,7 @@
 # MuscleBidsTools: agent guide to the Muscle-BIDS pipeline
 
 Map of [QMRITools/Kernel/MuscleBidsTools.wl](../QMRITools/Kernel/MuscleBidsTools.wl), the config-driven pipeline from
-DICOM to per-muscle Excel sheets. Read it before changing that file. Code state: 5.6.0 (2026-12-03). Find functions
+DICOM to per-muscle Excel sheets. Read it before changing that file. Code state: 5.6.0. Find functions
 with a grep for `^Name\[`.
 
 - Call graph diagrams: [MuscleBidsCodeMap.md](MuscleBidsCodeMap.md). Index: [AGENTS.md](../AGENTS.md). Style:
@@ -14,7 +14,25 @@ with a grep for `^Name\[`.
 
 ---
 
-## 1. How the user runs it
+## 1. Rules
+
+- **Steps find their input by rebuilding file names.** Changing a name in one step breaks every later step and existing
+  studies on disk (§3, §5). Couplings: [MuscleBidsCodeMap.md](MuscleBidsCodeMap.md) §1.
+- **The local variable name is the output suffix** (export by name, §7.3). Renaming a variable renames a file.
+- A changed check-file name or write condition also goes into `BidsCheckFiles` (§9).
+- Config keys are read with `ConfigLookup` only, with the default in `defaultConfig`; unlisted keys are ignored silently
+  (§6). Update the user manual and rebuild its PDF in the same change.
+- Fit options go in the shared option list (`denOpts`, `dixOpts`, ...), not in the call, so the json stays right (§7.3).
+- The nii header is the only source of scanner geometry, never the json. With positions the data wins over the config
+  (§7.2, §7.4).
+- **Controlled failure:** log what to fix, write `Check -> "error"`, skip the subject and go on with the others.
+- Test on a scratch copy of a study, never on the study itself.
+- The Dixon branches are gated `If`s on purpose (§7.3).
+- GUI views scan in an outer `With`, never in a `Dynamic` or `Initialization`; variables passed into nested views need
+  unique names (§9).
+- `scripts/MuscleBids.wls` repeats the step, method and image lists of the GUI: update both (§9).
+
+## 2. How the user runs it
 
 From a notebook in the study folder (`dir`, holds `config.json`):
 
@@ -31,9 +49,9 @@ MuscleBidsTractography[dir, ...]                                    (* 6 tracts 
 MuscleBidsAnalysis[dir, ..., BidsOutputImages -> "None"]            (* 7 xlsx + images *)
 ```
 
-Every step is **idempotent** via `*_check.json` files (§7); the user reruns the chain as subjects arrive.
-`MuscleBidsGUI[dir]` wraps it (tabs Subjects / Run / Config / Check, steps in a child kernel, §8). `scripts/MuscleBids.wls` is
-the command-line version (§8).
+Every step is **idempotent** via `*_check.json` files (§8); the user reruns the chain as subjects arrive.
+`MuscleBidsGUI[dir]` wraps it (tabs Subjects / Run / Config / Check, steps in a child kernel, §9). `scripts/MuscleBids.wls` is
+the command-line version (§9).
 
 Example configs in [`QMRITools/BIDS Example/`](../QMRITools/BIDS%20Example/):
 
@@ -44,9 +62,7 @@ Example configs in [`QMRITools/BIDS Example/`](../QMRITools/BIDS%20Example/):
 | `twitch_config.json` | `Dixon-P` with `Types` vector, Segment `Dimensions: "2D"` + `VoxSize`. Keys |
 | `boch_config.json` | `Dixon-B` and mese with `EchoTime`, `conversion.Version: "17"`, **nested `analysis`**, keys containing `_` (Q1) |
 
----
-
-## 2. Folder layout and data flow
+## 3. Folder layout and data flow
 
 ```text
 <dir>/                                   study root; functions SetDirectory here, all folders relative
@@ -70,12 +86,10 @@ Example configs in [`QMRITools/BIDS Example/`](../QMRITools/BIDS%20Example/):
 
 `<nam>` = `GenerateBidsName[<|sub, ses|>]`. The `Method ->` string of `BidsFolderLoop` is the public name.
 
-Stages share state only through files: stage N finds its input by **regenerating the name** stage N-1 wrote (§4).
+Stages share state only through files: stage N finds its input by **regenerating the name** stage N-1 wrote (§5).
 Changing a naming rule in one stage breaks every later stage.
 
----
-
-## 3. Architecture: the call chain
+## 4. Architecture: the call chain
 
 ```text
 MuscleBidsX[dir]                    -> MuscleBidsX[dir, GetConfig[dir]]
@@ -108,9 +122,7 @@ BidsFolderLoop                       one loop for all 7 steps
 `02_rawdata\sub-001\ses-2` all give sub 001 ses 2; `"001"` gives **forced session `001`**, so it does not match
 `ses-2`. Pass what `SelectSubjects` copies. Names must not contain `-`, `_`, `.` or spaces.
 
----
-
-## 4. The naming system (the core of the file)
+## 5. The naming system (the core of the file)
 
 ```wolfram
 bidsClass = {"Volume","Volumes","Stacks","Repetitions","Chunks","Acquisitions","Mixed"};
@@ -158,9 +170,7 @@ the key and every Target/Segmentation list must start with a dataset key.
    `inRoot` one merged name; with `inRoot` the per-stack derived names of the target dataset (`tarStack` in Merge).
    Non-keyed targets pick the dataset by `InFolder` **and** `Type`, falling back to `InFolder === First[suf]` (Q2).
 
----
-
-## 5. Config reference (what the code reads)
+## 6. Config reference (what the code reads)
 
 `ConfigLookup[assoc, section, key]` falls back to `defaultConfig[section, key]`. **Unlisted keys are ignored
 silently.** `MergeConfig` is a recursive deep merge (patch wins).
@@ -210,7 +220,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `DixonGraphCut` | 3 | Dixon-A | block size, `false` = off |
 | `DixonPrecessions` | 1 | Dixon-A, -B | 1 or −1 |
 | `DixonUnwrapSplit` | true | Dixon-B | `UnwrapSplit` (two legs, `FindMiddle`); `false` → 3D `Unwrap` for one limb |
-| `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §4b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
+| `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §5b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
 | `DixonFixBonds` | False | Dixon, Dixon-A, > 6 echoes | `True` = `[0.85, [0.2, 0.4]]` or `[refFF, [low, high]]`. Outputs `dbond` (free), `dbondw` (used) |
 | `EPGCalibrate` | True | EPGT2 | False → fat T2 = `EPGFatT2`, B1 per voxel, json `"None, fixed fat T2"` |
 | `EPGFatT2` | 150 | EPGT2 | ms, only with `EPGCalibrate` false |
@@ -221,7 +231,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `Target` | – | target list (§4); its space is the common space |
+| `Target` | – | target list (§5); its space is the common space |
 | `Moving` | – | suffix of *this* dataset registered to the target |
 | `Process` | – | suffixes carried to merged space; multi-dim (`tens data filt fasc reg`) handled specially |
 | `Overlap` | 0 | int or `[overTarget, overNative]`; `0` → no motion correction, no padding. Only without scanner positions |
@@ -281,18 +291,16 @@ key (`MergeConfig` over the main `analysis`, same shape, so nested analyses need
 config` line appears there only when that key exists. `MergeConfig` cannot delete a key: override a `TypeSegmentation`
 entry instead of removing it. The dropped-datasets log line and `CheckCustomConfigs` treat `"analysis"` as known.
 
----
+## 7. The stages in detail
 
-## 6. The stages in detail
-
-### 6.1 BidsDcmToNii
+### 7.1 BidsDcmToNii
 
 - Loops over **all directories** in dicomData. `ResetLog[]` once per run.
 - Output `rawData/sub-x/ses-y/raw`; **skips if not empty** (to redo, empty `raw`).
 - `DcmToNii[{in, out}, MonitorCalc->False, UseVersion->, MergeEchos->]`. Windows naming `%s_%t_%p`.
   `GetProtocolNames` hides files with the `_hhmmss.fff` time pattern.
 
-### 6.2 MuscleBidsConvert → `MuscleBidsConvertI`
+### 7.2 MuscleBidsConvert → `MuscleBidsConvertI`
 
 One worker per type: `BidsConvertDixon` (megre/tse), `BidsConvertDwi`, `BidsConvertMese`, all taking
 `{fol, parts}, {nameIn, stkName}, {files, json}, datType, infoExtra, del`. Per Label it globs
@@ -336,14 +344,14 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
   they disagree by > 0.01 mm (logged). The sources are read with `BidsImportNii[file | files]` (`ImportNii` "geometry":
   data, voxel size and checked affine in one read) or `BidsImportDiff[file]` (data, gradients, b-values, voxel size,
   affine and header in one read). `BidsAffine[files]` reads only the headers (`BidsFileGeometry` → `NiiFileGeometry`,
-  unreadable header logged); use it only when the data is not loaded: without the external tool of `$NiiGzip` (DataConventions.md §3)
+  unreadable header logged); use it only when the data is not loaded: without the external tool of `$NiiGzip` (DataConventions.md §4)
   a gz header read unpacks the whole file, so a separate header read next to an import doubles the cost. Output gets
   `NiiOffset -> aff` and a json `"Geometry"` block (`BidsGeometry`). Only where the output grid is the source grid:
   Dixon-P/S/A, `Dixon` before R12, dwi, mese one-file-per-echo. Slice-reshuffling paths (Dixon-B, R12 reorders, old 4D
   mese) keep the default header. `aff` is reset per label. **The nii header is the only source of truth**; no step
   reads positions from the json.
 
-### 6.3 MuscleBidsProcess → `MuscleBidsProcessI`
+### 7.3 MuscleBidsProcess → `MuscleBidsProcessI`
 
 Finds the sets and calls `BidsProcessDixon` (megre/tse), `BidsProcessDwiPrep` then `BidsProcessDti` (dwi; prep returns
 whether it ran) or `BidsProcessMese`, each with its own `Block`, taking `set, {fol, folOut}, datType, verCheck, {keys,
@@ -397,7 +405,7 @@ resolved against `defaultConfig` (`"ProcessSettings"`, likewise `"SegmentSetting
 the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) into strings; without it the export fails.
 `SourceJSON[file]` reads a data file's json (empty if none).
 
-### 6.4 MuscleBidsMerge → `MuscleBidsMergeI`
+### 7.4 MuscleBidsMerge → `MuscleBidsMergeI`
 
 1. Names: `outFile`, `tarFile` (merged target), `tarStack`, `movStack`, `processStacks`. Missing file → log +
    `Return[]`; "done" `CheckFile` → skip.
@@ -410,7 +418,7 @@ the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) int
 5. Register per stack **unless `!motion && sameData`** (`sameData`: `tarStack` names equal `movStack` names apart from
    the contrast). `Moving` contrast → target stack; scalar types into target space, `native` types (`tens`, `fasc`) into
    the target rescaled to native voxel size. With sameData the first stack (last with `Reverse`) is not registered.
-   `SplitRegistration` picks which stacks use the non-split functions (§5). The unregistered stack stays the `JoinSets`
+   `SplitRegistration` picks which stacks use the non-split functions (§6). The unregistered stack stays the `JoinSets`
    motion reference.
 6. `JoinSets` per type (`overM` for native). `nonQuant` (`inph outph wat fat s0 mean`) are `Ramp`ed and normalised.
 7. Export `outFile_<type>.nii` + json, check file.
@@ -440,7 +448,7 @@ rescaled once to native voxel size (`GeometryRescale` with the resized grid's vo
 → cut + warning; fully outside or out of order → error, skip). Registration runs on the pieces; `BidsJoinPieces` puts
 them back on the full target grid (zero outside coverage). json `Merge Pieces`.
 
-### 6.5 MuscleBidsSegment → `MuscleBidsSegmentI`
+### 7.5 MuscleBidsSegment → `MuscleBidsSegmentI`
 
 - Loops over `BidsSegMethods`; each method has tag `BidsSegTag` and its own check file `..._[key]_seg_<tag>_<Type>`,
   **one per dataset and method, not per target**. `BidsCheckFiles` lists the same.
@@ -453,7 +461,7 @@ them back on the full target grid (zero outside coverage). json `Merge Pieces`.
   its own `Geometry`. Missing files → `"error"`.
 - Manual segmentations: `seg_man_…` in `seg`, used if the config names them.
 
-### 6.6 MuscleBidsTractography → `MuscleBidsTractographyI`
+### 7.6 MuscleBidsTractography → `MuscleBidsTractographyI`
 
 Check file state machine on `..._<target minus last>_trk`: `(none) → "track" → "seg" → "done"`.
 
@@ -468,7 +476,7 @@ Check file state machine on `..._<target minus last>_trk`: `(none) → "track" �
   `VertexColors`, ~20 s and 2.5 GB grouped). Colourings that vary along a tract (`"Direction"`, `"Angle"`, maps) need
   `VertexColors` and stay slow; a kernel-built tube mesh renders no faster and is 8× larger.
 
-### 6.7 MuscleBidsAnalysis → `MuscleBidsAnalysisI`
+### 7.7 MuscleBidsAnalysis → `MuscleBidsAnalysisI`
 
 Per analysis entry (`"Default"` or each nested key). `MuscleBidsAnalysis[folder, config]` adds `DataClass` (dataset key
 → Class) and `KeyedInput` (two datasets share Type+Suffix, same rule as `HasDuplicate`) to each nested entry. Input lists
@@ -506,9 +514,7 @@ datasets on separate grids.
 - **image part** (check `…_img`): `BidsOutputImages` = `All | Quantitative | Segmentation | Tractography | None`.
 - After all subjects: `All_<DateName>.xlsx/.wxf` joins every per-subject `.wxf` not starting with `All`.
 
----
-
-## 7. Idempotency: check files
+## 8. Idempotency: check files
 
 - `MakeCheckFile[base, rules]` (LoggingTools) writes `base_check.json` with `Check`, rules, `ProcessingSoftware`,
   `Version`, `Date`. `CheckFile[base, status, verCheck]`: exists, `Check === status`, and (with `verCheck`) version not
@@ -538,9 +544,7 @@ datasets on separate grids.
   `bidsDateCheck`, `BidsCheckOutdatedQ` returns False when off. Dynamic scope: a worker called directly sees True.
 - Missing checks or dates never block and never force a redo.
 
----
-
-## 8. Debugging, check tools and GUI
+## 9. Debugging, check tools and GUI
 
 **Debugging**
 
@@ -590,7 +594,7 @@ datasets on separate grids.
   `<|Subject, Type, Name, Detail, Log|>` (`BidsLogFile`). No config / subjects / datasets → "Not checked", never "No
   problems found". The report links logs, it does not parse them (an `error` check holds no message).
 
-**Scan first, then draw** (CodeStyle.md §1): views scan in a `With` before the `DynamicModule` (`BidsScanChecks`);
+**Scan first, then draw** (CodeStyle.md §5): views scan in a `With` before the `DynamicModule` (`BidsScanChecks`);
 the variable list has bare names, the body assigns. Never scan in a `Dynamic` or `Initialization` (5 s limit →
 `$Aborted`, "Unresolved Dynamic Content"). Reload is a queued button. Parallel scanning was measured and rejected
 (file-system bound); re-measure only for network drives.
@@ -635,33 +639,6 @@ valid) and `MuscleBidsSummary[dir, step]` (problem counts, exit code); both shar
 step that ran (Convert and config steps never set 3). The script checks the wrappers exist (older release paclet).
 **Its `steps`, `methods`, `images` lists repeat the GUI's `steps`/`optVals`: update both.**
 
----
-
-## 9. Known quirks and likely bugs
-
-✔ = confirmed with wolframscript. Ask the user before fixing an open one; some may be relied upon.
-
-| # | Where | Issue |
-| --- | --- | --- |
-| Q1 ✔ | `BuildBidsNameFromConfig` vs `CheckDataDescription` | **Fixed.** `Key` is stored stripped (`DIX_OS`→`DIXOS`), so the first element of a target is stripped before it is compared. |
-| Q2 ✔ | `BuildBidsNameFromConfig` | **Fixed.** Non-keyed targets match `InFolder` and `Type` (megre and tse both in `dix`), fallback folder-only. |
-| Q3 ✔ | Merge `SplitRegistration` | **Fixed.** Example configs wrote `"Split"` (never read); renamed. |
-| Q4 ✔ | Analysis `MaskErosion` | **Fixed in configs.** Read from `Analysis`, not `Analysis.Options`; example configs moved. `TractWeighting` is read from `Analysis`. |
-| Q5 ✔ | Analysis input Class | **Fixed.** Inputs used `Analysis.Class` while Merge names by dataset Class; now `DataClass`. |
-| Q6 | `BidsDcmToNii` options | **Open.** `BidsIncludeSession` declared but never forwarded. |
-| Q7 | Merge | **Fixed.** Moving-files check tested `tarStack`. |
-| Q8 ✔ | `CheckDataDescription` | **Fixed.** `Chunks` missing from the label check, misplaced bracket. |
-| Q9 ✔ | Segment Registration | **Fixed.** Registered three single slices; string `"Automatic"` wrote `done` without running; missing files crashed. |
-| Q10 ✔ | Analysis | **Fixed.** `segF` not in Block locals. |
-| Q11 ✔ | Convert dwi | **Fixed.** Without bval/bvec the dataset is logged and skipped and the raw files are kept; it used to delete them without output. |
-| Q12 ✔ | Convert megre/tse | **Fixed.** An unknown `Process.Method` is logged and skipped. Anat types are still not converted. |
-| Q13 | Convert globbing | **Open.** Convert's own `*<label>*` glob matches longer labels (`DIXON1` ↔ `DIXON10`). Process uses `BidsJsonFiles` (whole entity). |
-| Q14 | `BidsFolderLoop` step 1 | **Open.** `CheckDataDescription` runs on the `conversion` block; result unused. |
-| Q15 | Convert Dixon-A Siemens | **Open.** Phase/real/imag scaling untested (no data); the log flags it. Magnitude tested. |
-| Q16 ✔ | Process dwi | **Fixed.** `outTypes` not reset per set: prep outputs of set 1 overwrote set 2. Now per-set reset and per-type worker `Block`s. |
-
----
-
 ## 10. Recipes
 
 **Add a processing method:** add a `Switch` case in the type's worker (`BidsProcessDixon`, `BidsProcessDti`,
@@ -670,15 +647,13 @@ import → compute → export → MakeCheckFile → compress). Name result varia
 `outTypes`. Conversion differences go in `BidsConvert*`. If merged outputs are multi-dim or native, extend `multDim` /
 `native` / `nonQuant` in `MuscleBidsMergeI`. Shared behaviour: gated `If`s, not a copied body.
 
-**Add a config key:** default in `defaultConfig`, read with `ConfigLookup`, update §5 and the manual.
+**Add a config key:** default in `defaultConfig`, read with `ConfigLookup`, update §6 and the manual.
 
 **Add a `Type`:** `bidsTypes`, a `mandatory` list in `CheckDataDescription` if needed, cases in Convert and Process.
 
 **Change naming:** trace every stage that regenerates the name (Convert → Process sets → Merge
 `BuildBidsNameFromConfig` → Segment/Tractography targets → Analysis → `BidsCheckFiles`). Existing studies on disk depend
 on the current names.
-
----
 
 ## 11. Function index (in file order)
 
@@ -692,7 +667,7 @@ on the current names.
 | `BuildBidsNameFromConfig` | config target lists → file names |
 | `ImportJSON`, `GetJSONPosition`, `MergeJSON`, `SourceJSON`, `OptionsToJSON`, `JSONSafe` | json |
 | `ViewConfig`, `MakeTable`, `ViewProtocolNames`, `GetProtocolNames`, `SelectSubjects`, `CheckConfigLabels` | inspection UI (`SelectSubjects[dir, Dynamic[sel]]` reads the folder list once) |
-| `BidsJsonFiles`, `$BidsScan`, `BidsProtocolNames`, `BidsSubjectList`, `BidsTable`, `BidsCheckView`, `BidsCheckRows`, `BidsPresentRows`, `CheckBidsOutput`, `CheckCustomConfigs`, `BidsCustom*`, `BidsConfigFile`, `MuscleBidsConfig`, `MuscleBidsCheck` | check views (§8) |
+| `BidsJsonFiles`, `$BidsScan`, `BidsProtocolNames`, `BidsSubjectList`, `BidsTable`, `BidsCheckView`, `BidsCheckRows`, `BidsPresentRows`, `CheckBidsOutput`, `CheckCustomConfigs`, `BidsCustom*`, `BidsConfigFile`, `MuscleBidsConfig`, `MuscleBidsCheck` | check views (§9) |
 | `ManageCheckFiles`, `BidsCheckFilesView`, `BidsScanChecks`, `BidsCheckStatus`, `BidsReadCheck`, `BidsCheckFiles` | check-file manager |
 | `BidsReportData/Layout/Markdown/Pdf`, `BidsCheckClass`, `BidsSessionFolder`, `BidsLogFile`, `MuscleBidsReport`, `BidsReportView/Export`, `BidsReportArgsQ`, `MuscleBidsSummary`, `CheckBidsSubjects` | report, CLI wrappers |
 | `MuscleBidsGUI`, `BidsQueueText`, `BidsStartStep`, `BidsStepStatus` | GUI |
@@ -705,9 +680,39 @@ on the current names.
 | `MuscleBidsSegment(I)`, `BidsSegMethods`, `BidsSegTag`, `BidsSegmentRun` | step 5 |
 | `MuscleBidsTractography(I)` | step 6 |
 | `MuscleBidsAnalysis(I)`, `BidsAnalysisLabels`, `BidsImportSeg`, `BidsMaskSeg`, `BidsLabelIndex`, `BidsLabelSize`, `BidsMaskStats` | step 7 |
-| `BidsCheckInputs`, `BidsCheckDate(String)`, `BidsDoneQ`, `BidsInputsUsable`, `BidsCheckOutdatedQ`, `BidsStackChecks`, `BidsCheckBase` | outdated-input checks (§7) |
+| `BidsCheckInputs`, `BidsCheckDate(String)`, `BidsDoneQ`, `BidsInputsUsable`, `BidsCheckOutdatedQ`, `BidsStackChecks`, `BidsCheckBase` | outdated-input checks (§8) |
 
 External: `AddToLog`, `SetLogFile`, `ImportLog`, `ShowLog`, `ResetLog`, `MakeCheckFile`, `CheckFile` (LoggingTools);
 `DcmToNii`, `ImportNii*`, `ExportNii`, `CompressNiiFiles`, `NiiFileGeometry`, `GeometryRescale`, `GeometryInfo`
 (NiftiTools); `ConvertExtension`, `NiiFileExistQ`, `DateName`, `PackageLoadContext` (GeneralTools); `JoinSets`,
 `SplitSets` (ProcessingTools); `SegmentData`, `RunMuscleMap`, `SegmentationInfo` (SegmentationTools).
+
+## 12. Quirks: open and intentional
+
+✔ = confirmed with wolframscript. Ask the user before fixing an open one; some may be relied upon.
+
+| # | Where | Issue |
+| --- | --- | --- |
+| Q6 | `BidsDcmToNii` options | **Open.** `BidsIncludeSession` declared but never forwarded. |
+| Q13 | Convert globbing | **Open.** Convert's own `*<label>*` glob matches longer labels (`DIXON1` ↔ `DIXON10`). Process uses `BidsJsonFiles` (whole entity). |
+| Q14 | `BidsFolderLoop` step 1 | **Open.** `CheckDataDescription` runs on the `conversion` block; result unused. |
+| Q15 | Convert Dixon-A Siemens | **Open.** Phase/real/imag scaling untested (no data); the log flags it. Magnitude tested. |
+
+## 13. Log: fixed quirks
+
+Kept so they are not fixed again.
+
+| # | Where | Issue |
+| --- | --- | --- |
+| Q1 ✔ | `BuildBidsNameFromConfig` vs `CheckDataDescription` | **Fixed.** `Key` is stored stripped (`DIX_OS`→`DIXOS`), so the first element of a target is stripped before it is compared. |
+| Q2 ✔ | `BuildBidsNameFromConfig` | **Fixed.** Non-keyed targets match `InFolder` and `Type` (megre and tse both in `dix`), fallback folder-only. |
+| Q3 ✔ | Merge `SplitRegistration` | **Fixed.** Example configs wrote `"Split"` (never read); renamed. |
+| Q4 ✔ | Analysis `MaskErosion` | **Fixed in configs.** Read from `Analysis`, not `Analysis.Options`; example configs moved. `TractWeighting` is read from `Analysis`. |
+| Q5 ✔ | Analysis input Class | **Fixed.** Inputs used `Analysis.Class` while Merge names by dataset Class; now `DataClass`. |
+| Q7 | Merge | **Fixed.** Moving-files check tested `tarStack`. |
+| Q8 ✔ | `CheckDataDescription` | **Fixed.** `Chunks` missing from the label check, misplaced bracket. |
+| Q9 ✔ | Segment Registration | **Fixed.** Registered three single slices; string `"Automatic"` wrote `done` without running; missing files crashed. |
+| Q10 ✔ | Analysis | **Fixed.** `segF` not in Block locals. |
+| Q11 ✔ | Convert dwi | **Fixed.** Without bval/bvec the dataset is logged and skipped and the raw files are kept; it used to delete them without output. |
+| Q12 ✔ | Convert megre/tse | **Fixed.** An unknown `Process.Method` is logged and skipped. Anat types are still not converted. |
+| Q16 ✔ | Process dwi | **Fixed.** `outTypes` not reset per set: prep outputs of set 1 overwrote set 2. Now per-set reset and per-type worker `Block`s. |

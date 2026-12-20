@@ -5,12 +5,31 @@ with config keys and quirks, is [MuscleBidsTools.md](MuscleBidsTools.md). How to
 the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 
 - Arrows mean "calls". Blue boxes are public functions, white boxes are private, grey boxes are other toolboxes.
-- The edges come from `agents/callgraph` (regenerated 2026-11-18). To check one function:
+- The edges come from `agents/callgraph`. To check one function:
   `wolframscript -file agents/callgraph.wls callers <name> 2` (or `callees`).
 
 ---
 
-## 1. The five layers
+## 1. Rules: change one, check the other
+
+| If you change | Also change or check | Why |
+| --- | --- | --- |
+| a file name a worker writes | every later worker that reads it, `BidsCheckFiles`, `BuildBidsNameFromConfig` | steps find their input by rebuilding names |
+| a worker's check-file name or the condition for writing it | `BidsCheckFiles` | it predicts the check files with the same calls |
+| a config key or default | `defaultConfig`, the manual BIDS-config.md, `ViewConfig` shows it automatically | `ConfigLookup` is the only reader |
+| the json glob of Process (`BidsJsonFiles`) | `CheckBidsOutput` Convert rows | both use `BidsJsonFiles`, Convert has its own glob |
+| the classes of a problem (error, missing, ...) | `BidsCheckClass` | the Check tab and the report share it |
+| an option of a step | `BidsFolderLoop` options, `MuscleBidsGUI` controls, `BidsStartStep` | options pass through the loop and over the link |
+| a fit option list (`denOpts`, `dixOpts`, ...) | nothing | the same list is used for the call and the json |
+| the check-file `Date` or `Inputs` key | `BidsCheckDateString`, `BidsCheckDate`, `BidsCheckInputs`, `BidsCheckOutdatedQ`, `BidsDoneQ`, `BidsInputsUsable` | the date checks of Merge, Segment, Tractography and Analysis read them |
+| how Convert or Process writes the header position (`NiiOffset`) | `BidsAffine`, `BidsStackOrder`, the merge header and json | Merge orders and cuts the stacks by that position |
+| `NiiFileGeometry`, `GeometryRescale`, `GeometryInfo` (NiftiTools, public from 5.6.0) | `BidsFileGeometry`, Merge, `BidsGeometry` | public API: a change of output or arguments breaks Merge and user code |
+| `SegmentationInfo`, `FindMuscleMapEnv` (SegmentationTools, private) | the calls through their full context in Segment | a rename breaks Segment silently |
+| `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
+| `PackageLoadContext` (GeneralTools, private) | `BidsStartStep` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI child kernel and the training links |
+| the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |
+
+## 2. The five layers
 
 ```mermaid
 flowchart TD
@@ -27,10 +46,10 @@ flowchart TD
 | Layer | Functions |
 | --- | --- |
 | 1a Pipeline steps | `BidsDcmToNii`, `MuscleBidsConvert`, `MuscleBidsProcess`, `MuscleBidsMerge`, `MuscleBidsSegment`, `MuscleBidsTractography`, `MuscleBidsAnalysis` |
-| 1b Check views | `MuscleBidsConfig`, `MuscleBidsCheck`, `MuscleBidsReport`, `MuscleBidsSummary`, `CheckBidsSubjects` (section 5) |
-| 2 Driver | `BidsFolderLoop` (section 2) |
-| 3 Workers | `BidsDcmToNiiI`, `MuscleBidsConvertI`, `MuscleBidsProcessI`, `MuscleBidsMergeI`, `MuscleBidsSegmentI`, `MuscleBidsTractographyI`, `MuscleBidsAnalysisI` (section 4) |
-| 4 Shared helpers | config: `GetConfig`, `ConfigLookup`, `MergeConfig`, `CheckConfig`, `CheckDataDescription`; names: `GenerateBidsName`, `GenerateBidsFileName`, `PartitionBidsName`, `BuildBidsNameFromConfig`, `SelectBids`; json: `ImportJSON`, `GetJSONPosition`, `MergeJSON`, `SourceJSON`, `OptionsToJSON` (section 3) |
+| 1b Check views | `MuscleBidsConfig`, `MuscleBidsCheck`, `MuscleBidsReport`, `MuscleBidsSummary`, `CheckBidsSubjects` (section 6) |
+| 2 Driver | `BidsFolderLoop` (section 3) |
+| 3 Workers | `BidsDcmToNiiI`, `MuscleBidsConvertI`, `MuscleBidsProcessI`, `MuscleBidsMergeI`, `MuscleBidsSegmentI`, `MuscleBidsTractographyI`, `MuscleBidsAnalysisI` (section 5) |
+| 4 Shared helpers | config: `GetConfig`, `ConfigLookup`, `MergeConfig`, `CheckConfig`, `CheckDataDescription`; names: `GenerateBidsName`, `GenerateBidsFileName`, `PartitionBidsName`, `BuildBidsNameFromConfig`, `SelectBids`; json: `ImportJSON`, `GetJSONPosition`, `MergeJSON`, `SourceJSON`, `OptionsToJSON` (section 4) |
 | 5 Other toolboxes | NiftiTools, LoggingTools, DixonTools, TensorTools, IVIMTools, DenoiseTools, ElastixTools, RelaxometryTools, SegmentationTools, TractographyTools, MaskingTools, ProcessingTools, PlottingTools |
 
 Why it is built this way:
@@ -40,11 +59,9 @@ Why it is built this way:
 - **Steps talk through files only.** A worker never returns data to the next step. It writes files, and the next
   worker rebuilds the same file names with the layer 4 name functions. This makes every step restartable on its own.
 - **The check views reuse the workers' name logic.** They predict which files and check files a step should have
-  written, so they need the same name functions. That is the main coupling in the file (section 6).
+  written, so they need the same name functions. That is the main coupling in the file (section 1).
 
----
-
-## 2. Layer 1 → 3: one step, from call to worker
+## 3. Layer 1 → 3: one step, from call to worker
 
 Every step has the same three overloads. `MuscleBidsProcess` as the example:
 
@@ -90,9 +107,7 @@ flowchart TD
 - Merge, Segment and Tractography workers get the **whole** dataset list (`{type, datDis}`), because their `Target`
   can point at another dataset (for example DTI registered to Dixon).
 
----
-
-## 3. Layer 4: the shared helpers
+## 4. Layer 4: the shared helpers
 
 ### Names: the link between steps
 
@@ -152,9 +167,7 @@ flowchart LR
 | `SourceJSON` | the json that belongs to a data file | Segment, Tractography, Analysis |
 | `OptionsToJSON` → `JSONSafe` | fit options → json-safe values, the same list is used for the call and the json | Process, Merge, Segment, Tractography |
 
----
-
-## 4. Layer 3 → 5: what each worker uses
+## 5. Layer 3 → 5: what each worker uses
 
 ### Step 1 and 2: conversion
 
@@ -230,7 +243,7 @@ flowchart LR
 - The registration type follows the input folder: `dix` rigid, `quant` rigid + affine, `dwi` adds a bspline.
 - When all stacks have a scanner position, `BidsStackOrder` decides the order and the overlaps, not the config. When the
   target is another dataset, `BidsTargetPieces` cuts the full target per moving stack at its scanner position instead of
-  `SplitSets` (TUD: 7 DTI stacks on 6 Dixon stacks). The json gets `Merge Source`, `MergeStacks` and one `Geometry` block.
+  `SplitSets` (for example 7 DTI stacks on 6 Dixon stacks). The json gets `Merge Source`, `MergeStacks` and one `Geometry` block.
 
 ### Step 5 and 6: segmentation and tractography
 
@@ -273,9 +286,7 @@ flowchart TD
 - The default segmentation and every `TypeSegmentation` go through the same `BidsImportSeg` → `BidsMaskSeg` path, so
   erosion and tract masks are applied the same way everywhere.
 
----
-
-## 5. The tools around the pipeline
+## 6. The tools around the pipeline
 
 These read the config and the output folders and change nothing (except `ManageCheckFiles`, which deletes check files).
 
@@ -332,24 +343,3 @@ Why it is built this way:
   the 5 s front-end limit. In the GUI the tabs start lazy (`$BidsLazy`) and scan on Reload.
 - **Child kernel for steps.** `BidsStartStep` runs a step over a link, so the GUI stays usable and a crash does not
   take down the notebook kernel. Step names go over the link as strings because the child loads the package later.
-
----
-
-## 6. Couplings: change one, check the other
-
-| If you change | Also change or check | Why |
-| --- | --- | --- |
-| a file name a worker writes | every later worker that reads it, `BidsCheckFiles`, `BuildBidsNameFromConfig` | steps find their input by rebuilding names |
-| a worker's check-file name or the condition for writing it | `BidsCheckFiles` | it predicts the check files with the same calls |
-| a config key or default | `defaultConfig`, the manual BIDS-config.md, `ViewConfig` shows it automatically | `ConfigLookup` is the only reader |
-| the json glob of Process (`BidsJsonFiles`) | `CheckBidsOutput` Convert rows | both use `BidsJsonFiles`, Convert has its own glob |
-| the classes of a problem (error, missing, ...) | `BidsCheckClass` | the Check tab and the report share it |
-| an option of a step | `BidsFolderLoop` options, `MuscleBidsGUI` controls, `BidsStartStep` | options pass through the loop and over the link |
-| a fit option list (`denOpts`, `dixOpts`, ...) | nothing | the same list is used for the call and the json |
-| the check-file `Date` or `Inputs` key | `BidsCheckDateString`, `BidsCheckDate`, `BidsCheckInputs`, `BidsCheckOutdatedQ`, `BidsDoneQ`, `BidsInputsUsable` | the date checks of Merge, Segment, Tractography and Analysis read them |
-| how Convert or Process writes the header position (`NiiOffset`) | `BidsAffine`, `BidsStackOrder`, the merge header and json | Merge orders and cuts the stacks by that position |
-| `NiiFileGeometry`, `GeometryRescale`, `GeometryInfo` (NiftiTools, public from 5.6.0) | `BidsFileGeometry`, Merge, `BidsGeometry` | public API: a change of output or arguments breaks Merge and user code |
-| `SegmentationInfo`, `FindMuscleMapEnv` (SegmentationTools, private) | the calls through their full context in Segment | a rename breaks Segment silently |
-| `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
-| `PackageLoadContext` (GeneralTools, private) | `BidsStartStep` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI child kernel and the training links |
-| the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |

@@ -6,12 +6,23 @@ fit, or reading or writing NIfTI.
 
 - Index of all agent docs: [AGENTS.md](../AGENTS.md). Related: [ToolboxStructure.md](ToolboxStructure.md)
   (where functions live), [MuscleBidsTools.md](MuscleBidsTools.md) (the pipeline that chains these conventions).
-- Sources: the code and usage strings as of 2026-09-22. Where a usage string disagrees with the code, both are
+- Sources: the code and usage strings. Where a usage string disagrees with the code, both are
   listed. Trust the code and ask the user before "fixing" either.
 
 ---
 
-## 1. Array layout
+## 1. Rules
+
+- 4D data is `{z, t, y, x}`, `vox` is `{z, y, x}` in mm (§2, §3).
+- Echo times: **ms** for `T2Fit`, `T1Fit` and `EPGT2Fit`, **seconds** for the Dixon functions. Json sidecars are in
+  seconds (§6).
+- Never change the import flips: existing arrays and trained networks depend on them. Do not flip axes by hand (§4.1).
+- Use `GeometryDefault` for a default position, never a copy of the formula (§4.1).
+- Resample labels with `RescaleSegmentation`, never `RescaleData` (§7).
+- Keep data, gradients and b-values in step with the helper functions, not by indexing (§5).
+- When a usage string and the code disagree, trust the code and ask before fixing either.
+
+## 2. Array layout
 
 | Data | Layout | Notes |
 | --- | --- | --- |
@@ -27,7 +38,7 @@ Useful helpers: `Transpose[data]` swaps the first two levels (`{z,t,…}` ↔ `{
 `RotateDimensionsRight` move the first axis to the end and back (used before per-voxel fits). `data[[All, 1]]` takes
 the first volume of 4D data. This is how `SegmentData` and `ApplySegmentationNetwork` treat 4D input.
 
-## 2. Voxel size
+## 3. Voxel size
 
 - **`vox` = `{z, y, x}` in mm**, in the same order as the array. `ImportNii` returns
   `Reverse[pixdim[[2 ;; 4]]]` and `ExportNii` writes it back reversed.
@@ -39,7 +50,7 @@ the first volume of 4D data. This is how `SegmentData` and `ApplySegmentationNet
 - The `PlotData` and `PlotData3D` usage strings say vox is "(z,x,y)". That is a naming slip: the value is the same
   `{z, y, x}` vector used everywhere.
 
-## 3. NIfTI I/O
+## 4. NIfTI I/O
 
 | Function | Returns / does | Defaults to know |
 | --- | --- | --- |
@@ -54,12 +65,12 @@ Orientation: don't flip axes by hand after `ImportNii`. Use the header-aware imp
 orientation with `FlipGradientOrientation` / `FlipTensorOrientation`, or the `TensorFlips` / `TensorPermutations`
 options.
 
-### 3.1 Orientation and geometry
+### 4.1 Orientation and geometry
 
 - **Import flips** (`NiiFlips`, shared by the import and the geometry): y is always reversed, x is reversed when
   `srow_x[1] > 0` (always with `NiiFlip -> False`), z never. This is not a full reorientation: z is not normalised and
   for sagittal/coronal data the x test looks at a near-zero element. **Do not change it**: existing arrays and trained
-  networks depend on it. dcm2niix can store the same orientation differently (TUD 2026: 3D Dixon srow_x +1.5, 2D DTI
+  networks depend on it. dcm2niix can store the same orientation differently (seen in one study: 3D Dixon srow_x +1.5, 2D DTI
   −3, same `ImageOrientationPatient`). The x test brings both to the same internal orientation, checked on real data.
 - **Export** (`ArrangeData`) reverses x and y. The default header has positive srows, so import → export → import gives
   the same array. With `NiiOffset -> aff` this holds for an `aff` that came from an import (see below for others).
@@ -70,10 +81,10 @@ options.
   NiftiTools (from 5.6.0): `GeometryRescale[aff, voxOld, voxNew]` (FOV-edge aligned, like `RescaleData`), `GeometryInfo[aff, dims]` (readable
   summary for json; its `Origin` is the centre of voxel (1, 1, 1), not the edge of the field of view), `NiiFileGeometry[file]` (`{aff, {z, y, x} size}` from the
   header only, any extension, `.gz` fallback, `{None, None}` on a failed read; used by the BIDS pipeline,
-  MuscleBidsTools.md §6.2; `NiiFileGeometry[hdr]` takes the header of `ImportNii` "header"). A header read of a `.gz`
+  MuscleBidsTools.md §7.2; `NiiFileGeometry[hdr]` takes the header of `ImportNii` "header"). A header read of a `.gz`
   file with the built-in GZIP unpacks the whole file: when the data is imported anyway, take the affine from `ImportNii` "geometry". `JoinSets`/`SplitSets` (ProcessingTools) take per-pair overlaps: with
   `ReverseSets -> True` and stacks sorted along their slice direction, index 1 of the joined volume is slice 1 of the
-  lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §6.4). `PadOverlap -> p`
+  lowest stack, so the joined affine is that stack's affine (BIDS Merge, MuscleBidsTools.md §7.4). `PadOverlap -> p`
   means every set carries `p` extra slices at both ends (`SplitSets` adds them, `CorrectJoinSetMotion` too):
   `JoinSets` uses `overlap + 2p` per pair, also for zero overlaps, and cuts `p` slices at the outer ends. An `aff` that didn't come from the import, with internal x pointing to world +x, re-imports
   x-mirrored, but with an `aff` that still describes it correctly. `ExportNii` gives `ExportNii::mirror` for such an
@@ -100,12 +111,12 @@ options.
   the x flip from `vox_to_ras` as `NiiFlips` does, so its tracts match `ImportNii` of the reference. It calls the
   private `NiiIndexMatrix` with its full context (coupling: change one, check the other). QMRITools' own `.trk`
   (`ExportTracts`/`ImportTracts`) is another format with the same extension, holding internal coordinates.
-- Export is NIfTI-1 only: `ExportNiiDefault` sets the version to 1 (decided 2026-12-03, no need for NIfTI-2 export).
+- Export is NIfTI-1 only: `ExportNiiDefault` sets the version to 1 (user decision, no need for NIfTI-2 export).
   The NIfTI-2 branches in `MakeNiiHeader` and the private `NiiVersion` import-converter option are kept but unused; NIfTI-2
   export would also need its header keys fixed. The user-header check in `MakeNiiHeader`
   (`Length[header] === 44 | ...`) is not a valid test. NIfTI-2 *import* works (fixed in 5.6.0).
 
-## 4. Diffusion
+## 5. Diffusion
 
 - **Gradients** `grad`: a list of unit vectors `{{x, y, z}, ..}`, one per volume. The unweighted volume is
   `{0, 0, 0}`.
@@ -122,7 +133,7 @@ options.
 - Gradient-nonlinearity correction (`MakeGradientDerivatives[vox, "WA1"|"WA2"]`) needs the scanner `Offset` that the
   BIDS conversion writes into the json.
 
-## 5. Relaxometry and Dixon units
+## 6. Relaxometry and Dixon units
 
 - **`T2Fit`, `T1Fit` and `EPGT2Fit` return times in the units of the input times.** Pass echo times in ms to get
   T2 in ms. The BIDS pipeline passes `1000 echos` (json `EchoTime` is in seconds), so the stored T2 maps are in ms.
@@ -132,7 +143,7 @@ options.
   - B0 is in Hz;
   - the input phase data are in radians (−π…π), the fitted phase maps (`phi0`, bipolar) are in cycles;
   - field strength is in tesla (`DixonFieldStrength`).
-- **Echo times for Dixon are in seconds** (the usage strings were corrected to say so in 2026-11).
+- **Echo times for Dixon are in seconds**.
   - The model multiplies `2π · echo` by fat frequencies in Hz (field × γ × ppm).
   - The initial T2\* is clipped to `{0, 0.25}`, i.e. 250 ms in seconds.
   - The BIDS pipeline passes the json `EchoTime` (seconds) directly and later multiplies `t2star` by 1000 for
@@ -144,7 +155,7 @@ options.
   the amplitude phases already carry it. The `phi0` output is the phase of W+F at TE = 0. With real amplitudes
   (`DixonConstrainPhase -> True`) `DixonReconstruct` first fits complex amplitudes and uses that fit as the start.
 - `DixonPhase` measures B0 from a pair of in-phase echoes, so B0 is only known modulo 1/dt (500 Hz for the motion
-  protocol); a wrong alias is a water-fat swap. Alias selection and the graph cut: DixonTools.md §3.
+  protocol); a wrong alias is a water-fat swap. Alias selection and the graph cut: DixonTools.md §4.
 - `DixonToPercent` uses magnitude discrimination (Liu, 10.1002/mrm.21301) in both modes: the minor component is
   `1 - major/|W+F|`, so noise can make it slightly negative. `clip` only sets the range (`{0,1}` or `{-0.1,1.1}`).
   For ROI means keep the negatives (`DixonClipFraction -> False`); clipping at 0 biases low fractions upward.
@@ -153,23 +164,23 @@ options.
 - In the BIDS analysis output (xlsx), `fatfr` is shown ×100 (percent) and Dixon `t2star` ×1000 (ms). The stored maps
   keep the raw units above.
 
-## 6. Masks and segmentations
+## 7. Masks and segmentations
 
 - **Mask**: numeric 0/1 array with the data's 3D layout. `MaskData[data, mask]` accepts 2D/3D masks for 2D/3D/4D
   data.
 - `Mask[data, min]` / `Mask[data, {min, max}]` threshold in **data units**. The pipeline usually normalises first
-  (`Mask[NormalizeData[data], 5 | 10 | 15, …]`), so thresholds like 10 refer to the normalised scale (§7).
+  (`Mask[NormalizeData[data], 5 | 10 | 15, …]`), so thresholds like 10 refer to the normalised scale (§8).
 - **Segmentation**: 3D integer label array, **0 = background**, labels follow an ITK-SNAP label file
   (`ImportITKLabels`, `MuscleLabelToName`, `MuscleNameToLabel`).
 - In the muscle label sets, muscles use low numbers and bones sit above a cut-off: `BoneLabel` in the tractography
   config and `n` in `analysis.Segmentation.Labels` (`"Body"` = 799, bones 800+; legacy `"Legs"` = 90). Tractography
-  takes the next 33 labels as bone (MuscleBidsTools.md §5).
+  takes the next 33 labels as bone (MuscleBidsTools.md §6).
 - Networks: training targets are `ClassEncoder[seg, nClass]` with `nClass = max label + 1`. Network output goes
   through `ClassDecoder` back to labels 0..nClass−1. `ReplaceLabels` then maps training labels to output labels by
-  muscle name (SegmentationTools.md §9).
+  muscle name (SegmentationTools.md §10).
 - Segmentations are resampled with `RescaleSegmentation` (label-safe), never `RescaleData`.
 
-## 7. Intensity normalisation
+## 8. Intensity normalisation
 
 - `NormalizeData[data]` (default method `"Set"`) scales to the mean signal. For 4D data it uses the first volume.
   `NormalizeMeanData` does the same on the mean over the 4th dimension.
@@ -178,15 +189,15 @@ options.
 - Augmentation assumes data scaled so that roughly Q99 = 1. That is why salt/pepper noise uses 1./0. (CodeStyle.md
   §11).
 
-## 8. Time, files and misc
+## 9. Time, files and misc
 
-- TR and TE in json sidecars (dcm2niix) are in **seconds**. Convert explicitly where a function expects ms (§5).
+- TR and TE in json sidecars (dcm2niix) are in **seconds**. Convert explicitly where a function expects ms (§6).
 - Tract files: `.trk` with `ExportTracts` / `ImportTracts` (`{tracts, vox, dim, seeds}`). The tract maps
   (`TractDensityMap` and others) take `vox` and `dim` of the target grid. The coordinate frame of the tract points
-  has not been checked; read `TractographyTools.wl` before relying on it.
-- Check files, logs and BIDS names: see MuscleBidsTools.md §4 and §7.
+  is in §4.1.
+- Check files, logs and BIDS names: see MuscleBidsTools.md §5 and §8.
 
-## 9. Quick sanity checks (typical healthy-muscle values)
+## 10. Quick sanity checks (typical healthy-muscle values)
 
 - `Dimensions[data]` for a 4D diffusion set should read `{nSlices, nVolumes, nRows, nCols}`, and `Length[bval]` should
   equal `nVolumes`.
