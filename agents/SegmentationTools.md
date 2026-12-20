@@ -223,7 +223,7 @@ reported memory is divided by 4 (an empirical factor).
    unresponsive notebook then halts the training.
 10. `batchFunction[n]` = `GetTrainData[data, n, {patch, nClass}, PatchesPerSet, AugmentData, PadData, MaskedPretraining]`.
 11. `OneCycleSchedule[roundLength/batch, rounds, ittTrain]` gives a learning-rate multiplier: a cosine warm-up from
-    0.2→1 over 15 %, a plateau to 50 %, a cosine decay to 0.1 at 95 %, then 0.1. By default a continued run resumes
+    0.2→1 over 15 %, a plateau to 30 %, a cosine decay to 0.1 at 95 %, then 0.1. By default a continued run resumes
     mid-cycle. `RestartLearningCycle->True` fits a new cycle to the remaining rounds.
 12. Validation set: `Min[50, 0.2 RoundLength]` samples, saved as `<name>_validation.wxf`. It is reused only when
     continuing (`ittTrain>0`) and the dimensions match.

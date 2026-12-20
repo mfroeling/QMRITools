@@ -1878,7 +1878,7 @@ FreezeEncoderLayers[net_, n_Integer, includeStart_?BooleanQ] := Block[{nodes},
 
 
 OneCycleSchedule[br_, rounds_, ittTrain_] := With[{
-		n = {0.15, 0.50, 0.95} rounds br,
+		n = {0.15, 0.30, 0.95} rounds br,
 		it = ittTrain br
 	},
 	OneCycleValue[#1 + it, n]&
