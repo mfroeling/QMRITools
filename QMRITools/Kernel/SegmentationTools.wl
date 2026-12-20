@@ -1491,8 +1491,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		nProducers, loadData, queueVars, produced, used, ready, activeProducers, trainingDone, index, 
 		deadL, nullCount, nVal, makeVal, maxProducers, links, patchNClass, batchOptsSeq, producerStatus, 
 		roundImage, freezeDepth, chanIn, lrMult, pretrain, testDataRaw, dispDat, testFile, 
-		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound, roundCell,
-		showStatus, statusCells, statusTime
+		restartCycle, cycleRounds, cycleItt, valOut, makeTest, showRound
 	},
 
 	SetMXenvironment["StartTrain"];
@@ -1633,26 +1632,18 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 		Style["Training Round: " <> ToString[ittTrain], Bold, Large],
 		Image[im, ImageSize->{Automatic, 400}]
 	}, Alignment -> Center];
-	(*figure and producer counts are printed by the training, a Dynamic times out when NetTrain blocks the kernel*)
-	roundCell = {};
-	statusTime = 0;
-	showRound[] := If[$Notebooks,
-		NotebookDelete[Flatten[{statusCells[], roundCell}]];
-		If[IntegerQ[activeProducers],
-			SetOptions[PrintTemporary[producerStatus[False]], CellTags -> "TrainStatus"]];
-		roundCell = PrintTemporary[roundImage[]];
-	];
-	(*called for every batch, replaces the counts above the figure at most once per second*)
-	statusCells[] := Cells[EvaluationNotebook[], CellTags -> "TrainStatus"];
-	showStatus[] := If[$Notebooks && AbsoluteTime[] - statusTime > 1,
-		NotebookWrite[#, Cell[BoxData[ToBoxes[producerStatus[False]]], "PrintTemporary", CellTags -> "TrainStatus"]]& /@ statusCells[];
-		statusTime = AbsoluteTime[];
-	];
+	(*the front end pulls the display so training never waits for it. NetTrain can block longer than the default timeout,
+	set for the session since every Dynamic on screen can time out, also the one in the printed network.
+	the image is only sent when it changes, a front end that stalls while receiving it blocks the kernel*)
+	showRound[] := (
+		If[$Notebooks, SetOptions[$FrontEndSession, DynamicEvaluationTimeout -> 3600]];
+		If[IntegerQ[activeProducers], PrintTemporary[Dynamic[producerStatus[False], UpdateInterval -> 1]]];
+		PrintTemporary[Dynamic[roundImage[], TrackedSymbols :> {im}, UpdateInterval -> 30]];
+	);
 
 	(*Monitor function*)
 	With[{mon = <|"outName" -> outName, "ittString" -> ittString, "testData" -> testData,
-			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain,
-			"show" -> parallel =!= "Parallel"|>},
+			"testVox" -> testVox, "nClass" -> nClass, "is2D" -> is2D, "pretrain" -> pretrain|>},
 		monitorFunction = (
 			ittTrain += rep;
 			base = mon["outName"][mon["ittString"][#1]<>#2]&;
@@ -1670,8 +1661,6 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 			(*export network, delete the previous itt*)
 			Export[base[ittTrain,".wlnet"], netMon];
 			Quiet@DeleteFile[base[ittTrain-2 rep, ".wlnet"]];
-			(*the "Parallel" trainer runs on a subkernel, there the master shows the figure*)
-			If[mon["show"], showRound[]];
 		)&;
 	];
 
@@ -1754,6 +1743,8 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 	(*start training*)
 	Switch[parallel,
 		False,
+			(*sequential monitor and train*)
+			showRound[];
 			trained = trainFunc[batchFunction];
 		,
 		True,
@@ -1772,7 +1763,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 
 			(*train using the links as the batch source, always close the links after - trained or aborted*)
 			CheckAbort[
-				trained = trainFunc[(showStatus[]; GetFromBatchQueueL[links, nProducers, batch])&],
+				trained = trainFunc[GetFromBatchQueueL[links, nProducers, batch]&],
 				LinkClose /@ links; Abort[]
 			];
 
@@ -1796,8 +1787,7 @@ TrainSegmentationNetwork[{inFol : (_?StringQ | {__?StringQ}), outFol_?StringQ}, 
 				trainingDone, index, ittTrain, im];
 
 			(*Monitor training and producing*)
-			PrintTemporary[Dynamic[Column[{producerStatus[False], roundImage[]}
-				, Alignment -> Center], UpdateInterval -> 1]];
+			showRound[];
 
 			(*launch and activate the producer and trainer*)
 			trained = Last[WaitAll[GetKernels[nProducers, batch, batchFunction, trainFunc], 
