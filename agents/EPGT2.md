@@ -62,6 +62,16 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   non-zero phase or off-resonance switches to the complex path (`RotMatrixTI`, `MoveStatesI`).
 - **Off-resonance** (`fp` frequency) has no effect on the magnitude. That is correct for a crushed CPMG with equal
   echo spacing.
+- **Assumptions of the model.** None is checked in the code; the protocol must meet them.
+  - Perfect crushing: the EPG states are fully dephased. Only then is the magnitude independent of off-resonance; a
+    single spin without crushers changes 13% at 50 Hz.
+  - Slice rewinder: the excitation leaves a linear phase across the slice (about −50°/mm for the BIDS example pulses),
+    which the profile ignores. With a rewinder the remaining phase is below 10°; without one the slice sum would drop
+    about 10×.
+  - Refocusing: each profile sample uses only the flip angle of the Bloch rotation, not its full axis. This is within
+    0.14% of full rotations for B1 0.7–1, untested above 1.
+- **One peak per EPG.** Each component is a single resonance with one T2 and one profile shift. J-coupling cannot be
+  represented, so multi-peak fat is approximated by the lipid + water stand-in (§4, Q24).
 - **State truncation.** `states = nEcho` below 20 echoes, else `Max[nEcho/2, 20]`. The error is <1e-4 for muscle T2 and
   0.008 for T2 = 200 ms with 50 echoes.
 - **Slice profile.** `EPGSignali` with angle lists simulates each profile sample and averages
@@ -220,6 +230,13 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | Q14 | scalar angles | **Intentional.** B1 mirror b ↔ 2 − b is physics; always use slice profiles. Not a bug. |
 | Q16 | shifted profiles | **Open, negligible.** `EPGSignali` re-mirrors the full profiles from `ShiftPulseProfile`: edge sample half weight. |
 | Q17 | dead code, usage text | **Open.** `wMat`/`dictMatW` computed and unused; `WaterFatShift`, `WaterFatShiftDirection` do nothing; usage of `EPGRelaxPars` (says `{1400,365,137}`), `EPGFitPoints` (says 200), `NonLinearEPGFit` (argument order) and `EPGSignal` ("b1 between 0 and 1") are stale. |
+| Q18 | water T2 in fatty voxels | **Open, proposal.** Water T2 is reliable per voxel up to about 30% lipid, with care up to 50%, not above 60%. Muscle medians mix two errors that happen to cancel: mixed voxels (50–70%) read low, pure fat inside the leg reads at the 60 ms bound. Proposed: leave out voxels above 50% lipid (60% as fallback) before the muscle median, report the fraction kept, flag a muscle below 20% kept. In synthetic muscles this keeps the median within 0.6 ms up to 80% muscle fat (−2 ms at 60–70% without). Open: 50 or 60%, in the BIDS analysis or after it, also mask the T2 maps. |
+| Q19 | calibration on subcutaneous fat only | **Open, proposal.** Fat inside the leg (between muscles, marrow) has a 5–8 ms longer T2 than subcutaneous fat. With the subcutaneous T2fat, pure deep fat fits water T2 at the 60 ms bound, and voxels with 50–70% lipid move 2–3 ms per 10 ms T2fat; low-fat muscle is unaffected. Proposed: calibrate on fat inside the leg as well, or a T2fat per region. Open: check first whether intramuscular fat has the longer T2. Best done together with Q20. |
+| Q20 | adipose stand-in (§4) | **Open, proposal, the user's priority.** The 90% lipid + 10% water model stands in for J-coupled multi-peak fat: a J-coupled fat simulation without water needs a fast component of about 15%, and a free two-component fit of real fat finds 15–20%, twice the water content of adipose tissue. Proposed: a J-coupled fat signal in the dictionary (spin systems from `GetSpinSystem`, slice shift per peak, real pulse profiles, crushed refocusing), with the T2 scale of the fat as the calibrated parameter. A prototype took about 3 min per B1 value on one core, so the B1 grid and speed need work. Verify `EPGSignal` and `JcouplingTools.wl` first. Check the calibration B1 limit (§7) at the same time. |
+| Q21 | mean of water T2 maps | **Open, proposal, analysis only.** Fits at the 60 ms bound give a false rise in the mean. The BIDS analysis already uses the median; downstream scripts must too. |
+| Q22 | fat model test set | **Open, proposal.** Mixing of real low-fat muscle with B1-matched subcutaneous fat, synthetic muscles rebuilt from real per-voxel fat fractions, and the deep fat check give a ground truth for any fat model change. Proposed: keep them as the check before and after Q19 and Q20 (outside the repo). |
+| Q23 | validation data | **Open, needs data.** The analysis behind Q18–Q20 used blocks, not muscles, and no Dixon. A dataset with Dixon and segmentations is needed to repeat it per muscle and to explain the low-fat T2 shift between toolbox 4.3 and 5.3. |
+| Q24 | one peak per EPG (§3) | **Intentional, may change.** The fat is one shifted lipid resonance plus water in fat, without J-coupling: simple and fast. A J-coupled fat model (Q20) needs a density matrix per coherence state instead. |
 
 Ask the user before fixing an open one.
 
