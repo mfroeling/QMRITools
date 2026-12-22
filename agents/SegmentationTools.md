@@ -336,9 +336,22 @@ even/odd interleaving, middle slice), `MakeChannelClassImage` (40 % overlay), an
 `MakeChannelGrid` (an n×n or {n,m} grid of slices through the shared `GridLayout`). These grids produce the training
 monitor PNGs and the BIDS `_grid` images.
 
-`ShowTrainLog[folder, minEntries]`: a Manipulate over all `*.json` NetTrain logs in the folder, with
-`LoadLog` stitching the runs together. Gridlines mark run boundaries. It offers loss/metric toggles, log scale,
-Gaussian smoothing, browse/reload, and export to `TrainLogPlot.png`.
+`ShowTrainLog[folder, minEntries]`: a `DynamicModule` viewer of the `*.json` NetTrain logs of training runs, with
+`LoadLog` stitching the logs of one run together. A menu lists the folder and its subfolders that hold logs; nothing
+is loaded until one is picked, unless the folder holds a log itself. Picking a run loads it and adds a tab for it. The
+tabs switch between loaded runs from the kernel cache; Reload reads the shown run again, Unload removes its tab and its
+cached log. The first loaded run gets its full range. Gridlines mark log boundaries. It offers loss/metric toggles, log scale, Gaussian smoothing, browse and export
+to `TrainLogPlot.png`. A run without a log of at least `minEntries` entries shows a line, not a message, and gets no tab.
+
+- Switching runs keeps all settings, the X and Y ranges too, so runs compare on the same axes. The selected metrics keep
+  their order, so each keeps its colour; a metric the run lacks is dropped. Slider bounds grow to hold a kept range,
+  and the autoscale buttons fit the range to the shown run.
+- `PlotHighlighting -> None` on purpose: with hover highlighting the front end crashed (`abort` in `WolframNB`) on
+  switching to a run whose curves did not fit the kept plot range. The default `Automatic` also highlights.
+- The logs stay in the kernel (`trainLogCache`, by folder: keys, log, boundaries); the notebook saves only folders and
+  settings. No assignments inside a `Dynamic`, and no slider bound depends on its own slider's value.
+- Reopened, it shows a **Load training log** button until the package and the log are in the kernel, like
+  `MuscleBidsGUI` (MuscleBidsTools.md §9). Other tabs read their log on the first click.
 
 ## 10. Metrics, labels, external tools
 

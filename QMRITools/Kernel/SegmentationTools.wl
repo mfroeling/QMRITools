@@ -104,7 +104,8 @@ ClassifyData[{data, vox}, method] additionally gives the voxel size, used for th
 
 
 ShowTrainLog::usage =
-"ShowTrainLog[folder] shows an interactive plot of the training log stored in folder as JSON files.
+"ShowTrainLog[folder] shows an interactive plot of the training log stored in folder as JSON files. \
+When the subfolders of folder hold training logs, a menu selects the training run to show.
 ShowTrainLog[folder, min] filters rounds with fewer than min progress entries. Default is 5.
 The interface allows selecting metrics, toggling log scale, Gaussian filtering, and live folder reloading."
 
@@ -415,9 +416,6 @@ SegmentData::net = "Could not load the `2` segmentation network for `1`."
 ImportITKLabels::file = "`1` is not a file or a known asset."
 
 ImportITKLabels::nolab = "`1` has no ITK-SNAP label lines."
-
-
-ShowTrainLog::nolog = "No log file in `1` has at least `2` progress entries."
 
 
 RunMuscleMap::noEnv = "Could not automatically locate the MuscleMap conda environment in the usual conda locations. Specify \"PythonEnv\" explicitly.";
@@ -3229,103 +3227,164 @@ DistFun[fun_, pts_] := Sqrt[Total[(Flatten[fun[#, 1] & /@ pts, 1] - pts)^2, {2}]
 (*ShowTrainLog*)
 
 
+trainLogCache = <||>;
+
 SyntaxInformation[ShowTrainLog] = {"ArgumentsPattern" -> {_, _.}};
 
 ShowTrainLog[fol_] := ShowTrainLog[fol, 5]
 
-ShowTrainLog[fol_, max_] := DynamicModule[{
-		plotDat, keyList, folder = fol, len, plot, plotFilter, ymaxMax,
-		xmin, xmax, ymin, ymax, temp, key, key0, key1, key2, filt, filtSize,
-		grid, logFunc, loaded, graphic
+ShowTrainLog[fol_, max_] := With[{
+		(*dev or release paclet, for the load button of a saved notebook opened on a fresh kernel*)
+		load = QMRITools`GeneralTools`Private`PackageLoadContext[]
+	},
+	DynamicModule[{
+		root, runs, opened, run, keyList, len, nRows, key, xmin, xmax, ymin, ymax, yData, yTop,
+		filt, filtSize, grid, logFunc, temp, setRoot, pick, unload, setKey, values, graph, bar, controls, loaded
 	},
 
-	{keyList, plotDat, len} = LoadLog[fol, max];
-	If[plotDat === $Failed, Return[$Failed]];
-	plotDat = plotDat[All, <|#, "LearningRate" -> #["LearningRate"]*1000|> &];
+	(*the selected metrics of the loaded run, one list per metric*)
+	values = If[key === {}, {}, Transpose[Lookup[Lookup[trainLogCache, run, {{}, {}, {}}][[2]], key]]]&;
 
-	key1 = Select[keyList, ! StringContainsQ[#, "Current"] &];
-	key2 = Select[Select[key1, StringContainsQ[#, "Loss"] &], # =!= "RoundLoss" && # =!= "ValidationLoss" &];
-	key1 = Select[Complement[key1, key2], # =!= "RoundLoss" && # =!= "ValidationLoss" &];
-	key0 = {"RoundLoss", "ValidationLoss"};
+	(*select metrics, the top of their data and the y slider bound that holds the kept y max*)
+	setKey = Block[{numbers},
+		key = #;
+		numbers = Select[Flatten[values[]], NumberQ];
+		yData = If[numbers === {}, 5.5, Max[1.1, 1.1 Max[numbers]]];
+		yTop = Max[yData, ymax];
+	]&;
 
-	Manipulate[
-		plot = Transpose[Values /@ Normal[plotDat[All, key]][[All, All]]];
-		plotFilter = If[filt, GaussianFilter[#, filtSize]&/@plot, plot];
+	(*show a training run from the kernel cache, read its log when asked or not cached, empty when it has none*)
+	pick = Block[{log},
+		run = #1;
+		If[#2 || !KeyExistsQ[trainLogCache, run],
+			log = LoadLog[run, max];
+			trainLogCache[run] = If[log === $Failed, {{}, {}, {}}, log]
+		];
+		{keyList, log, len} = trainLogCache[run];
+		nRows = Length[log];
+		(*keep the selection order so each metric keeps its colour*)
+		setKey[Select[key, MemberQ[keyList, #]&]];
+		(*the first run with a log gets its full range, later runs keep the range*)
+		If[nRows > 0 && opened === {}, {xmin, xmax, ymax, yTop} = {1, nRows, yData, yData}];
+		(*a run with a log gets a tab*)
+		If[nRows > 0 && !MemberQ[opened, run], AppendTo[opened, run]];
+	]&;
 
-		ymaxMax = Max[{1.1, 1.1 If[plot==={}, 5, Max[Select[Flatten@plot,NumberQ]]]}];
-		ymax = Min[{ymax, ymaxMax}];
+	(*remove the shown run from the tabs and the cache, show the last tab that is left*)
+	unload = (
+		opened = DeleteCases[opened, run];
+		KeyDropFrom[trainLogCache, run];
+		If[opened === {},
+			{run, keyList, len, nRows} = {"", {}, {}, 0},
+			pick[Last[opened], False]
+		]
+	)&;
 
-		(* Plot the selected metrics *)
-		graphic = If[logFunc, ListLogPlot, ListLinePlot][If[key === {}, {}, plotFilter], Joined -> True,
-			PlotLegends -> Placed[key, Right], ImageSize -> 600, PlotRange->{{xmin,xmax} ,{ymin,ymax}},
-			If[grid, GridLines -> {len, Automatic}, GridLines -> {len, None}],
-			PlotHighlighting -> "Dropline"],
+	(*list the folder and its subfolders that hold logs, show the folder only when it holds a log itself*)
+	setRoot = (
+		root = #;
+		runs = Select[Prepend[Select[FileNames[All, root], DirectoryQ], root], FileNames["*.json", #] =!= {}&];
+		If[MemberQ[runs, root],
+			pick[root, True],
+			{run, keyList, len, nRows} = {"", {}, {}, 0}
+		]
+	)&;
 
-		(*the controls*)
-		{{filt, False, "Filter"}, {True, False}},
-		{{filtSize, 5, "FilterSize"}, 1, 10, 1},
-		{{grid, True, "Grid"}, {True, False}},
-		{{logFunc, True, "Log"}, {True, False}},
+	(*plot the selected metrics*)
+	graph = Block[{plot},
+		plot = values[];
+		If[filt, plot = GaussianFilter[#, filtSize]& /@ plot];
+		If[logFunc, ListLogPlot, ListLinePlot][plot,
+			Joined -> True,
+			PlotLegends -> Placed[key, Right],
+			ImageSize -> 600,
+			PlotRange -> {{xmin, Max[xmax, xmin + 1]}, {ymin, Max[ymax, ymin + 0.01]}},
+			GridLines -> {len, If[grid, Automatic, None]},
+			PlotHighlighting -> None
+		]
+	]&;
 
-		Delimiter,
-		(*Control[{{key, {}, ""}, keyList, ControlType -> TogglerBar, Appearance -> "Vertical" -> {Automatic, 4}, BaseStyle -> Medium}],*)
-		Control[{{key, {}, ""}, key0, ControlType -> TogglerBar,
-		Appearance -> "Vertical" -> {Automatic, 4}, BaseStyle -> Medium}],
-		Delimiter,
-		(*key2 is empty when the net has a single loss port, NetTrain then logs no per-port named loss to toggle,
-		hide the control rather than give TogglerBar an empty option list*)
-		Control[{{key, {}, ""}, If[key2 === {}, {"None"}, key2],
-		ControlType -> If[key2 === {}, None, TogglerBar],
-		Appearance -> "Vertical" -> {Automatic, 4}, BaseStyle -> Medium}],
-		Delimiter,
-		Control[{{key, {}, ""}, key1, ControlType -> TogglerBar, 
-		Appearance -> "Vertical" -> {2, Automatic}, BaseStyle -> Medium}],
-		Delimiter,
+	(*toggles for a group of metrics, none for an empty group*)
+	bar = If[#1 === {}, Nothing, TogglerBar[Dynamic[key, setKey], #1, Appearance -> "Vertical" -> #2, BaseStyle -> Medium]]&;
 
-		Row[{
-			Control[{{xmin, 1, "X min"},1, Dynamic[xmax-1], 1}], "  ", 
-			Control[{{xmax, Length[plotDat], "X max"}, Dynamic[xmin+1], Dynamic[Length[plotDat]], 1}]
-		}],
-		Row[{
-			Control[{{ymin, 0.01, "Y min"}, 0, Dynamic[ymax-0.01]}], "  ",
-			Control[{{ymax, 5.1, "Y max"}, Dynamic[ymin+0.01], Dynamic[ymaxMax]}]
-		}],
-		Row[{
-			Button["Autoscale X", {xmax, xmax} = {1, Length[plotDat]}], "  ",
-			Button["Autoscale Y", {ymin, ymax} = {0, Max[{1.1, 1.1 If[plot==={}, 1, Max[Select[Flatten@plot,NumberQ]]]}]}]
-		}],
+	(*the plot controls for the metrics of the loaded run*)
+	controls = Block[{key0, key1, key2},
+		(*the round and validation loss, the named losses and the other metrics*)
+		key0 = {"RoundLoss", "ValidationLoss"};
+		key1 = Complement[Select[keyList, !StringContainsQ[#, "Current"]&], key0];
+		key2 = Select[key1, StringContainsQ[#, "Loss"]&];
+		key1 = Complement[key1, key2];
+		Column[{
+			Row[{
+				"Filter ", Checkbox[Dynamic[filt]], "   Filter size ", Manipulator[Dynamic[filtSize], {1, 10, 1}, Appearance -> "Labeled"],
+				"   Grid ", Checkbox[Dynamic[grid]], "   Log ", Checkbox[Dynamic[logFunc]]
+			}],
+			bar[key0, {Automatic, 4}],
+			bar[key2, {Automatic, 4}],
+			bar[key1, {2, Automatic}],
+			Row[{
+				"X min ", Manipulator[Dynamic[xmin], {1, Max[nRows, xmax], 1}, Appearance -> "Labeled"],
+				"   X max ", Manipulator[Dynamic[xmax], {1, Max[nRows, xmax], 1}, Appearance -> "Labeled"]
+			}],
+			Row[{
+				"Y min ", Manipulator[Dynamic[ymin], {0, Dynamic[yTop]}, Appearance -> "Labeled"],
+				"   Y max ", Manipulator[Dynamic[ymax], {0.01, Dynamic[yTop]}, Appearance -> "Labeled"]
+			}],
+			Row[{
+				Button["Autoscale X", {xmin, xmax} = {1, nRows}],
+				Button["Autoscale Y", {ymin, ymax, yTop} = {0, yData, yData}]
+			}, "  "],
+			Dynamic[graph[]]
+		}, Spacings -> 1]
+	]&;
 
-		Delimiter,
-		Row[{
-			InputField[Dynamic[folder], String, Enabled -> True, FieldSize -> 50], 
-			Button["Browse",
-				temp = SystemDialogInput["Directory", folder];
-				If[StringQ[temp],
-					loaded = LoadLog[temp, max];
-					If[loaded =!= $Failed,
-						folder = temp;
-						{keyList, plotDat, len} = loaded;
-						plotDat = plotDat[All, <|#, "LearningRate" -> #["LearningRate"]*1000|> &];
-						xmin = 1;
-					];
-				];
-				, ImageSize -> {60, Automatic}, Method->"Queued"]}
-		],
-		Row[{
-			Button["Reload",
-				loaded = LoadLog[folder, max];
-				If[loaded =!= $Failed,
-					{keyList, plotDat, len} = loaded;
-					plotDat = plotDat[All, <|#, "LearningRate" -> #["LearningRate"]*1000|> &];
-				];
-			, ImageSize -> {60, Automatic}, Method->"Queued"], "  ",
-			Button["Export", Export[FileNameJoin[{folder, "TrainLogPlot.png"}], graphic]
-			, ImageSize -> {60, Automatic}, Method->"Queued"]
-		}],
+	(*plot settings and the runs of the folder*)
+	{opened, key, filt, filtSize, grid, logFunc} = {{}, {}, False, 5, True, True};
+	{xmin, xmax, ymin, ymax, yData, yTop} = {1, 2, 0.01, 5.5, 5.5, 5.5};
+	setRoot[fol];
+	loaded = True;
 
-		{{key, {}}, ControlType -> None}
-	]
-]
+	(*a notebook reopened on a fresh kernel shows only the load button until the log is loaded*)
+	Dynamic[If[!loaded,
+		Column[{
+			Style["The training log is not loaded", Bold],
+			Button["Load training log"<>If[load === "QMRIToolsDev`", " (development version)", ""],
+				If[!MemberQ[$Packages, "QMRITools`"], Get[load]];
+				If[run =!= "", pick[run, True]];
+				loaded = True,
+				ImageSize -> 300, Method -> "Queued"]
+		}, Spacings -> 1],
+		Column[{
+			Row[{
+				InputField[Dynamic[root, setRoot], String, FieldSize -> 50],
+				Button["Browse",
+					temp = SystemDialogInput["Directory", root];
+					If[StringQ[temp], setRoot[temp]],
+					ImageSize -> {60, Automatic}, Method -> "Queued"]
+			}, "  "],
+			Row[{
+				Dynamic[PopupMenu[Dynamic[run, pick[#, False]&], (# -> FileNameTake[#])& /@ runs, ImageSize -> 300], TrackedSymbols :> {runs}],
+				Button["Reload", If[run =!= "", pick[run, True]], ImageSize -> {60, Automatic}, Method -> "Queued"],
+				Button["Unload", If[MemberQ[opened, run], unload[]], ImageSize -> {60, Automatic}, Method -> "Queued"],
+				Button["Export", If[nRows > 0, Export[FileNameJoin[{run, "TrainLogPlot.png"}], graph[]]], ImageSize -> {60, Automatic}, Method -> "Queued"]
+			}, "  "],
+			(*a tab per loaded run*)
+			Dynamic[If[opened === {},
+				"",
+				SetterBar[Dynamic[run, pick[#, False]&], (# -> FileNameTake[#])& /@ opened]
+			], TrackedSymbols :> {opened}],
+			Dynamic[Which[
+				nRows > 0, controls[],
+				run =!= "", Style["No training log with at least "<>ToString[max]<>" progress entries in "<>run, Bold],
+				runs === {}, Style["No training logs in "<>root, Bold],
+				True, Style["Select a training run in the menu", Bold]
+			], TrackedSymbols :> {run, runs, nRows, keyList}]
+		}, Spacings -> 1]
+	], TrackedSymbols :> {loaded}],
+
+	(*a reopened notebook shows the plot only when the package and the log of the run are in the kernel*)
+	Initialization :> (loaded = MemberQ[$Packages, "QMRITools`"] && (run === "" || KeyExistsQ[trainLogCache, run]))
+]]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -3338,16 +3397,17 @@ LoadLog[fol_, max_] := Block[{files, keys, log, length},
 
 	(* Read the log files and extract the relevant information *)
 	log = Select[(Select[Import[#, "Lines"], StringContainsQ[#, "ProgressFraction"] &] & /@ files), Length[#] > max &];
-	If[log === {}, Message[ShowTrainLog::nolog, fol, max]; Return[$Failed, Block]];
+	If[log === {}, Return[$Failed, Block]];
 
 	length = Accumulate[Length /@ log];
 
-	(* Convert the log data into a dataset *)
+	(* Convert the log data into a list of associations with the learning rate times 1000 *)
 	log = "[\n" <> StringDrop[StringRiffle[If[StringTake[#, -1] === "}", # <> ",", #] & /@ Flatten[log, 1], "\n"], -1] <> "\n]";
-	log = Dataset[Association /@ Import[Export[FileNameJoin[{$TemporaryDirectory, "log.json"}], log, "text"]]];
+	log = Association /@ Import[Export[FileNameJoin[{$TemporaryDirectory, "log.json"}], log, "text"]];
+	log = <|#, "LearningRate" -> 1000 #["LearningRate"]|>& /@ log;
 
 	(* Get the unique keys (metrics) in the log data *)
-	keys = Sort@DeleteDuplicates[Flatten[Normal@log[All, Keys]]];
+	keys = Sort@DeleteDuplicates[Flatten[Keys /@ log]];
 
 	{keys, log, length}
 ]
