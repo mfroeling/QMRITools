@@ -725,7 +725,7 @@ Each dataset in `datasets` can have one block for every pipeline step after the 
 | `Dixon-S` | Dixon data that the scanner already reconstructed, as separate series. | the maps listed in `Types` |
 | `Dixon-A` | **The method to use for all Dixon data**, from Philips and Siemens, converted with the `"Own"` dcm2niix (the default). It finds out by itself what each file holds: scanner maps (water, fat, in-phase, out-of-phase, and on Siemens also fat fraction, T2\* and goodness of fit) and the raw echoes (magnitude, phase, real, imaginary). When the raw echoes include phase or real and imaginary images, QMRITools calculates its own maps from them. If a scan was repeated, the last one is used. The other Dixon methods are older ones for data from older dcm2niix versions; the log says "Dixon-A is advised" when your data would work with `Dixon-A`. | the scanner maps, or the QMRITools maps when the raw echoes are there. When a scan has both, the scanner maps are kept next to them with `scan` added to the name (`watscan`, `fatscan`, `inphscan`, `outphscan`, `watfrscan`, `fatfrscan`) for comparison. The `DixonSource` field in the JSON says which is which (`QMRITools` or `ScannerRecon`). Siemens scanner maps give `fatfr`, `watfr`, `t2star`, `r2star` and `gof` as well. |
 | `DTI` | Diffusion-weighted images (`Type` `dwi`). Fits a diffusion tensor. | `s0`, `md`, `fa`, `rd`, `l1`, `l2`, `l3`, `tens`, `snr0` |
-| `EPGT2` | Multi-echo spin echo T2 mapping (`Type` `mese`). Needs the RF pulse settings. The fat T2 is calibrated on the subcutaneous fat, which is assumed to be 90% fat and 10% water. `fatfr` is the lipid fraction, the same quantity Dixon gives, corrected for the slower T1 recovery of water at the scan's repetition time. The data are denoised and corrected for the noise floor first, which also gives a noise map and an SNR map. | `t2w`, `t2f`, `wat`, `fat`, `fatfr`, `b1`, `sig`, `snr` |
+| `EPGT2` | Multi-echo spin echo T2 mapping (`Type` `mese`). Needs the RF pulse settings. The fat T2 is calibrated on the subcutaneous fat, which is described as 85% fat and 15% water, or 90% fat and 10% water with the `EPGFatModel` `"Jcoupling"`. `fatfr` is the lipid fraction, the same quantity Dixon gives, corrected for the slower T1 recovery of water at the scan's repetition time. The data are denoised and corrected for the noise floor first, which also gives a noise map and an SNR map. | `t2w`, `t2f`, `wat`, `fat`, `fatfr`, `b1`, `sig`, `snr` |
 | `Exp` | Simple T2 mapping (`Type` `mese`) with a single exponential fit, after the same denoising as `EPGT2`. | `t2`, `s0`, `sig`, `snr` |
 
 The full list of suffixes is at <https://www.qmritools.com/bids/ents_suffs/>.
@@ -1556,8 +1556,9 @@ Every key you leave out of `config.json` gets the value below. The blocks `Proce
     "DixonUnwrapSplit": true,
     "DixonPhaseCorrection": false,
     "DixonFixBonds": false,
+    "EPGFatModel": "EPG",
     "EPGCalibrate": true,
-    "EPGFatT2": 150
+    "EPGFatT2": "Automatic"
   },
   "Merging": {
     "Overlap": 0,
@@ -1634,8 +1635,9 @@ Change these only when the defaults do not fit your data.
 | `DixonUnwrapSplit` | For `Dixon-B`. With `true` the left and right leg are unwrapped separately, which needs two legs in the image. Set to `false` for a single limb (an arm or one leg); otherwise the log shows `FindMiddle: could not find the center` and the limb is cut in two. | `true` |
 | `DixonPhaseCorrection` | For `Dixon-A`. Removes a small phase error of the scanner (eddy currents of the readout) that the Dixon fit cannot describe and that can give a left-right difference in fat fraction. The error is measured in each scan from the muscle, as one smooth field over the whole scan, and removed during the fit. Adds the map `phcal`. Use `true` or `false`, or `1`, `2` or `3` to set how flexible the field is (straight, curved, or more curved; `true` is `2`). Needs at least 6 echoes; with 6 echoes it works without `DixonFixBonds`. | `false` |
 | `DixonFixBonds` | For `Dixon-A` with more than 6 echoes. In muscle with little fat the fat composition (double bonds) cannot be fitted reliably, so there it is fixed to the value of the subject's own fat. Fat and muscle with much fat keep the fitted value. Use `true`, or `[0.85, [0.2, 0.4]]`: the fat fraction above which the subject's fat value is measured, and the range in which the fixed value changes into the fitted one. `dbond` is then the fitted map and `dbondw` the map that was used. Best used together with `DixonPhaseCorrection`. | `false` |
+| `EPGFatModel` | For `EPGT2`. How the fat signal is described. `"EPG"` uses one fat signal. `"Jcoupling"` uses all fat signals and how they influence each other (J-coupling), which gives a better water T2 in muscle with much fat. It needs the pulses in `Settings` and `Shift` set to `true`, and takes a few minutes extra once per protocol. The fat T2 (`t2f`) reads higher with `"Jcoupling"`, so use the same model for a whole study. Data that is already processed is not redone after a change. | `"EPG"`; `"EPG"` or `"Jcoupling"` |
 | `EPGCalibrate` | For `EPGT2`. Measures the fat T2 in the subcutaneous fat of each scan. Set to `false` to use a fixed fat T2 (`EPGFatT2`) instead, for example when there is too little subcutaneous fat. | `true` |
-| `EPGFatT2` | For `EPGT2` with `EPGCalibrate` set to `false`. The fixed fat T2 in ms. | `150` |
+| `EPGFatT2` | For `EPGT2` with `EPGCalibrate` set to `false`. The fixed fat T2 in ms. `"Automatic"` uses 160 for the `EPGFatModel` `"EPG"` and 210 for `"Jcoupling"`. | `"Automatic"` |
 
 ### Merging options
 

@@ -663,8 +663,9 @@ defaultConfig = <|
 		"DixonPhaseCorrection" -> False,
 		"DixonFixBonds" -> False,
 		(*EPG T2*)
+		"EPGFatModel" -> "EPG",
 		"EPGCalibrate" -> True,
-		"EPGFatT2" -> 150
+		"EPGFatT2" -> Automatic
 	|>,
 	"Merging" -> <|
 		"Overlap" -> 0,
@@ -4928,7 +4929,7 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
 		con, diffFile, nfile, jsonFile, outFile, json, echos, fatfr, wat, fat, res, outTypes, data, mask, sig, snr, s0,
 		t2vox, t2w, t2f, b1, angle, ex, ref, thk, field, settingPro, shift, t2, pulse, cal, denOpts, epgOpts, calib,
-		epgOut, t2Aff
+		epgOut, t2Aff, fatMod, fatT2
 	},
 
 	(*get the context for exporting*)
@@ -4963,6 +4964,17 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 				(*Check if needed nii Exist*)
 				If[!NiiFileExistQ[nfile],
 					(*-----*)AddToLog[{"Could not find the data of", diffFile}, 4],
+
+					(*check the fat model and what it needs*)
+					fatMod = ConfigLookup[datType, "Process", "EPGFatModel"];
+					If[datType["Process", "Method"] === "EPGT2" && fatMod =!= "EPG" &&
+						!(fatMod === "Jcoupling" && ConfigLookup[datType, "Process", "Shift"] === True && 
+							!VectorQ[ConfigLookup[datType, "Process", "Settings"], NumberQ]),
+						(*-----*)AddToLog["Skipping, EPGFatModel has to be \"EPG\" or \"Jcoupling\", and \"Jcoupling\" needs the pulses in Settings and Shift true", 4];
+						MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
+						Return[Null, Block]
+					];
+
 					(*-----*)AddToLog["Importing the data", 4];
 
 					(*import the data*)
@@ -5013,7 +5025,7 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 								(*fat shift in profile samples, only given with a field strength*)
 								shift = If[field > 0, pulse[[3]], 0.];
 								settingPro = Join[settingPro, <|"SliceProfile" -> <|"SliceRange [mm]" -> 3 thk, "SliceRangeSamples" -> 6 thk, "FatFieldStrength [T]" -> field|>|>];
-								If[shift != 0,
+								If[field > 0,
 									(*-----*)AddToLog[{"Shifting fat profile with: ", shift, " samples at ", field, " T"}, 4]
 								];
 								pulse[[1;;2]]
@@ -5024,12 +5036,15 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 							(*calculate the water t2 map, the fit settings are exported with the data*)
 							(*-----*)AddToLog["Starting EPG T2 calculation", 4];
 							calib = ConfigLookup[datType, "Process", "EPGCalibrate"];
+							fatT2 = ConfigLookup[datType, "Process", "EPGFatT2"];
+							If[!NumberQ[fatT2], fatT2 = QMRITools`RelaxometryTools`Private`fatLipT2[fatMod]];
 							epgOpts = {
 								DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> calib,
 								EPGFitPoints -> 100, EPGFatShift -> shift,
-								DictT2fValue -> ConfigLookup[datType, "Process", "EPGFatT2"], DictT2fRange -> {150, 250, 5},
-								DictB1Range -> {0.3, 1.4, 0.02}, DictT2Range -> {10, 60, 0.2},
-								EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.]
+								DictT2fValue -> fatT2, DictT2fRange -> {150, 250, 5},
+								DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.2},
+								EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.],
+								EPGFatModel -> fatMod, FatFieldStrength -> Lookup[json, "MagneticFieldStrength", 3.]
 							};
 							(*without calibration the fit uses the fixed fat T2 and gives no calibration output*)
 							epgOut = EPGT2Fit[data, 1000 echos, angle, MonitorCalc -> False, OutputCalibration -> True, Sequence @@ epgOpts];

@@ -84,7 +84,7 @@ CalibrateEPGT2Fit[] is based on DOI: 10.1002/nbm.3459 and 10.1002/mrm.28290."
 
 CreateT2Dictionary::usage = 
 "CreateT2Dictionary[{T1m, T1f}, {nEcho, detlaTE}, angle] Creates a EPG signal dictionary used for EPGT2fit.
-The water signals of every dictionary are cached, the fat signals are recalculated each call.
+The signals of every dictionary are cached.
 
 The output is in units as defined by the detlaTE, e.g. if detlaTE is in ms the output is in ms.
 The TR and TE should be in the same units as Dela.
@@ -137,11 +137,16 @@ WaterFatShiftDirection::usage =
 "WaterFatShiftDirection is an options for EPGT2Fit. It specifies the water fat shift direction: \"left\", \"right\", \"up\" and \"down\"."
 
 EPGFatShift::usage = 
-"EPGFatShift is an options for EPGT2Fit. Specifies the amount of shift of the fat refocusing pulse relative to the fat exitation pulse in slice profile samples, the sign does not matter.
-Can be obtained form GetPulseProfile with FatFieldStrength."
+"EPGFatShift is an options for EPGT2Fit. Specifies the shift {excitation, refocusing} of the fat slice of both pulses in slice profile samples, as given by GetPulseProfile with FatFieldStrength.
+A single number is the shift of the refocusing pulse relative to the excitation pulse, the sign does not matter."
+
+EPGFatModel::usage = 
+"EPGFatModel is an option for EPGT2Fit, CalibrateEPGT2Fit and CreateT2Dictionary. It can be \"EPG\" for a single fat resonance or \"Jcoupling\" for J-coupled fat with all resonances, for which the t2 fat is that of the 1.3 ppm resonance.
+\"Jcoupling\" uses FatFieldStrength, needs slice profiles and the EPGFatShift {excitation, refocusing} of GetPulseProfile, and does not work with the EPGMethod \"NLLS\".
+The J-coupled signals are simulated once per protocol and kernel session, which takes several minutes."
 
 DictT2IncludeWater::usage =
-"DictT2IncludeWater is an options for EPGT2Fit and CreateT2Dictionary. If True the fat signal is modeled as adipose tissue with 90% lipid and 10% water with a t2 of 20 ms.
+"DictT2IncludeWater is an options for EPGT2Fit and CreateT2Dictionary. If True the fat signal is modeled as adipose tissue with 85% lipid and 15% water with a t2 of 20 ms, or 90% lipid and 10% water for the EPGFatModel \"Jcoupling\".
 The water and fat outputs of EPGT2Fit are then the water and lipid signals and the fat fraction is the lipid fraction, as reported by Dixon.
 Based on Keene KR et.al. DOI: 10.1002/mrm.28290."
 
@@ -164,7 +169,7 @@ EPGFitPoints::usage =
 
 EPGMethodCal::usage = 
 "EPGMethodCal is an option for CalibrateEPGT2Fit and EPGT2Fit. The calibration can be done using \"1comp\", \"2comp\", \"2compF\".
-\"1comp\" assumes pure fat, \"2comp\" assumes 90% fat and 10% water and fits both t2 values, \"2compF\" assumes 90% fat and 10% water with a water t2 of 20 ms.
+\"1comp\" assumes pure fat, \"2comp\" assumes 85% fat and 15% water and fits both t2 values, \"2compF\" does the same with a fixed water t2 of 20 ms. For the EPGFatModel \"Jcoupling\" it is 90% fat and 10% water.
 These are method A, B and C of Keene KR et.al. DOI: 10.1002/mrm.28290."
 
 EPGOutput::usage = 
@@ -175,12 +180,14 @@ EPGRefocussingPhase::usage =
 
 EPGRepetitionTime::usage =
 "EPGRepetitionTime is an option for EPGT2Fit and CalibrateEPGT2Fit. If larger than 0 it is the repetition time in ms and the water and fat signals are corrected for incomplete T1 recovery between repetitions, using the T1 values of EPGRelaxPars.
-The water signal fraction of adipose tissue in the fat model is then also reduced such that it is 10% water after the correction."
+The water signal fraction of adipose tissue in the fat model is then also reduced such that it is 15% water, or 10% for the EPGFatModel \"Jcoupling\", after the correction."
 
 
 (* ::Subsection:: *)
 (*Error Messages*)
 
+
+EPGT2Fit::jcoup = "The \"Jcoupling\" fat model needs slice profiles, a shift {excitation, refocusing} and a dictionary method.";
 
 CalibrateEPGT2Fit::data = "Not enough data points for calibration, the default values are returned."
 
@@ -480,6 +487,9 @@ EPGSignal[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_, ref_}, b1_, fp_, opts:Options
 
 EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_, ref_}, b1_, opts:OptionsPattern[]] :=EPGSignali[{nEchoi, echoSpace}, {t1, t2}, {ex, ref}, b1, {0., 0.}, opts] 
 
+EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_?MatrixQ, ref_?MatrixQ}, b1_, fp_, opts:OptionsPattern[]] := 
+	EPGSignali[{nEchoi, echoSpace}, {t1, t2}, {ProfileAtB1[ex, b1], ProfileAtB1[ref, b1]}, 1., fp, opts]
+
 EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_?ListQ, ref_?ListQ}, b1_, fp_, opts:OptionsPattern[]] := Block[{sig},
 	sig = Map[EPGSignali[{nEchoi, echoSpace}, {t1, t2}, #, b1, fp, opts] &, Transpose[{ex, ref}]];
 	sig = Mean@Join[sig, sig[[2 ;;]]]
@@ -540,6 +550,20 @@ EPGSignali[{nEcho_, echoSpace_}, {t1_, t2_}, {exi_, refi_}, b1_, fp_, OptionsPat
 		"Phase", Arg[sig],
 		_, Abs[sig]
 	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*ProfileAtB1*)
+
+
+ProfileAtB1[angs_?VectorQ, b1_] := b1 angs
+
+ProfileAtB1[angs_, b1_] := Block[{row, low},
+	(*interpolate the angle profiles, the rows are b1 from 0 to 2*)
+	row = 1. + b1 (Length[angs] - 1)/2.;
+	low = Clip[Floor[row], {1, Length[angs] - 1}];
+	(low + 1. - row) angs[[low]] + (row - low) angs[[low + 1]]
 ]
 
 
@@ -619,6 +643,10 @@ MoveStatesI = Compile[{{Rmat, _Complex, 2}, {Rvec, _Complex, 1}, {Smat, _Integer
 (*ShiftPulseProfile*)
 
 
+ShiftPulseProfile[angs_, {shiftEx_, shiftRef_}] := ShiftPulseProfile[angs, shiftEx - shiftRef]
+
+ShiftPulseProfile[angs:{_?MatrixQ, _?MatrixQ}, shift_] := Transpose[MapThread[ShiftPulseProfile[{#1, #2}, shift] &, angs], {3, 1, 2}]
+
 ShiftPulseProfile[angs_, shift_] := Block[{exi, refi, cors, func, refo},
 	{exi, refi} = Join[Reverse[#], #[[2 ;;]]] & /@ angs;
 	cors = Range[1, Length[refi]];
@@ -647,21 +675,24 @@ ErrorFunc2M[y_, t2m_Real, b1_Real, vals_] := Quiet@Block[{sig, T1m, T1f, t2f, ec
 (*MixFatWater*)
 
 
-(*water fraction and water t2 of adipose tissue*)
-fatWatFr = 0.1;
+(*water fraction for each fat model and water t2 of adipose tissue*)
+fatWatFr = <|"EPG" -> 0.15, "Jcoupling" -> 0.1|>;
 fatWatT2 = 20.;
+
+(*default lipid t2 for each fat model*)
+fatLipT2 = <|"EPG" -> 160, "Jcoupling" -> 210|>;
 
 (*fat tissue signal from lipid and water signal, g is the water signal fraction*)
 MixFatWater[fat_, wat_, g_] := (1. - g) fat + g wat
 
-(*water signal fraction of adipose tissue after incomplete T1 recovery, trec is the recovery time*)
-FatWaterSignalFraction[{T1m_, T1f_}, trec_] := If[trec > 0,
+(*water signal fraction of adipose tissue after incomplete T1 recovery, trec is the recovery time, watFr the water fraction*)
+FatWaterSignalFraction[{T1m_, T1f_}, trec_, watFr_] := If[trec > 0,
 	Block[{rw, rf},
 		rw = 1. - Exp[-trec/T1m];
 		rf = 1. - Exp[-trec/T1f];
-		fatWatFr rw/((1. - fatWatFr) rf + fatWatFr rw)
+		watFr rw/((1. - watFr) rf + watFr rw)
 	],
-	fatWatFr
+	watFr
 ]
 
 
@@ -888,7 +919,10 @@ Options[EPGT2Fit]= {
 	DictT2IncludeWater -> False,
 	EPGMethodCal -> "2compF",
 	EPGRefocussingPhase -> 0.,
-	EPGRepetitionTime -> 0.
+	EPGRepetitionTime -> 0.,
+
+	EPGFatModel -> "EPG",
+	FatFieldStrength -> 3.
 }
 
 SyntaxInformation[EPGT2Fit]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}}
@@ -904,6 +938,12 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 	},
 
 	mon = OptionValue[MonitorCalc];
+
+	(*check the input of the j-coupled fat model*)
+	If[OptionValue[EPGFatModel] === "Jcoupling" && 
+		!(VectorQ[OptionValue[EPGFatShift]] && ListQ[First[angle]] && OptionValue[EPGMethod] =!= "NLLS"),
+		Return[Message[EPGT2Fit::jcoup]; $Failed]
+	];
 
 	(*Get Input*)
 	echo = If[Length[echoi]===2, echoi, {Length[echoi], First[echoi]}];
@@ -921,7 +961,7 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 
 	(*recovery time and water signal fraction of adipose tissue*)
 	trec = OptionValue[EPGRepetitionTime] - Times @@ echo;
-	gS = FatWaterSignalFraction[{T1m, T1f}, trec];
+	gS = FatWaterSignalFraction[{T1m, T1f}, trec, fatWatFr[OptionValue[EPGFatModel]]];
 	debugEPG["start EPGT2Fit, data ", Dimensions[datal], ", echo ", echo,
 		", kernels ", $KernelCount, ", water signal fraction fat ", gS];
 
@@ -933,7 +973,9 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 			EPGFitPoints -> OptionValue[EPGFitPoints],
 			EPGFatShift -> OptionValue[EPGFatShift],
 			EPGMethodCal -> OptionValue[EPGMethodCal],
-			EPGRepetitionTime -> OptionValue[EPGRepetitionTime]
+			EPGRepetitionTime -> OptionValue[EPGRepetitionTime],
+			EPGFatModel -> OptionValue[EPGFatModel],
+			FatFieldStrength -> OptionValue[FatFieldStrength]
 		];
 
 		Switch[OptionValue[EPGMethodCal],
@@ -973,7 +1015,7 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 	(*create the dictionary*)
 	If[OptionValue[EPGMethod]=!="NLLS",
 		optDic = {
-			OptionValue[EPGFatShift], OptionValue[DictT2IncludeWater],
+			OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], OptionValue[DictT2IncludeWater],
 			OptionValue[EPGRefocussingPhase], gS
 		};
 		{dict, vals} = CreateT2Dictionaryi[{T1m, T1f}, echo, angle, {t2ran, b1ran, t2fdic}, optDic ,mon];
@@ -1190,7 +1232,9 @@ Options[CalibrateEPGT2Fit] = {
 	EPGFitPoints -> 50,
 	EPGMethodCal -> "2compF",
 	EPGFatShift -> 0.,
-	EPGRepetitionTime -> 0.
+	EPGRepetitionTime -> 0.,
+	EPGFatModel -> "EPG",
+	FatFieldStrength -> 3.
 };
 
 SyntaxInformation[CalibrateEPGT2Fit]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
@@ -1242,7 +1286,7 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 
 	(*shift the slice profile*)
 	shift = OptionValue[EPGFatShift];
-	If[shift != 0,
+	If[ListQ[shift] || shift != 0,
 		{ang, angS} = ShiftPulseProfile[angle,shift],
 		ang = angS = angle
 		];
@@ -1252,12 +1296,12 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 	b1vals = N@Range[0.5, 1.1, 0.02];
 	t2fvals = N@Range[If[met === "1comp", 20., 100.], 300., 1.];
 	t2wvals = N@If[met === "2comp", Range[10., 50., 1.], {fatWatT2}];
-	g = FatWaterSignalFraction[{T1m, T1f}, OptionValue[EPGRepetitionTime] - Times @@ echo];
+	g = FatWaterSignalFraction[{T1m, T1f}, OptionValue[EPGRepetitionTime] - Times @@ echo, fatWatFr[OptionValue[EPGFatModel]]];
 
 	(*perform the fitting, skip if not enough fat voxels*)
 	If[!err,
 		(*lipid signals, cached per protocol*)
-		lip = EPGDictionary[echo, T1f, angS, t2fvals, b1vals, 0.];
+		lip = FatDictionary[OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], echo, T1f, {angle, angS}, t2fvals, b1vals, 0.];
 
 		(*fat tissue dictionary {b1, t2f, t2w, echo}, lipid only for 1comp*)
 		dic = If[met === "1comp",
@@ -1296,8 +1340,8 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 	out = If[err,
 		Switch[OptionValue[EPGMethodCal],
 			"1comp", {{150, 1, 1}, {0, 0, 0}},
-			"2comp", {{fatWatT2, 150, 1}, {0, 0, 0}},
-			"2compF", {{150, 1}, {0, 0}}
+			"2comp", {{fatWatT2, fatLipT2[OptionValue[EPGFatModel]], 1}, {0, 0, 0}},
+			"2compF", {{fatLipT2[OptionValue[EPGFatModel]], 1}, {0, 0}}
 		]
 		,
 		(*get the values*)
@@ -1320,20 +1364,22 @@ Options[CreateT2Dictionary] = {
 	DictT2IncludeWater->False, 
 	EPGFatShift -> 0.,
 	MonitorCalc ->True,
-	EPGRefocussingPhase -> 0.
+	EPGRefocussingPhase -> 0.,
+	EPGFatModel -> "EPG",
+	FatFieldStrength -> 3.
 };
 
 SyntaxInformation[CreateT2Dictionary]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
 
 CreateT2Dictionary[relax_, echo_, ang_, OptionsPattern[]] := CreateT2Dictionaryi[relax, echo, ang, 
 	{OptionValue[DictT2Range], OptionValue[DictB1Range], OptionValue[DictT2fRange]}, 
-	{OptionValue[EPGFatShift], OptionValue[DictT2IncludeWater], OptionValue[EPGRefocussingPhase], fatWatFr},
+	{OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], OptionValue[DictT2IncludeWater], OptionValue[EPGRefocussingPhase], fatWatFr[OptionValue[EPGFatModel]]},
 	OptionValue[MonitorCalc]
 ]
 
-CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {shift_, incW_, phase_, g_}, mon_] := Block[{
+CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fatModel_, incW_, phase_, g_}, mon_] := Block[{
 		T1m, T1f, t2Mvals, t2Mlen, b1vals, b1len, t2val, t2Fvals, t2Flen, time, fatSig, watSig, 
-		dict, vals, fatSigW, ang, angS
+		dict, vals, fatSigW, shift, ang, angS
 	},
 
 	(*set parameters*)
@@ -1353,16 +1399,10 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {shi
 	];
 
 	(*shift the slice profile of fat*)
-	If[shift != 0,
+	shift = Last[fatModel];
+	If[ListQ[shift] || shift != 0,
 		{ang, angS} = ShiftPulseProfile[angle,shift],
 		ang = angS = angle
-	];
-
-	(*distribute the needed functions for parrallel evaluation*)
-	DistributeDefinitions[
-		EPGSignali, MixMatrix, MakeDiagMat, RotMatrixT,
-		RotMatrixTI, MoveStates, MoveStatesI,
-		echo, T1m, ang, angS, T1f, b1vals, t2Mvals, t2Fvals, t2val, fatWatT2
 	];
 
 	(*water signal of the adipose tissue, cached*)
@@ -1381,7 +1421,7 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {shi
 
 		(*fixed t2 value*)
 		time = time + AbsoluteTiming[
-			fatSig = ParallelTable[EPGSignali[echo, {T1f, t2val}, angS, b1, {0, phase}], {b1, b1vals}];
+			fatSig = FatDictionary[fatModel, echo, T1f, {angle, angS}, {t2val}, b1vals, phase][[All, 1]];
 			If[incW, fatSig = MixFatWater[fatSig, fatSigW, g]];
 
 			dict = Table[Transpose@{watSig[[b1i, t2mi]], fatSig[[b1i]]}, {t2mi, 1, t2Mlen}, {b1i, 1, b1len}];
@@ -1396,7 +1436,7 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {shi
 		If[mon, PrintTemporary["Creating new dictionary with range of t2 fat values"]];
 		(*range of t2 values*)
 		time = time + AbsoluteTiming[
-			fatSig = ParallelTable[EPGSignali[echo, {T1f, t2f}, angS, b1, {0, phase}], {b1, b1vals}, {t2f, t2Fvals}];
+			fatSig = FatDictionary[fatModel, echo, T1f, {angle, angS}, t2Fvals, b1vals, phase];
 			If[incW, fatSig = MixFatWater[fatSig, Transpose@ConstantArray[fatSigW, t2Flen], g]];
 
 			dict = Table[Transpose@{watSig[[b1i, t2mi]], fatSig[[b1i, t2fi]]}, 
@@ -1421,10 +1461,109 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {shi
 EPGDictionary[echo_, t1_, ang_, t2vals_, b1vals_, phase_] := EPGDictionary[echo, t1, ang, t2vals, b1vals, phase] = (
 	debugEPG["building epg dictionary ", Length[t2vals], " x ", Length[b1vals], ", T1 ", t1];
 	(*epg functions for the parallel kernels*)
-	DistributeDefinitions[EPGSignali, MixMatrix, MakeDiagMat, RotMatrixT, RotMatrixTI, MoveStates, MoveStatesI];
+	DistributeDefinitions[EPGSignali, ProfileAtB1, MixMatrix, MakeDiagMat, RotMatrixT, RotMatrixTI, MoveStates, MoveStatesI];
 	(*signal of every b1 and t2 combination*)
 	ParallelTable[EPGSignali[echo, {t1, t2}, ang, b1, {0, phase}], {b1, b1vals}, {t2, t2vals}]
 )
+
+
+(* ::Subsubsection::Closed:: *)
+(*FatDictionary*)
+
+
+FatDictionary[{model_, field_, shift_}, echo_, t1_, {ang_, angS_}, t2vals_, b1vals_, phase_] := If[model === "Jcoupling",
+	(*fat signals {b1, t2, echo} of the j-coupled or the epg fat model*)
+	JcouplingDictionary[echo, t1, ang, shift, field, t2vals, b1vals],
+	EPGDictionary[echo, t1, angS, t2vals, b1vals, phase]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*JcouplingDictionary*)
+
+
+fatSystems = {"fatMet", "fatEnd", "fatDouble", "fatDouble2", "fatStart", "fatGly"};
+
+fatT2Ratio = {1., 0.977, 0.689, 0.574, 0.676, 0.409};(*t2 of each system relative to fatMet*)
+
+fatJScale = 0.71;(*scales the j values of the fat systems, 7 Hz becomes 5 Hz*)
+
+JcouplingDictionary[echo_, t1_, ang_, shift_, field_, t2vals_, b1vals_] := JcouplingDictionary[echo, t1, ang, shift, field, t2vals, b1vals] = Block[{
+		b1lib, t2lib, signals, times, func, t2sys
+	},
+	{b1lib, t2lib, signals} = JcouplingFatLibrary[echo, t1, ang, shift, field];
+	times = echo[[2]] Range[echo[[1]]];
+
+	(*interpolate each system over b1 and 1/t2 without the t2 decay, then sum the systems*)
+	ToPackedArray@Abs@Sum[
+		func = Interpolation[Flatten[Table[
+			{{b1lib[[b1i]], 1/t2lib[[t2i]]}, signals[[sys, b1i, t2i]] Exp[times/t2lib[[t2i]]]}
+		, {b1i, Length[b1lib]}, {t2i, Length[t2lib]}], 1]];
+		Table[
+			t2sys = fatT2Ratio[[sys]] t2f;
+			func[b1, 1/t2sys] Exp[-times/t2sys]
+		, {b1, b1vals}, {t2f, t2vals}]
+	, {sys, Length[fatSystems]}]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*JcouplingFatLibrary*)
+
+
+JcouplingFatLibrary[echo_, t1_, ang_, shift_, field_] := JcouplingFatLibrary[echo, t1, ang, shift, field] = Block[{
+		nEcho, te, b1vals, t2vals, systems, hams, protons, samples, slice, shifts, funcs, angles, tasks, states, signals
+	},
+	(*j-coupled signal of each fat system on a coarse grid {system, b1, t2, echo}*)
+	debugEPG["building j-coupled fat library, T1 ", t1, ", field ", field];
+	{nEcho, te} = echo;
+	b1vals = N@Range[0.3, 1.4, 0.1];
+	t2vals = {40., 75., 140., 300.};
+
+	(*spin systems with scaled j values and the number of protons*)
+	systems = MapAt[fatJScale # &, GetSpinSystem[#], 1] & /@ fatSystems;
+	hams = SimHamiltonian[#, FieldStrength -> field] & /@ systems;
+	(*normal matrices for the parallel kernels*)
+	hams = hams /. mat_SparseArray :> Normal[mat];
+	protons = Total[Flatten[systems[[All, 3]]]];
+
+	(*slice shift of each spin in samples {system, pulse, spin}, shift is defined for 3.4 ppm*)
+	shifts = Outer[Times, shift, 4.7 - #[[4]]]/3.4 & /@ systems;
+	(*every second slice position around the middle of the fat spectrum*)
+	samples = Last[Dimensions[ang]];
+	slice = N@Range[-samples, samples, 2] + shift[[1]] (4.7 - 3.1)/3.4;
+
+	(*angles of each spin {system, b1, pulse, position, spin}*)
+	funcs = Table[
+		Interpolation[Transpose[{Range[0., samples - 1.], ProfileAtB1[profile, b1]}], 
+			"ExtrapolationHandler" -> {(0.) &, "WarningMessage" -> False}]
+	, {b1, b1vals}, {profile, ang}];
+	angles = Table[
+		Transpose[func[[pulse]][Abs[slice - #]] & /@ system[[pulse]]]
+	, {system, shifts}, {func, funcs}, {pulse, 2}];
+
+	(*echo states of every system, b1 and t2, averaged over the slice*)
+	tasks = Tuples[{Range[Length[systems]], Range[Length[b1vals]], t2vals}];
+	DistributeDefinitions[
+		QMRITools`JcouplingTools`Private`SequenceCPMGi, QMRITools`JcouplingTools`Private`SimApply,
+		QMRITools`JcouplingTools`Private`SimRotateM, QMRITools`JcouplingTools`Private`SimPhaseM,
+		QMRITools`JcouplingTools`Private`SimEvolveM, QMRITools`JcouplingTools`Private`PackComplex,
+		JcouplingSliceState, hams, angles, te, nEcho, t1
+	];
+	states = ParallelMap[
+		JcouplingSliceState[hams[[#[[1]]]], {te/1000., nEcho}, {t1, #[[3]]}/1000., angles[[#[[1]], #[[2]]]]] &
+	, tasks, Method -> "FinestGrained"];
+
+	(*signals scaled to one proton and to the slice average of the epg signal*)
+	signals = MapThread[Re[I (Function[state, SimSignal[state, hams[[#1[[1]], 2]]]] /@ #2)] &, {tasks, states}];
+	signals = 4. signals/protons 4 Length[slice]/(4 samples - 3);
+	signals = ArrayReshape[signals, {Length[systems], Length[b1vals], Length[t2vals], nEcho}];
+	{b1vals, t2vals, ToPackedArray[N@signals]}
+]
+
+JcouplingSliceState[{din_, ham_}, {te_, nEcho_}, relax_, {excite_, refocus_}] := Mean@MapThread[
+	QMRITools`JcouplingTools`Private`SequenceCPMGi[din, ham, {te, nEcho}, relax, {#1, #2}, 1.] &
+, {excite, refocus}]
 
 
 (* ::Section:: *)

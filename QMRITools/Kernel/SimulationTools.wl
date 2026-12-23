@@ -56,8 +56,8 @@ GetPulseProfile::usage =
 a pulse is defined as {\"name\", flip angle, {G_strength, Dur, BW}}.
 GetPulseProfile[{\"name\", flip angle, {G_strength, Dur, BW}}] gives detailed slice profile information of one pulse.
 
-output is {ex_angle_profile, ref_angel_profile, {plots}}.
-output for single pulse is {{distance, Mt, Mz, Mx, My, ang, phase}, plots}.
+output is {ex_angle_profile, ref_angel_profile, {plots}}. The angle profiles are {b1, position}, simulated for b1 from 0 to 2 in steps of 0.05.
+output for single pulse is {{distance, Mt, Mz, Mx, My, ang, phase}, plots, thickness, angle_profiles}.
 
 The slice profiles for EPG are based on DOI: 10.1002/mrm.22487, 10.1002/mrm.23157 and 10.1002/mrm.28290."
 
@@ -152,7 +152,7 @@ ReportFits::usage =
 "ReportFits is an option for SimulateSliceEPG. If True it also reports the fit values."
 
 FatFieldStrength::usage = 
-"FatFieldStrength is an option for GetPulseProfile. If the value >0 it will calculate the shift of the fat refocusing pulse compared to the fat excitation pulse.
+"FatFieldStrength is an option for GetPulseProfile. If the value >0 it will calculate the shift {excitation, refocusing} of the fat slice of both pulses.
 The shift is in SliceRangeSamples steps."
 
 
@@ -550,21 +550,22 @@ Options[GetPulseProfile] = Options[GetPulseProfileI] = {
 SyntaxInformation[GetPulseProfile] = {"ArgumentsPattern" -> {_, _., OptionsPattern[]}};
 
 GetPulseProfile[ex_?ListQ, ref_?ListQ, opts : OptionsPattern[]] := Module[{
-		exOut, pl1, refOut, pl2, samples, sl1, sl2, shift, step, fatShift
+		exOut, pl1, refOut, pl2, samples, sl1, sl2, step, fatShift
 	},
 
 	samples = OptionValue[SliceRangeSamples];
-	{exOut, pl1, sl1} = GetPulseProfile[ex, opts];
-	{refOut, pl2, sl2} = GetPulseProfile[ref, opts];
+	{pl1, sl1, exOut} = GetPulseProfile[ex, opts][[2 ;;]];
+	{pl2, sl2, refOut} = GetPulseProfile[ref, opts][[2 ;;]];
+	(*half of the angle profiles for each b1*)
+	{exOut, refOut} = {exOut, refOut}[[All, All, samples + 1 ;;]];
 
 	If[OptionValue[FatFieldStrength] > 0,
-		(*calculate the fat slice shift in mm*)
-		shift = 3.4 OptionValue[FatFieldStrength] 42.5775 (sl1/ex[[3,3]] - sl2/ref[[3,3]]);
+		(*calculate the fat slice shift of both pulses in samples*)
 		step = OptionValue[SliceRange]/OptionValue[SliceRangeSamples]/2.;
-		fatShift = Abs[shift/step];
-		{exOut[[6, samples + 1 ;;]], refOut[[6, samples + 1 ;;]], fatShift, {pl1, pl2}}
+		fatShift = 3.4 OptionValue[FatFieldStrength] 42.5775 {sl1/ex[[3,3]], sl2/ref[[3,3]]}/step;
+		{exOut, refOut, fatShift, {pl1, pl2}}
 		,
-		{exOut[[6, samples + 1 ;;]], refOut[[6, samples + 1 ;;]], {pl1, pl2}}
+		{exOut, refOut, {pl1, pl2}}
 	]
 ]
 
@@ -575,7 +576,7 @@ GetPulseProfileI[{name, flipAngleI, {gradStrengthI, durationI, bandwidthI}}, ops
 GetPulseProfileI[{name_, flipAngleI_, {gradStrengthI_, durationI_, bandwidthI_}}, ops:OptionsPattern[]] := 
 GetPulseProfileI[{name, flipAngleI, {gradStrengthI, durationI, bandwidthI}}, ops] = Block[{
 		gamma, gradStrength, duration, bandwidth, sliceRange, sliceSamp, maxFreq, flipAngle, pos,time,maxTime,
-		thickness, inM, pulse, pulseSamp, freqRange, deltaT, power, output, info, out, slice, opts, plot
+		thickness, inM, pulse, pulseSamp, freqRange, deltaT, power, output, info, out, slice, opts, plot, angles
 	},
 	
 	(*fixed parameters*)
@@ -614,6 +615,9 @@ GetPulseProfileI[{name, flipAngleI, {gradStrengthI, durationI, bandwidthI}}, ops
 	freqRange = Range[-maxFreq, maxFreq, 2 maxFreq/sliceSamp];
 	output = BlochSeries[inM, deltaT, freqRange, power pulse];
 
+	(*flip angle profile for each b1 from 0 to 2*)
+	angles = Table[BlochSeries[inM, deltaT, freqRange, b1 power pulse][[All, 6]], {b1, 0., 2., 0.05}];
+
 	(*generate info label*)
 	info = Grid[{
 		Style[#, Bold] & /@ {"G [mT/m]", "D [ms]", "T [mm]", "\[Gamma]GDT", "power [uT]", "BW [Hz]"},
@@ -642,7 +646,7 @@ GetPulseProfileI[{name, flipAngleI, {gradStrengthI, durationI, bandwidthI}}, ops
 	}, ImageSize -> 800, PlotLabel -> info, LabelStyle -> LightDarkV[]];
 	
 	(*give full output and plot*)
-	{Transpose@output, plot, 2 slice}
+	{Transpose@output, plot, 2 slice, angles}
 ]
 
 
@@ -653,6 +657,10 @@ GetPulseProfileI[{name, flipAngleI, {gradStrengthI, durationI, bandwidthI}}, ops
 Options[SimulateSliceEPG]={ReportFits->False}
 
 SyntaxInformation[SimulateSliceEPG] = {"ArgumentsPattern" -> {_, _,_, OptionsPattern[]}};
+
+SimulateSliceEPG[excitation_?MatrixQ, refocus_?MatrixQ, {relax_, echo_, b1_}, opts:OptionsPattern[]] := SimulateSliceEPG[
+	QMRITools`RelaxometryTools`Private`ProfileAtB1[excitation, b1], QMRITools`RelaxometryTools`Private`ProfileAtB1[refocus, b1], 
+	{relax, echo, 1.}, opts]
 
 SimulateSliceEPG[excitation_, refocus_, {{t1_, t2_}, {nEcho_, echoSp_}, b1_}, OptionsPattern[]] := Module[{
 		sig, sigTrue, sigT, sigAll, sigInd, len, max, vv, vp, va, sigO, prof,

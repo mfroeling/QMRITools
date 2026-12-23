@@ -25,6 +25,7 @@ the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 | how Convert or Process writes the header position (`NiiOffset`) | `BidsAffine`, `BidsStackOrder`, the merge header and json | Merge orders and cuts the stacks by that position |
 | `NiiFileGeometry`, `GeometryRescale`, `GeometryInfo` (NiftiTools, public from 5.6.0) | `BidsFileGeometry`, Merge, `BidsGeometry` | public API: a change of output or arguments breaks Merge and user code |
 | `SegmentationInfo`, `FindMuscleMapEnv` (SegmentationTools, private) | the calls through their full context in Segment | a rename breaks Segment silently |
+| `fatLipT2` (RelaxometryTools, private) | `BidsProcessMese` through its full context | default fat T2 per `EPGFatModel` |
 | `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
 | `PackageLoadContext` (GeneralTools, private) | `BidsStartStep` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI child kernel and the training links |
 | the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |

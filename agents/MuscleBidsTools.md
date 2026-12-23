@@ -222,10 +222,11 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `DixonUnwrapSplit` | true | Dixon-B | `UnwrapSplit` (two legs, `FindMiddle`); `false` → 3D `Unwrap` for one limb |
 | `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §5b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
 | `DixonFixBonds` | False | Dixon, Dixon-A, > 6 echoes | `True` = `[0.85, [0.2, 0.4]]` or `[refFF, [low, high]]`. Outputs `dbond` (free), `dbondw` (used) |
+| `EPGFatModel` | `"EPG"` | EPGT2 | `"Jcoupling"` = J-coupled fat ([EPGT2.md](EPGT2.md) §4); needs pulses in `Settings` and `Shift` true, else log, check `error` and skip. Passed on with the json field strength |
 | `EPGCalibrate` | True | EPGT2 | False → fat T2 = `EPGFatT2`, B1 per voxel, json `"None, fixed fat T2"` |
-| `EPGFatT2` | 150 | EPGT2 | ms, only with `EPGCalibrate` false |
+| `EPGFatT2` | Automatic | EPGT2 | ms, only with `EPGCalibrate` false. Not a number → `fatLipT2` of the fat model (160 or 210) |
 | `Settings` | – | EPGT2 | `[[exName, exAngle, {..}], [refName, refAngle, {..}]]` → `GetPulseProfile`, or numbers `[ex, ref]` |
-| `Shift` | – | EPGT2 | `true` → fat shift from `GetPulseProfile[..., FatFieldStrength -> json field]` (3 T if missing). EPGT2 always uses `DictT2IncludeWater -> True` and `"2compF"` calibration, so `fatfr` is a lipid fraction ([EPGT2.md](EPGT2.md)) |
+| `Shift` | – | EPGT2 | `true` → fat shift of both pulses from `GetPulseProfile[..., FatFieldStrength -> json field]` (3 T if missing). EPGT2 always uses `DictT2IncludeWater -> True` and `"2compF"` calibration, so `fatfr` is a lipid fraction ([EPGT2.md](EPGT2.md)) |
 
 ### `Merging`
 
