@@ -256,7 +256,8 @@ colorNames = {"GrayTones", "Rainbow", "DarkRainbow", "ThermometerColors", "Sunse
 	"TemperatureMap", "LightTemperatureMap", "GrayYellowTones", "CherryTones", "SolarColors",
 	"BlueGreenYellow", "AvocadoColors", "SouthwestColors",
 	(*scientific color maps*)
-	"Batlow", "Navia", "Bilbao", "Bamako", "Devon", "Lapaz", "Lajolla", "Lipari", "Turku", "Davos", "Managua", "Vik", "Roma", "RomaO", "VikO"
+	"Batlow", "Navia", "Bilbao", "Bamako", "Devon", "Lapaz", "Lajolla", "Lipari", 
+	"Turku", "Davos", "Managua", "Berlin", "Vik", "Roma", "RomaO", "VikO"
 };
 
 
@@ -268,7 +269,12 @@ custColors = {
 	"Fire" -> (Blend[{Black, Blue, Purple, Red, Orange, Yellow, White}, #] &),
 	"NIH" -> (Blend[{Black, Purple, Blue, Green, Yellow, Orange, Red, Darker@Darker@Red}, #] &),
 	"Cardiac" -> (Blend[{Darker@Green, Cyan, Blue, Purple, Red, Yellow, Darker@Green}, #] &),
-	"GEcol" -> (Blend[{Black, RGBColor[0, .22, .22], RGBColor[0, .45, .45], RGBColor[.4, .0, .9], RGBColor[.75, .25, .5], Orange, RGBColor[1, .7, .35], White}, #] &)
+	"GEcol" -> (Blend[{Black, RGBColor[0, .22, .22], RGBColor[0, .45, .45], RGBColor[.4, .0, .9], RGBColor[.75, .25, .5], Orange, RGBColor[1, .7, .35], White}, #] &),
+	(*icefire from seaborn*)
+	"Icefire" -> (Blend[{
+		RGBColor[.75, .9, .85], RGBColor[.35, .7, .8], RGBColor[.25, .4, .8], RGBColor[.25, .2, .35], RGBColor[.1, .1, .1],
+		RGBColor[.35, .15, .2], RGBColor[.75, .2, .25], RGBColor[.95, .45, .2], RGBColor[1, .85, .7]
+	}, #] &)
 };
 
 
@@ -1506,10 +1512,13 @@ PlotData3D[dat_?ArrayQ, v:{_?NumberQ, _?NumberQ, _?NumberQ}:{1,1,1}] := DynamicM
 
 SyntaxInformation[LegendImage] = {"ArgumentsPattern" -> {_, _, _}};
 
-LegendImage[colf_, w_, lab_] := Block[{rast, lc, mc, rc},
+LegendImage[colf_, w_, lab_] := Block[{colF, rast, lc, mc, rc},
+	(*custom colors come from colorFunctions, all others from ColorData*)
+	colF = If[MemberQ[colorFunctions[[All, 1]], colf], colf /. colorFunctions, ColorData[colf]];
+
 	(*colors computed in the kernel, the front end does not know the scientific color schemes*)
-	rast = Raster[{List @@ ColorConvert[ColorData[colf][#], "RGB"] & /@ (Range[256]/256.)}, {{0, 0}, {1, 1}}];
-	{lc, mc, rc} = If[ColorDistance[ColorData[colf][#], White] > ColorDistance[ColorData[colf][#], Black], 
+	rast = Raster[{List @@ ColorConvert[colF[#], "RGB"] & /@ (Range[256]/256.)}, {{0, 0}, {1, 1}}];
+	{lc, mc, rc} = If[ColorDistance[colF[#], White] > ColorDistance[colF[#], Black], 
 		White, Black] & /@ {0, 0.5, 1};
 
 	ImagePad[Rasterize[Graphics[{rast,

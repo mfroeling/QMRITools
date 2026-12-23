@@ -662,6 +662,7 @@ defaultConfig = <|
 		"DixonUnwrapSplit" -> True,
 		"DixonPhaseCorrection" -> False,
 		"DixonFixBonds" -> False,
+		"DixonFatShift" -> False,
 		(*EPG T2*)
 		"EPGFatModel" -> "EPG",
 		"EPGCalibrate" -> True,
@@ -4294,7 +4295,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 		data, mask, sig, snr, n, phii, phbpi, phbp, field, settingPro, suffix, types, magph, exist, denOpts,
 		dixOpts, phaseEchoes, phaseOpts, precRatio, precResult, t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo,
 		prec, fixT2, recOut, scanOut, recSet, recJson, recVox, dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff,
-		recAff, bp, bpt, phs
+		recAff, bp, bpt, phs, fatsh
 	},
 
 	(*get the context for exporting*)
@@ -4479,7 +4480,8 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 									DixonFixT2 -> fixT2, DixonFieldStrength -> field,
 									DixonAmplitudes -> If[Length[echos] > 6, "CallDB", "Fixed"], DixonTolerance -> 1,
 									DixonPhaseCorrection -> ConfigLookup[datType, "Process", "DixonPhaseCorrection"],
-									DixonFixBonds -> If[Length[echos] > 6, ConfigLookup[datType, "Process", "DixonFixBonds"], False]
+									DixonFixBonds -> If[Length[echos] > 6, ConfigLookup[datType, "Process", "DixonFixBonds"], False],
+									DixonFatShift -> ConfigLookup[datType, "Process", "DixonFatShift"]
 								};
 
 								dixOut = DixonReconstruct[{real, imag}, echos, {b0i, t2stari, phii, phbpi}, Sequence @@ dixOpts,
@@ -4519,6 +4521,16 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 								If[KeyExistsQ[corr, "PhaseCorrection"],
 									phcal = corr["PhaseCorrection"];
 									PrependTo[outTypes, "phcal"];
+								];
+
+								(*fat frequency shift map in ppm*)
+								If[KeyExistsQ[corr, "FatShift"],
+									(*-----*)AddToLog["Fat frequency shift included in the fit", 5];
+									fatsh = corr["FatShift"];
+									PrependTo[outTypes, "fatsh"];
+									,
+									(*-----*)If[ConfigLookup[datType, "Process", "DixonFatShift"] === True,
+										AddToLog[{"Fat frequency shift skipped: needs at least 6 echoes, the data has", Length[echos]}, 5]]
 								];
 
 								(*with fixed T2 the fit gives R2', R2* adds the intrinsic water and fat R2 weighted by the fat fraction*)
@@ -4577,7 +4589,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 								"DixonPhaseEchos" -> phaseEchoes, "DixonPhaseSettings" -> OptionsToJSON[phaseOpts],
 								"DixonSettings" -> OptionsToJSON[dixOpts], "DixonT2Star" -> JSONSafe[t2sInfo],
 								"DixonPrecessionCheck" -> <|"Ratio" -> Round[precRatio, 0.001], "Result" -> precResult|>,
-								"DixonCorrection" -> JSONSafe[KeyDrop[corr, {"PhaseCorrection", "BondFit"}]]
+								"DixonCorrection" -> JSONSafe[KeyDrop[corr, {"PhaseCorrection", "BondFit", "FatShift"}]]
 							|>;
 
 							(*correct water and fat*)

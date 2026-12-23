@@ -45,8 +45,9 @@ Echo times echo are in s, the initial b0 in Hz, t2 in s and the phases ph0 and p
 Output is {{watFr, fatFr}, {watSig, fatSig, ...}, {inphase, outphase}, {{b0, phb, ph0, phbt}, {t2, r2}}, iterations, residuals}.
 The phase maps are only those selected with DixonPhases, if R2 is fitted the T2 and R2 maps are given separately.
 If a fat model is used the signals are followed by the fitted fat model parameters (e.g. double bonds).
-With DixonPhaseCorrection or DixonFixBonds a seventh element is added, an association with the correction maps
-(\"PhaseCorrection\" in rad as {z, echo, y, x}, \"BondFit\" the double bond map with a free double bond) and their settings.
+With DixonPhaseCorrection, DixonFixBonds or DixonFatShift a seventh element is added, an association with the correction maps
+(\"PhaseCorrection\" in rad as {z, echo, y, x}, \"BondFit\" the double bond map with a free double bond, \"FatShift\" in ppm)
+and their settings.
 \"PhaseCorrectionInfo\" is always given with DixonPhaseCorrection, \"Corrected\" tells if the correction was done.
 
 The fractions are between 0 and 1 (see DixonClipFraction), the B0 field map is in Hz, the T2star 
@@ -55,7 +56,8 @@ map in s and R2star in 1/s.
 DixonReconstruct[] is based on DOI: 10.1002/mrm.20624 and 10.1002/mrm.21737 (10.1002/nbm.3766).
 DixonPhaseCorrection is based on DOI: 10.1002/mrm.23044, 10.1002/mrm.26485, 10.1002/jmri.22111, 10.1002/mrm.24657,
 10.3389/fphy.2023.1124980 and 10.1002/mrm.27557.
-DixonFixBonds is based on DOI: 10.1016/j.mri.2011.07.004, 10.1002/mrm.24196 and 10.1002/nbm.5217."
+DixonFixBonds is based on DOI: 10.1016/j.mri.2011.07.004, 10.1002/mrm.24196 and 10.1002/nbm.5217.
+DixonFatShift is based on DOI: 10.1002/mrm.70565."
 
 GenerateAmps::usage = 
 "GenerateAmps[amp] generates the fat based chemical species amplitudes needed for DixonReconstruct."
@@ -210,9 +212,9 @@ DixonPhaseCorrection::usage =
 If True the echo phase that the model does not describe (e.g. eddy currents of the bipolar readout) is fitted as one smooth
 quadratic field over the whole mask, with its own coefficients per echo. 1, 2 or 3 sets the order of the field
 (linear, quadratic or cubic), True is 2. After a short fit the field is estimated from the
-low fat voxels, weighted by their signal power, removed from the data and the fit is continued.
+low fat voxels that fit the water fat model, weighted by their signal power, removed from the data and the fit is continued.
 The echo phase terms that are not fitted (DixonPhases) are part of the field. The coordinates are set by DixonGeometry.
-Needs at least 2 echoes more than the fitted phases and 240 low fat voxels, else it is skipped (\"Corrected\" is False)."
+Needs at least 2 echoes more than the fitted phases and enough of these voxels (240 and 5% of the body), else it is skipped (\"Corrected\" is False)."
 
 DixonGeometry::usage =
 "DixonGeometry is an option for DixonReconstruct. Sets the coordinates of the DixonPhaseCorrection field.
@@ -227,6 +229,14 @@ If not False and the fat model fits the double bonds (\"CallDB\" or \"FitDB\"), 
 to the median double bond of the voxels with a fat fraction above refFraction. The fixed solution is used below
 the fat fraction low, the fitted one above high and they are blended in between (low = high gives a hard switch).
 True uses {0.85, {0.2, 0.4}}. With fewer than 100 reference voxels the \"Fixed\" model value 2.62 is used."
+
+DixonFatShift::usage =
+"DixonFatShift is an option for DixonReconstruct. Can be False or True.
+If True the frequency shift of the fat signal relative to water is included, which is caused by the magnetic susceptibility
+of fat and depends on the angle of the muscle fibers to B0. After a short fit the shift is fitted per voxel, with the double
+bond fixed if the fat model fits it, smoothed in-plane and then kept fixed in the final fit. Where there is little water or
+fat the shift cannot be measured and is filled in from the surroundings. The map \"FatShift\" is in ppm, positive is towards water.
+Needs at least 6 echoes, else it is skipped."
 
 MonitorUnwrap::usage = 
 "MonitorUnwrap is an option for Unwrap. Monitor the unwrapping progress."
@@ -269,6 +279,8 @@ DixonPrecessions -> `1` (residual ratio `2`), check the DixonPrecessions setting
 DixonReconstruct::pcor = "The echo phase correction needs at least `2` echoes (two more than the fitted phase terms), the data has `1`, it is skipped."
 
 DixonReconstruct::bond = "DixonFixBonds needs a fat model that fits only the double bond (\"CallDB\" or \"FitDB\"), it is skipped."
+
+DixonReconstruct::shift = "DixonFatShift needs at least 6 echoes, the data has `1`, it is skipped."
 
 DixonReconstruct::empty = "The data has no signal."
 
@@ -817,6 +829,7 @@ Options[DixonReconstruct] = {
 	DixonPhaseCorrection -> False,
 	DixonGeometry -> None,
 	DixonFixBonds -> False,
+	DixonFatShift -> False,
 	DixonConstrainPhase -> False,
 	MonitorCalc -> False,
 	DixonFitPhase -> False,
@@ -839,7 +852,8 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		mon, freqs, amps, eta, maxItt, thresh, filti, filto, filtFunc, n, mout, con, sig,
 		t1c, tr, fa, t1f, t1m, sf, sw, ne, vp, v1, sel, fitSel, r2, phi, par,
 		matA, matAc, matAi, vec, matC, complex, mask, max, scale, zero, ipi, masks, ph,
-		result, itt, res, fraction, signal, iop, fitphase, pcor, pord, fixb, xm, nt, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo
+		result, itt, res, fraction, signal, iop, fitphase, pcor, pord, fixb, xm, nt, extra, pmap, pinfo, ff, b0, fat, dbFit, binfo,
+		fshift, bond, refFF, short, ppmHz, shift, dbRef, matS, nS, sigS
 	},
 
 
@@ -854,6 +868,7 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 	(*Peterson et. al. 10.1002/MRM.24297 - fatty acid composition*)
 	(*Bydder et al. 10.1016/j.mri.2011.07.004 - a matrix with bonds*)
 	(*Hamilton et al. 10.1002/nbm.1622 - model cl db idb*)
+	(*Baudin et al. 10.1002/mrm.70565 - fat frequency shift*)
 
 	(*---- all the options and bookkeeping for what is needed ----*)
 
@@ -951,9 +966,9 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 
 	(*with real amplitudes, start values from a fit with complex amplitudes*)
 	If[con,
-		result = DixonFit[complex, phi, mask, vec, matAc, DeleteCases[sel, 4], {eta, maxItt}, par];
+		result = DixonFit[complex, phi, mask, vec, matAc, DeleteCases[sel, 4], {eta, maxItt}, {zero, 0, 0., False}, par];
 		phi = RotateDimensionsRight[phi];
-		phi[[DeleteCases[sel, 4]]] = result[[Length[matAc[[1]]] + 3 ;;]];
+		phi[[DeleteCases[sel, 4]]] = result[[Length[matAc[[1]]] + 3 ;; -2]];
 		phi[[4]] = TotalPhase[result, Length[matAc[[1]]]];
 		phi = RotateDimensionsLeft[phi];
 	];
@@ -972,31 +987,76 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		extra = <|"PhaseCorrectionInfo" -> <|"Corrected" -> False, "Reason" -> "too few echoes"|>|>;
 	];
 
-	(*the actual fit, a short fit first with the echo phase correction*)
-	result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, If[pcor, 3, maxItt]}, par];
+	(*the fat frequency shift in Hz, skipped with too few echoes*)
+	fshift = TrueQ[OptionValue[DixonFatShift]];
+	If[fshift && ne < 6,
+		Message[DixonReconstruct::shift, ne];
+		fshift = False;
+	];
+	shift = zero;
 
-	(*optional echo phase correction, estimated on the short fit, then the fit is continued on the corrected data*)
+	(*check if the fat model fits only the double bond and get the fat fraction of the reference voxels*)
+	bond = Length[mout[[2]]] === 1 && SymbolName[First@mout[[2]]] === "db";
+	If[fixb === True, fixb = {0.85, {0.2, 0.4}}];
+	refFF = If[fixb === False, 0.85, First@fixb];
+
+	(*the actual fit, a short fit first with the echo phase correction or the fat shift*)
+	short = pcor || fshift;
+	result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, If[short, 3, maxItt]}, {shift, 0, 0., con}, par];
+
+	If[short,
+		signal = DixonSignalPD[DixonComplexSignal[result[[1 ;; n]], con], amps, mout];
+		ff = DixonFatFraction[signal];
+	];
+
+	(*optional echo phase correction, estimated on the short fit and removed from the data*)
 	If[pcor,
 		If[mon, PrintTemporary["Estimating and removing the unmodelled echo phase"]];
-		ff = DixonFatFraction[DixonSignalPD[DixonComplexSignal[result[[1 ;; n]], con], amps, mout]];
 		b0 = If[MemberQ[fitSel, 2], result[[n + 2 + Position[fitSel, 2][[1, 1]]]], zero];
 		fat = If[StringQ[OptionValue[DixonAmplitudes]], GenerateAmps["Fixed"][[1, 2]], amps[[2]]];
 		{pmap, pinfo} = DixonPhaseMap[complex, {echo, xm}, {fat, sig}, {ff, b0, mask}, {OptionValue[DixonGeometry], pord}];
-
-		(*correct the data and continue the fit from the short fit maps*)
 		complex = complex Exp[-I pmap];
-		phi = RotateDimensionsRight[phi];
-		phi[[fitSel]] = result[[n + 3 ;;]];
-		phi = RotateDimensionsLeft[phi];
-		result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, maxItt}, par];
 		extra = <|"PhaseCorrectionInfo" -> pinfo|>;
 		If[pinfo["Corrected"], extra = <|"PhaseCorrection" -> Transpose[RotateDimensionsRight[pmap]], extra|>];
+	];
+
+	(*continue from the short fit maps*)
+	If[short,
+		phi = RotateDimensionsRight[phi];
+		phi[[fitSel]] = result[[n + 3 ;; -2]];
+
+		(*optional fat frequency shift*)
+		If[fshift,
+			If[mon, PrintTemporary["Fitting and smoothing the fat frequency shift"]];
+			(*fix the double bond to the reference value if it is part of the fat model*)
+			matS = matA;
+			If[bond,
+				dbRef = First@DixonReferenceBond[signal, ff, mask, refFF];
+				matS = DixonAmpMatrix[{amps[[1]], amps[[2]] + dbRef amps[[3]]}, sig[[1 ;; 2]], echo, con];
+			];
+			nS = Length[First@matS];
+
+			(*fit the shift per voxel, limited to 0.5 ppm*)
+			ppmHz = GyromagneticRatio[OptionValue[DixonNucleus]] Times @@ OptionValue[{DixonPrecessions, DixonFieldStrength}];
+			result = DixonFit[complex, RotateDimensionsLeft[phi], mask, vec, matS, fitSel, {eta, maxItt}, {shift, 2, 0.5 Abs[ppmHz], con}, par];
+			phi[[fitSel]] = result[[nS + 3 ;; -2]];
+
+			(*smooth the shift using the water and fat signals of this fit*)
+			sigS = DixonComplexSignal[result[[1 ;; nS]], con];
+			If[bond, sigS = Append[sigS, dbRef sigS[[2]]]];
+			sigS = DixonSignalPD[sigS, amps, mout];
+			shift = ppmHz DixonSmoothShift[Last[result] / ppmHz, DixonFatFraction[sigS], Abs[sigS[[1]] + sigS[[2]]], mask];
+			extra = Join[extra, <|"FatShift" -> shift / ppmHz|>];
+		];
+
+		phi = RotateDimensionsLeft[phi];
+		result = DixonFit[complex, phi, mask, vec, matA, fitSel, {eta, maxItt}, {shift, Boole[fshift], 0., con}, par];
 	];
 
 	(*get the residuals and iterations and phases*)
 	{res, itt} = result[[n+1 ;; n+2]];
 	itt = Round@itt;
-	phi = result[[n+3 ;;]];
+	phi = result[[n+3 ;; -2]];
 
 	(*with complex amplitudes the initial phase is the phase of the total signal*)
 	If[!con && MemberQ[sel, 4], phi = Insert[phi, TotalPhase[result, n], ipi]];
@@ -1018,7 +1078,8 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 		];
 
 		(*recalculate the signals and redefine the residuals and phases*)
-		result = RotateDimensionsRight@ToPackedArray@N@Chop@DixonFitFC[complex, phi, mask, matC, matA, matAi];
+		result = RotateDimensionsRight@ToPackedArray@N@Chop@DixonFitFC[complex, phi, mask, shift, 
+			matC, matA, matAi, DixonShiftMatrix[matA, con], 2 Pi Join[echo, echo], Boole[fshift]];
 
 		(*get the residuals and phases*)
 		phi = RotateDimensionsRight[phi];
@@ -1033,14 +1094,14 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 
 	(*optional fixed double bond in low fat voxels*)
 	If[fixb =!= False,
-		If[Length[mout[[2]]] === 1 && SymbolName[First@mout[[2]]] === "db",
+		If[bond,
 			If[mon, PrintTemporary["Fixing the double bond in low fat voxels"]];
 			{signal, res, dbFit, binfo} = DixonFixBond[
 				{signal, res},
-				{complex, RotateDimensionsLeft[phi], mask},
+				{complex, RotateDimensionsLeft[phi], shift, mask},
 				{echo, sig, amps, mout},
-				{matC, con, scale, max},
-				If[fixb === True, {0.85, {0.2, 0.4}}, fixb]
+				{matC, con, fshift, scale, max},
+				fixb
 			];
 			extra = Join[extra, <|"BondFit" -> dbFit, "BondFitInfo" -> binfo|>];
 			,
@@ -1106,7 +1167,7 @@ DixonSignalPD[signal_, amps_, mout_] := Block[{sigo, ls, fF},
 
 
 DixonPhaseMap[complex_, {echo_, xm_}, {fat_, sig_}, {ff_, b0_, mask_}, {geo_, ord_}] := Block[{
-		ne, proj, pos, fp, mod, dat, res, wgt, dim, typ, coef, all, pmap
+		ne, proj, body, pos, fp, mod, dat, res, sel, frac, wgt, dim, typ, coef, all, pmap
 	},
 	(*unmodelled echo phase errors 10.1002/mrm.23044, 10.1002/mrm.26485, 10.1002/jmri.22111 and 10.1002/mrm.24657*)
 	(*smooth eddy current fields of the gradient system 10.3389/fphy.2023.1124980 and 10.1002/mrm.27557*)
@@ -1115,7 +1176,8 @@ DixonPhaseMap[complex_, {echo_, xm_}, {fat_, sig_}, {ff_, b0_, mask_}, {geo_, or
 	proj = IdentityMatrix[ne] - xm . PseudoInverse[xm];
 
 	(*low fat voxels with enough signal, at least 240*)
-	pos = Position[DixonSignalMask[Abs[complex[[All, All, All, 1]]], mask] UnitStep[0.3 - ff] UnitStep[ff + 0.1], 1];
+	body = DixonSignalMask[Abs[complex[[All, All, All, 1]]], mask];
+	pos = Position[body UnitStep[0.3 - ff] UnitStep[ff + 0.1], 1];
 	If[Length[pos] < 240,
 		Return[{0., <|"Corrected" -> False, "Reason" -> "too few low fat voxels", "Voxels" -> Length[pos]|>}, Block]
 	];
@@ -1129,6 +1191,21 @@ DixonPhaseMap[complex_, {echo_, xm_}, {fat_, sig_}, {ff_, b0_, mask_}, {geo_, or
 	dat = Extract[complex, pos] Exp[-2 Pi I Outer[Times, Extract[b0, pos], echo]] Conjugate[mod];
 	res = Accumulate /@ (Prepend[#, 0.] & /@ Arg[Rest /@ dat Conjugate[Most /@ dat]]);
 	res = res . proj;
+
+	(*keep the voxels that fit the model, misfit phase below 0.1 rad*)
+	sel = Flatten[Position[UnitStep[0.1 - Sqrt[Total[res^2, {2}] / (ne - Length[First@xm])]], 1]];
+	{pos, dat, res} = #[[sel]]& /@ {pos, dat, res};
+
+	(*skip if these voxels are less than 5% of the body*)
+	frac = N[Length[pos] / Total[body, -1]];
+	If[Length[pos] < 240 || frac < 0.05,
+		Return[{0., <|
+			"Corrected" -> False,
+			"Reason" -> "too little lean muscle, " <> ToString[Round[100 frac]] <> "% of the body",
+			"Voxels" -> Length[pos],
+			"BodyFraction" -> frac
+		|>}, Block]
+	];
 
 	(*voxel weights from the mean signal power*)
 	wgt = Mean /@ (Abs[dat]^2);
@@ -1148,6 +1225,7 @@ DixonPhaseMap[complex_, {echo_, xm_}, {fat_, sig_}, {ff_, b0_, mask_}, {geo_, or
 	{ArrayReshape[pmap, Append[dim, ne]], <|
 		"Corrected" -> True,
 		"Voxels" -> Length[pos],
+		"BodyFraction" -> frac,
 		"Weights" -> "mean signal power",
 		"Coordinates" -> typ,
 		"Order" -> ord,
@@ -1195,9 +1273,9 @@ DixonSpatialBasis[pts_, dim_, geo_, ord_] := Block[{cen, g, x, y, z, bas},
 (*DixonFixBond*)
 
 
-DixonFixBond[{signal_, res_}, {complex_, phi_, mask_}, {echo_, sig_, amps_, mout_}, {matC_, con_, scale_, max_},
+DixonFixBond[{signal_, res_}, {complex_, phi_, shift_, mask_}, {echo_, sig_, amps_, mout_}, {matC_, con_, fshift_, scale_, max_},
 	{refFF_, {lo_, hi_}}] := Block[{
-		pd, ff, dbFit, v, nRef, dbRef, matF, fixd, nF, sigF, resF, wgt
+		pd, ff, dbFit, nRef, dbRef, matF, fixd, nF, sigF, resF, wgt
 	},
 	(*double bond mapping 10.1016/j.mri.2011.07.004 and 10.1002/mrm.24196, fat model variation 10.1002/nbm.5217*)
 	(*fat fraction and free double bond of the fit*)
@@ -1205,14 +1283,13 @@ DixonFixBond[{signal_, res_}, {complex_, phi_, mask_}, {echo_, sig_, amps_, mout
 	ff = DixonFatFraction[pd];
 	dbFit = pd[[3]];
 
-	(*reference double bond from the high fat voxels with enough signal, the "Fixed" model value if there are too few*)
-	v = Pick[Flatten[dbFit], Flatten[DixonSignalMask[Abs[pd[[1]] + pd[[2]]], mask] UnitStep[ff - refFF]], 1];
-	nRef = Length[v];
-	dbRef = If[nRef < 100, 2.62, Median[v]];
+	(*reference double bond from the high fat voxels*)
+	{dbRef, nRef} = DixonReferenceBond[pd, ff, mask, refFF];
 
 	(*amplitude refit with the fixed double bond, in the same scaling as the fitted model*)
 	matF = DixonAmpMatrix[{amps[[1]], amps[[2]] + dbRef amps[[3]]}, sig[[1 ;; 2]], echo, con];
-	fixd = RotateDimensionsRight@ToPackedArray@N@Chop@DixonFitFC[complex, phi, mask, matC, matF, PseudoInverse[matF]];
+	fixd = RotateDimensionsRight@ToPackedArray@N@Chop@DixonFitFC[complex, phi, mask, shift, 
+		matC, matF, PseudoInverse[matF], DixonShiftMatrix[matF, con], 2 Pi Join[echo, echo], Boole[fshift]];
 	nF = Length[First@matF];
 	sigF = DixonComplexSignal[scale Clip[fixd[[1 ;; nF]], {-max, max}], con];
 	sigF = Append[sigF, dbRef sigF[[2]]];
@@ -1235,6 +1312,51 @@ DixonFixBond[{signal_, res_}, {complex_, phi_, mask_}, {echo_, sig_, amps_, mout
 			"BlendFractions" -> {lo, hi}
 		|>
 	}
+]
+
+
+DixonReferenceBond[pd_, ff_, mask_, refFF_] := Block[{vals, nRef},
+	(*median double bond of the high fat voxels with enough signal, the "Fixed" model value if there are too few*)
+	vals = Pick[Flatten[pd[[3]]], Flatten[DixonSignalMask[Abs[pd[[1]] + pd[[2]]], mask] UnitStep[ff - refFF]], 1];
+	nRef = Length[vals];
+	{If[nRef < 100, 2.62, Median[vals]], nRef}
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*DixonFatShift*)
+
+
+DixonShiftMatrix[matA_, con_] := Block[{ne, nCol, matF},
+	(*split in the water part, the fat part and the fat part times I*)
+	ne = Length[matA] / 2;
+	nCol = Length[First@matA];
+	matF = N[matA];
+	matF[[All, If[con, {1}, {1, nCol/2 + 1}]]] = 0.;
+	ToPackedArray@N@{matA - matF, matF, Join[-matF[[ne + 1 ;;]], matF[[;; ne]]]}
+]
+
+
+DixonShiftFat = Function[{shiftMat, shiftAng}, Cos[shiftAng] shiftMat[[2]] + Sin[shiftAng] shiftMat[[3]]];
+
+
+DixonSmoothShift[shift_, ff_, mag_, mask_] := Block[{msk, frac, sigM, wgt, wide, ref, smooth},
+	msk = Unitize[mask];
+	If[Total[msk, -1] === 0, Return[0. shift, Block]];
+	smooth[map_, rad_] := GaussianFilter[map, {Take[{0, rad, rad}, -ArrayDepth[mask]]}];
+
+	(*weights, highest for voxels with both water and fat*)
+	frac = Clip[ff, {0., 1.}];
+	wgt = msk (frac (1. - frac))^2;
+
+	(*wide in-plane weighted mean, goes to zero without water or fat in the neighborhood*)
+	sigM = wgt DixonSignalMask[mag, mask];
+	wide = smooth[sigM shift, 4] / (smooth[sigM, 4] + 0.00015);
+
+	(*light in-plane weighted mean without voxels at the fit limit, goes to the wide mean where the weights are low*)
+	ref = Median[Pick[Flatten[mag], Flatten[msk], 1]];
+	wgt = wgt Clip[mag / ref, {0., 2.}]^2 UnitStep[0.45 - Abs[shift]];
+	ToPackedArray@N[msk (smooth[wgt shift, 2] + 0.01 wide) / (smooth[wgt, 2] + 0.01)]
 ]
 
 
@@ -1273,17 +1395,19 @@ DixonSignalMask[mag_, mask_] := Block[{magN, msk, vals},
 (*DixonFit*)
 
 
-(*iDEAL fit for amplitude matrix matA and the selected phases s, output is parameters first*)
-DixonFit[complex_, phi_, mask_, vec_, matA_, s_, {eta_, maxItt_}, par_] := Block[{matC, mat, matAi},
+(*iDEAL fit for amplitude matrix matA and the selected phases s, output is parameters first and the fat shift last*)
+DixonFit[complex_, phi_, mask_, vec_, matA_, s_, {eta_, maxItt_}, {shift_, mode_, lim_, con_}, par_] := Block[{matC, mat, matAi, matS, angS},
 	matC = N@Transpose[{1, I, I, I, I} vec][[All, s]];
 	mat = N@Transpose[Join[{1, -1, -1, -1, -1} vec, vec, 2]][[All, s]];
 	matAi = PseudoInverse@matA;
+	matS = DixonShiftMatrix[matA, con];
+	angS = N@Join[vec[[2]], vec[[2]]];
 
 	RotateDimensionsRight@ToPackedArray@N@Chop@If[par,
-		DistributeDefinitions[DixonFitC, matC, mat, matAi];
-		ParallelMap[DixonFitC[#[[1]], #[[2]], #[[3]], matC, matA, matAi, mat, eta, maxItt, s]&, 
-			Transpose[{complex, phi, mask}]],
-		DixonFitC[complex, phi, mask, matC, matA, matAi, mat, eta, maxItt, s]
+		DistributeDefinitions[DixonFitC, matC, mat, matAi, matS, angS];
+		ParallelMap[DixonFitC[#[[1]], #[[2]], #[[3]], #[[4]], matC, matA, matAi, mat, matS, angS, eta, lim, maxItt, mode, s]&, 
+			Transpose[{complex, phi, mask, shift}]],
+		DixonFitC[complex, phi, mask, shift, matC, matA, matAi, mat, matS, angS, eta, lim, maxItt, mode, s]
 	]
 ]
 
@@ -1305,10 +1429,10 @@ InOutPhase = Compile[{{sig, _Complex, 1}, {matA, _Complex, 2}},
 
 
 DixonFitC = Compile[{
-		{ydat, _Complex, 1}, {phi, _Real, 1}, {mask, _Real, 0},
-		{matC, _Complex, 2}, {matA, _Real, 2}, {matAi, _Real, 2}, {mat, _Real, 2},
-		{eta, _Real, 0}, {maxItt, _Integer, 0}, {sel, _Integer, 1}
-	}, Block[{i, continue, phiEst, dPhi, sig, rho, sol, res, solR, mB, w, rms, l},
+		{ydat, _Complex, 1}, {phi, _Real, 1}, {mask, _Real, 0}, {shift, _Real, 0},
+		{matC, _Complex, 2}, {matA, _Real, 2}, {matAi, _Real, 2}, {mat, _Real, 2}, {matS, _Real, 3}, {angS, _Real, 1},
+		{eta, _Real, 0}, {lim, _Real, 0}, {maxItt, _Integer, 0}, {mode, _Integer, 0}, {sel, _Integer, 1}
+	}, Block[{i, continue, phiEst, dPhi, sig, rho, sol, res, solR, mB, w, rms, l, sftEst, dSol, matF, matV, solF, nSel},
 
 	(*initialize variables such that compile does not complain, all real valued*)
 	l = Length[ydat];
@@ -1318,6 +1442,10 @@ DixonFitC = Compile[{
 	res = Re[0. Join[ydat, ydat]];
 	w = {1, 1, 100, 100, 100}[[sel]];
 	rms = 0.;
+	sftEst = shift;
+	matF = matA;
+	matV = matA;
+	nSel = Length[sel];
 	i = 0;
 	continue = True;
 
@@ -1329,26 +1457,43 @@ DixonFitC = Compile[{
 			sig = Chop[Re[Join[Re@sig, Im@sig]]];
 
 			(*perform A.2 form 10.1002/jmri.21090, the water fat fraction, force Re valued results*)
+			(*with a fat frequency shift the fat columns are rotated per voxel, mode 1 is a fixed and 2 a fitted shift*)
+			If[mode > 0,
+				matF = DixonShiftFat[matS, angS sftEst];
+				matV = matS[[1]] + matF;
+				rho = CholeskySolve[Re[sig], matV, 1. + 0. Re[sig]];
+				,
+				rho = Re[matAi . sig];
+			];
+
 			(*A.rho is needed for Matrix B eq A.4 and eq A.5, calculat the fitted demodulated signal*)
-			rho = Re[matAi . sig];
-			sol = Re[matA . rho];
+			sol = Re[matV . rho];
 			res = Re[sig - sol];
 
 			(*Define the matrix B including bipolar 10.1002/mrm.24657 and initial phase 10.1016/J.MRI.2010.08.011*)
 			(*Obtain the error terms eq A.5 by a least squares solve of B, again force results to be Re*)
 			solR = Join[sol[[l + 1 ;; -1]], sol[[1 ;; l]]];
-			mB = Re@Join[mat Transpose[{sol, solR, solR, solR, solR}[[sel]]], matA, 2];
-			dPhi = CholeskySolve[res, mB, 1. + 0. res][[;; Length[sel]]];
+			mB = Re@Join[mat Transpose[{sol, solR, solR, solR, solR}[[sel]]], matV, 2];
+			(*error term of the shift, only the fat signal*)
+			If[mode > 1,
+				solF = matF . rho;
+				mB = Join[mB, Transpose[{angS Join[-solF[[l + 1 ;; -1]], solF[[1 ;; l]]]}], 2];
+			];
+			dSol = CholeskySolve[res, mB, 1. + 0. res];
+			dPhi = dSol[[;; nSel]];
 
 			(*check for continue, only then update the field map so the output rho and res belong to phiEst*)
 			continue = ! ((Total[w Abs[dPhi]] < eta) || i >= maxItt);
-			If[continue, phiEst += dPhi];
+			If[continue,
+				phiEst += dPhi;
+				If[mode > 1, sftEst = Min[Max[sftEst + dSol[[-1]], -lim], lim]];
+			];
 		];
 		rms = Sqrt[Mean[Abs[res[[1 ;; l]] + res[[l + 1 ;; -1]] I]^2]];
 	];
 
 	(*output*)
-	Re[Join[rho, {rms, i}, phiEst]]
+	Re[Join[rho, {rms, i}, phiEst, {sftEst}]]
 
 ], RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}, 
 	CompilationOptions -> {"InlineExternalDefinitions" -> True}]
@@ -1359,9 +1504,9 @@ DixonFitC = Compile[{
 
 
 DixonFitFC = Compile[{
-		{ydat, _Complex, 1}, {phi, _Real, 1}, {mask, _Real, 0},
-		{matC, _Complex, 2}, {matA, _Real, 2}, {matAi, _Real, 2}
-	}, Block[{sig, rho, res, rms, l},
+		{ydat, _Complex, 1}, {phi, _Real, 1}, {mask, _Real, 0}, {shift, _Real, 0},
+		{matC, _Complex, 2}, {matA, _Real, 2}, {matAi, _Real, 2}, {matS, _Real, 3}, {angS, _Real, 1}, {mode, _Integer, 0}
+	}, Block[{sig, rho, res, rms, l, matV},
 
 		(*initialize variables such that compile does not complain*)
 		l = Length[ydat];
@@ -1373,17 +1518,25 @@ DixonFitFC = Compile[{
 			(*demodulate signal and find water fat fraction*)
 			sig = Exp[-matC . phi] ydat;
 			sig = Re[Join[Re@sig, Im@sig]];
-			rho = Re[matAi . sig];
+			matV = matA;
+			(*with a fat frequency shift the fat columns are rotated per voxel*)
+			If[mode > 0,
+				matV = matS[[1]] + DixonShiftFat[matS, angS shift];
+				rho = CholeskySolve[Re[sig], matV, 1. + 0. Re[sig]];
+				,
+				rho = Re[matAi . sig];
+			];
 
 			(*calculate the residuals*)
-			res = Re[sig - (matA . rho)];
+			res = Re[sig - (matV . rho)];
 			rms = Sqrt[Mean[Abs[res[[1 ;; l]] + res[[l + 1 ;; -1]] I]^2]];
 		];
 
 		(*output*)
 		Join[rho, {rms}]
 	]
-, RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}]
+, RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}, 
+	CompilationOptions -> {"InlineExternalDefinitions" -> True}]
 
 
 (* ::Subsection::Closed:: *)

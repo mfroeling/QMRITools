@@ -222,6 +222,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `DixonUnwrapSplit` | true | Dixon-B | `UnwrapSplit` (two legs, `FindMiddle`); `false` → 3D `Unwrap` for one limb |
 | `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §5b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |
 | `DixonFixBonds` | False | Dixon, Dixon-A, > 6 echoes | `True` = `[0.85, [0.2, 0.4]]` or `[refFF, [low, high]]`. Outputs `dbond` (free), `dbondw` (used) |
+| `DixonFatShift` | False | Dixon, Dixon-A, ≥ 6 echoes | fat frequency shift in the IDEAL fit (DixonTools.md §5c), else logged and skipped. Output `fatsh` (ppm, signed) |
 | `EPGFatModel` | `"EPG"` | EPGT2 | `"Jcoupling"` = J-coupled fat ([EPGT2.md](EPGT2.md) §4); needs pulses in `Settings` and `Shift` true, else log, check `error` and skip. Passed on with the json field strength |
 | `EPGCalibrate` | True | EPGT2 | False → fat T2 = `EPGFatT2`, B1 per voxel, json `"None, fixed fat T2"` |
 | `EPGFatT2` | Automatic | EPGT2 | ms, only with `EPGCalibrate` false. Not a number → `fatLipT2` of the fat model (160 or 210) |
@@ -367,7 +368,7 @@ name it as the suffix, append to `outTypes`.
 | Type | Method | Check file | Outputs |
 | --- | --- | --- | --- |
 | megre/tse | branch 1: `Dixon-S`, `-P`, `-A` (recon files present; Dixon-A without `Types` takes the maps in `dixonMapRoles` that exist) | `outFile` | found `Types`, `r2star` (if t2star), `watfr`/`fatfr`. Scanner map units as Siemens: `fatfr`, `gof` /1000, `t2star` /10000 (s). No Philips scanner FF/T2\* maps seen yet: check units when they come |
-| | branch 2: `Dixon`, `-B`, `-A` (real/imag or mag/ph present). Branch-1 maps are kept (`recOut`) and exported as `<type>scan` (json `DixonSource: ScannerRecon`) | same | `real imag mag ph b0i t2stari b0 t2star r2star inph outph wat fat watfr fatfr itt res snr sig`; Dixon/Dixon-A also `phbp phi phbpt phii phbpi t2prime r2prime` (no `phbpt` at 4 echoes, no `phbp`/`phbpt` at ≤ 3, logged); `dbond` if > 6 echoes; `dbondw` with `DixonFixBonds`; `phcal` with `DixonPhaseCorrection` |
+| | branch 2: `Dixon`, `-B`, `-A` (real/imag or mag/ph present). Branch-1 maps are kept (`recOut`) and exported as `<type>scan` (json `DixonSource: ScannerRecon`) | same | `real imag mag ph b0i t2stari b0 t2star r2star inph outph wat fat watfr fatfr itt res snr sig`; Dixon/Dixon-A also `phbp phi phbpt phii phbpi t2prime r2prime` (no `phbpt` at 4 echoes, no `phbp`/`phbpt` at ≤ 3, logged); `dbond` if > 6 echoes; `dbondw` with `DixonFixBonds`; `phcal` with `DixonPhaseCorrection`; `fatsh` with `DixonFatShift` |
 | dwi | prep (always) | `outFile_prep` | `raw den reg filt sig snr0 snr` |
 | | `DTI` (reruns when prep ran) | `outFile` | `data tens res out s0 l1 l2 l3 md fa rd`, IVIM `mean adci fri s0i`, `field`, `fasc fascm norm` |
 | mese | `EPGT2` / `Exp` | `outFile` | `data t2w t2f b1 wat fat fatfr res` / `data t2 s0` |
