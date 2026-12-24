@@ -166,7 +166,8 @@ the key and every Target/Segmentation list must start with a dataset key.
 2. `[{root, parts}, datType, con_String]`: per-stack input `.nii` names for contrast `con` (one per Label; `Volumes`
    only the first).
 3. `[{outRoot, (inRoot,) parts}, {datType, all}, targetList]`: resolves e.g. `["DIX_OS","megre","dix","wat"]`. If
-   `First[target]` (stripped) is a known `Key` it is the key, else this dataset's key and the whole list is type+suf. Without
+   `First[target]` (stripped) is a known `Key` it is the key, else this dataset's key and the whole list is type+suf.
+   A repeated key is dropped, also when only one of the two is stripped (`DTIOS`, `DTI_OS`). Without
    `inRoot` one merged name; with `inRoot` the per-stack derived names of the target dataset (`tarStack` in Merge).
    Non-keyed targets pick the dataset by `InFolder` **and** `Type`, falling back to `InFolder === First[suf]` (Q2).
 
@@ -203,7 +204,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | --- | --- | --- | --- |
 | `Method` | – | Convert, Process | Dixon: `Dixon`, `Dixon-B`, `Dixon-P`, `Dixon-S`, `Dixon-A`; dwi `DTI`; mese `EPGT2`, `Exp` |
 | `Types` | `{wat,fat,inph,outph}` | Convert P/S, Process branch 1 | vector = volume order in a 4D nii (P); matrix `[[suffix, tag]..]` = separate files (P: last `_` token of the name; S: `SeriesDescription == label_tag`) |
-| `EchoTime` | – | Convert | Dixon-B `[TE1, dTE]` ms. mese: echo spacing ms, switches to single-4D mode, only for non-consistent dcm2niix (else ignored + logged) |
+| `EchoTime` | – | Convert | Dixon-B `[TE1, dTE]` ms. Dixon-A: same format, only used when the json files repeat an echo time (some Philips 5.6 and 5.9 scans store 30 ms for every echo after the first): first echo from the data, spacing from here; missing → role skipped + logged. mese: echo spacing ms, switches to single-4D mode, only for non-consistent dcm2niix (else ignored + logged) |
 | `MaskComponents` | 2 | all `Mask` calls of Process | 2 = two legs |
 | `Masking` | 5 | dwi, mese | `Mask` threshold |
 | `FlipPermute` | `{{1,1,1},{x,y,z}}` | DTI prep | `FlipGradientOrientation` |
@@ -235,7 +236,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | --- | --- | --- |
 | `Target` | – | target list (§5); its space is the common space |
 | `Moving` | – | suffix of *this* dataset registered to the target |
-| `Process` | – | suffixes carried to merged space; multi-dim (`tens data filt fasc reg`) handled specially |
+| `Process` | – | suffixes carried to merged space; multi-dim (`tens data filt fasc reg`) handled specially. A suffix without a file for every stack is left out, logged and listed as `NotMerged` in the check file; nothing left → skipped |
 | `Overlap` | 0 | int or `[overTarget, overNative]`; `0` → no motion correction, no padding. Only without scanner positions |
 | `Padding` | 0 | pad the overlap |
 | `Motion` | True | `JoinSets[MotionCorrectSets->]`, and whether to register when the target is the same dataset |
@@ -327,9 +328,12 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
 | dwi | Class `Volumes` | labels joined (`ConcatenateDiffusionData`), named after the first | Suffix |
 | | other | Siemens → `SeriesDescription`, else `ProtocolName` | Suffix + `.bval/.bvec`, json `Offset` |
 | mese | `Process.EchoTime` **and** non-consistent dcm2niix | single 4D nii (`ImportNiiT2` unless json has EchoTime+EchoTrainLength or Siemens); TE = `EchoTime·(1..n)` | Suffix |
-| | otherwise | single-echo files sorted by `EchoNumber`, cut to `AcquisitionNumber`/`EchoTrainLength`. Consistent dcm2niix: plain `Transpose` + sanity check; older and `SoftwareVersions >= 12`: R12 reorder | Suffix |
+| | otherwise | single-echo files sorted by `EchoNumber`, for consistent dcm2niix without the files that have no `EchoTime` (logged, except the scanner map with ImageType `T2_MAP`, the last one, which is exported in ms as `<Suffix>_t2map` with the nii slope and offset applied), cut to `AcquisitionNumber`/`EchoTrainLength`. Consistent dcm2niix: plain `Transpose` + sanity check; older and `SoftwareVersions >= 12`: R12 reorder | Suffix |
 | anat / other | – | "Unknown datatype for conversion" | – |
 
+- **Dixon-A echoes** are grouped and sorted by `EchoTime`, then `EchoNumber`: only a repeat of both is a repeated series.
+  Echoes with the same stored echo time need a dcm2niix that splits them by the DICOM echo number, older builds stack
+  them in one 4D file.
 - **Dixon-A advice**: other Dixon methods log "Dixon-A is advised" on consistent dcm2niix data; they are legacy.
 - **Dixon-A protocol match**: exact (WIP stripped) **or** with a Philips separate-series prefix `s.<image>` plus space removed
   (`s.water TSE Dixon`, `s.water+fat TSE Dixon` match label `TSE Dixon`); roles still come from ImageType. Only
@@ -371,7 +375,7 @@ name it as the suffix, append to `outTypes`.
 | | branch 2: `Dixon`, `-B`, `-A` (real/imag or mag/ph present). Branch-1 maps are kept (`recOut`) and exported as `<type>scan` (json `DixonSource: ScannerRecon`) | same | `real imag mag ph b0i t2stari b0 t2star r2star inph outph wat fat watfr fatfr itt res snr sig`; Dixon/Dixon-A also `phbp phi phbpt phii phbpi t2prime r2prime` (no `phbpt` at 4 echoes, no `phbp`/`phbpt` at ≤ 3, logged); `dbond` if > 6 echoes; `dbondw` with `DixonFixBonds`; `phcal` with `DixonPhaseCorrection`; `fatsh` with `DixonFatShift` |
 | dwi | prep (always) | `outFile_prep` | `raw den reg filt sig snr0 snr` |
 | | `DTI` (reruns when prep ran) | `outFile` | `data tens res out s0 l1 l2 l3 md fa rd`, IVIM `mean adci fri s0i`, `field`, `fasc fascm norm` |
-| mese | `EPGT2` / `Exp` | `outFile` | `data t2w t2f b1 wat fat fatfr res` / `data t2 s0` |
+| mese | `EPGT2` / `Exp` | `outFile` | `data t2w t2f b1 wat fat fatfr res` / `data t2 s0`; `t2scan` (json `T2Source: ScannerRecon`, ms, not masked) when Convert wrote the scanner map `t2map` |
 
 - **Dixon branches are gated `If`s, not a `Switch`** (intentional, CodeStyle.md §4): Dixon-A runs both, branch 2
   overwrites branch 1 when raw data exists, each has its own "files not found" guard. Export and check file run once
@@ -409,7 +413,7 @@ the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) int
 
 ### 7.4 MuscleBidsMerge → `MuscleBidsMergeI`
 
-1. Names: `outFile`, `tarFile` (merged target), `tarStack`, `movStack`, `processStacks`. Missing file → log +
+1. Names: `outFile`, `tarFile` (merged target), `tarStack`, `movStack`, `processStacks`. Missing target or moving file → log +
    `Return[]`; "done" `CheckFile` → skip.
 2. `Overlap` → `{overT, overM}`; `MatchQ[overT, 0|{0..}]` → `pad=0`, `motion=False`. Registration by `InFolder`: `dix`
    rigid, `quant` rigid+affine, else (dwi) +bspline.
@@ -422,7 +426,7 @@ the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) int
    the target rescaled to native voxel size. With sameData the first stack (last with `Reverse`) is not registered.
    `SplitRegistration` picks which stacks use the non-split functions (§6). The unregistered stack stays the `JoinSets`
    motion reference.
-6. `JoinSets` per type (`overM` for native). `nonQuant` (`inph outph wat fat s0 mean`) are `Ramp`ed and normalised.
+6. `JoinSets` per type (`overM` for native). `nonQuant` (`inph outph wat fat`, their `<type>scan` versions, `s0 mean`) are `Ramp`ed and normalised.
 7. Export `outFile_<type>.nii` + json, check file.
 
 **Scanner position.** `BidsStackOrder[movStack]` (and `[tarStack]` for an unmerged other-dataset target) reads stack

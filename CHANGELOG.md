@@ -16,6 +16,13 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.8** (in development): Muscle-BIDS keeps the T2 map that some Philips scanners store with the T2 echoes, as `t2scan`
+  in ms next to the fit. Merge leaves out the maps in `Merging.Process` that do not exist, logs them and merges the
+  rest, before it skipped the whole dataset. `Dixon-A` handles scans that store the same echo time for all echoes after
+  the first, with the echo spacing from `EchoTime`. Merged scanner Dixon images (`watscan`, `fatscan`, `inphscan`,
+  `outphscan`) are normalised between stacks. Fixed: T2 data with a scanner T2 map in the same series was converted
+  wrongly; a segmentation target that starts with a dataset key with an underscore gave a file name that tractography
+  and analysis did not find.
 - **5.7** (December 2026): a better EPG T2 fit and an optional fat frequency shift in the Dixon fit. The EPG fit
   simulates the slice profiles of the pulses for each B1. The fat signal is one peak with 15% water, or with the new
   `EPGFatModel` option `"Jcoupling"` a J-coupled fat spectrum with 10% water, which gives a better water T2 in muscle

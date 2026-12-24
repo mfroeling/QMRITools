@@ -839,7 +839,7 @@ BuildBidsNameFromConfig[{folOut_, folIn_, parts_}, {datType_, all_}, tar_?ListQ]
 		target, isKey, key, type, suf, keyOut, tarType
 	},
 	(*Filename for remote target specified as list*)
-	target = DeleteDuplicates[tar];
+	target = DeleteDuplicatesBy[tar, StringStrip];
 
 	(*see if target description has key and split target*)
 	(*the dataset keys are stored stripped*)
@@ -1738,7 +1738,7 @@ BidsCheckFiles[{der_, mer_, ana_}, {fol_, parts_, datDis_}, anDis_, imOut_] := B
 			(*raw input files of the dataset as sets*)
 			files = BidsJsonFiles[FileNameJoin[{fol, dat["InFolder"]}], BidsStackNames[Lookup[dat, "Label", {}], Lookup[dat, "Class", ""]]];
 			sets = If[files === {}, {}, PartitionBidsName[FileBaseName /@ files]];
-			sets = DeleteDuplicates@If[MemberQ[{"megre", "tse"}, typ],
+			sets = DeleteDuplicates@If[MemberQ[{"megre", "tse", "mese"}, typ],
 				Append[#, "suf" -> {First[#["suf"]]}]& /@ sets,
 				sets
 			];
@@ -3636,15 +3636,26 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 				info = json[[pos]];
 				{data, vox, aff} = BidsImportNii[ConvertExtension[files[[pos]], ".nii"]]
 				,
-				(*source echoes sorted by echo time, the last series if an echo time is repeated*)
-				echo = GroupBy[pos, Lookup[json[[#]], "EchoTime", #]&, Last];
+				(*source echoes sorted by echo time and number, the last series if an echo is repeated*)
+				echo = GroupBy[pos, {Lookup[json[[#]], "EchoTime", #], Lookup[json[[#]], "EchoNumber", 0]}&, Last];
 				If[Length[echo] < Length[pos],
-					(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Repeated echo times, using the last series, not used:",
+					(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Repeated echoes, using the last series, not used:",
 						FileBaseName /@ files[[Complement[pos, Values[echo]]]], "!!!!!!!!!!!!!!!!!!!"}, 4]
 				];
 				pos = Values@KeySort@echo;
 				(*-----*)AddToLog[{"Importing", Length[pos], "datasets with properties: ", {nameIn, Replace[role, "" -> "mag"]}}, 4];
 				info = Join[MergeJSON[json[[pos]]], <|"FourthDimension"->"EchoTime", "DataClass"->class|>];
+
+				(*the scanner stored one echo time for different echoes, use the echo spacing of the config after the first echo*)
+				If[!DuplicateFreeQ[Lookup[json[[pos]], "EchoTime", 0]],
+					echo = datType["Process", "EchoTime"];
+					If[!MatchQ[echo, {_?NumberQ, _?NumberQ}],
+						(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - EQUAL ECHO TIMES IN THE DATA, set EchoTime to [first echo, echo spacing] in ms in Process !!!!!!!!!!!!!!!!!!!"}, 4];
+						Continue[]
+					];
+					info["EchoTime"] = json[[First[pos], "EchoTime"]] + Range[0, Length[pos] - 1] echo[[2]] / 1000.;
+					(*-----*)AddToLog[{"Equal echo times in the data, using the echo spacing of the config, echo times [ms]:", 1000. info["EchoTime"]}, 4]
+				];
 				{data, vox, aff} = BidsImportNii[ConvertExtension[files[[pos]], ".nii"]];
 
 				(*scale to magnitude, radians, real and imaginary*)
@@ -3862,14 +3873,15 @@ BidsConvertDwi[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, e
 
 
 BidsConvertMese[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_, extra_, del_] := Block[{
-		type, infoExtra, pos, posIn, info, data, vox, outFile, echo, nEch, fit, class, len, noFiles, consistent, aff, affs
+		type, infoExtra, pos, posIn, posMap, posNot, info, data, vox, outFile, echo, nEch, fit, class, len, noFiles, consistent, aff, affs
 	},
 
 	{type, class} = datType /@ {"Type", "Class"};
 	infoExtra = extra;
 
-	(*no scanner geometry unless the path sets it*)
+	(*no scanner geometry and scanner T2 map unless the path sets it*)
 	aff = None;
+	posMap = {};
 
 	(*skip when no json has exactly this protocol name*)
 	If[GetJSONPosition[json, {{"ProtocolName", nameIn}}] === {},
@@ -3924,6 +3936,16 @@ echo time is in the json. and then spit out warnings and skip when things are go
 		(*get the position of the files needed*)
 		pos = posIn = GetJSONPosition[json, {{"ProtocolName", nameIn}}, "EchoNumber"];
 		debugBids["Converting MESE data ", nameIn, ", json position: ", pos];
+
+		(*split the echoes from the scanner maps, they have no echo time*)
+		If[consistent,
+			pos = Select[pos, KeyExistsQ[json[[#]], "EchoTime"]&];
+			posMap = Select[Complement[posIn, pos], MemberQ[Lookup[json[[#]], "ImageType", {}], "T2_MAP"]&];
+			posNot = Complement[posIn, pos, posMap];
+			If[posNot =!= {},
+				(*-----*)AddToLog[{"Not used, no echo time:", FileBaseName /@ files[[posNot]]}, 4]
+			]
+		];
 		info = MergeJSON[json[[pos]]];
 
 		(*select only echos*)
@@ -3941,7 +3963,7 @@ echo time is in the json. and then spit out warnings and skip when things are go
 		noFiles = consistent && !And[
 			Length[pos] === Lookup[info, "EchoTrainLength", Length[pos]],
 			Length[DeleteDuplicates[Dimensions /@ data]] === 1,
-			OrderedQ[Flatten[{Lookup[info, "EchoTime", {}]}], Less]
+			OrderedQ[Lookup[json[[pos]], "EchoTime", 0], Less]
 		];
 
 		If[noFiles,
@@ -3974,6 +3996,15 @@ echo time is in the json. and then spit out warnings and skip when things are go
 		"suf"->{datType["Suffix"]}|>];
 	(*-----*)AddToLog[{"Exporting to file:", outFile}, 5];
 	BidsExportNii[outFile, data, vox, aff, MergeJSON[{info, infoExtra, BidsGeometry[aff, data]}]];
+
+	(*export the scanner T2 map in ms next to the echoes*)
+	If[posMap =!= {},
+		pos = CheckPos[posMap];
+		{data, vox, aff} = ImportNii[ConvertExtension[files[[pos]], ".nii"], NiiMethod -> "geometry", NiiScaling -> True];
+		aff = BidsAffine[{aff}];
+		(*-----*)AddToLog[{"Exporting the scanner T2 map to file:", outFile <> "_t2map"}, 5];
+		BidsExportNii[outFile <> "_t2map", Clip[data, {0., Infinity}], vox, aff, MergeJSON[{json[[pos]], extra, BidsGeometry[aff, data]}]]
+	];
 
 	(*Delete used files*)
 	DelFiles[files[[posIn]], del];
@@ -4250,7 +4281,7 @@ MuscleBidsProcessI[{folIn_, folOut_}, datType_, verCheck_] := Block[{
 		Return[];	
 	];
 
-	sets = If[type==="megre"||type==="tse",
+	sets = If[MemberQ[{"megre", "tse", "mese"}, type],
 		DeleteDuplicates[(ta = #;AssociateTo[ta, "suf"->{First[ta["suf"]]}])&/@PartitionBidsName[FileBaseName/@files]],
 		DeleteDuplicates[PartitionBidsName[FileBaseName/@files]]];
 	(*-----*)AddToLog[{"Found", ToString[Length[sets]], datType["Class"], "that will be processed:"}, 2];
@@ -4942,7 +4973,7 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
 		con, diffFile, nfile, jsonFile, outFile, json, echos, fatfr, wat, fat, res, outTypes, data, mask, sig, snr, s0,
 		t2vox, t2w, t2f, b1, angle, ex, ref, thk, field, settingPro, shift, t2, pulse, cal, denOpts, epgOpts, calib,
-		epgOut, t2Aff, fatMod, fatT2
+		epgOut, t2Aff, fatMod, fatT2, mapFile
 	},
 
 	(*get the context for exporting*)
@@ -5085,6 +5116,14 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 							BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], t2vox, t2Aff, MergeJSON[{json, procInfo, settingPro}]]
 						, {outName, outTypes}];
 
+						(*export the scanner T2 map next to the fit*)
+						mapFile = diffFile <> "_t2map";
+						If[NiiFileExistQ[ConvertExtension[mapFile, ".nii"]],
+							{data, t2vox, t2Aff} = BidsImportNii[ConvertExtension[mapFile, ".nii"]];
+							BidsExportNii[outFile <> "_t2scan", data, t2vox, t2Aff, MergeJSON[{SourceJSON[mapFile], procInfo, <|"T2Source" -> "ScannerRecon"|>}]];
+							outTypes = Append[outTypes, "t2scan"]
+						];
+
 						(*export the check file*)
 						MakeCheckFile[outFile, Sort@Join[
 							{"Check"->"done", "EchoTimes" -> echos, "Outputs" -> outTypes, "SetProperties"->set},
@@ -5147,7 +5186,7 @@ MuscleBidsMerge[datFol_?StringQ, merFol_?StringQ, datDis_?AssociationQ, opts:Opt
 MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		nonQuant, multDim, native, fol, parts, merge, fileCheck, 
 		outFile, tarFile, tarStack, movStack, nStack, files, sameData, inputs,
-		process, processMD, processAll, nSet, processStacks,
+		process, processMD, processAll, processNot, nSet, processStacks,
 		overT, overM, pad, motion, reverse, split, metReg, settings, sup,
 		target, cover, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
 		posAll, posNat, posScale, voxTarR, voxF, json,
@@ -5161,7 +5200,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	debugBids[datType];
 
 	(*muscle bids that are non quantitative of multi dimensional and or have to stay native*)
-	nonQuant = {"inph", "outph", "wat", "fat", "s0", "mean"};
+	nonQuant = {"inph", "outph", "wat", "fat", "inphscan", "outphscan", "watscan", "fatscan", "s0", "mean"};
 	multDim = {"tens", "data", "filt", "fasc", "data", "reg"};
 	native = {"tens", "fasc"};
 
@@ -5196,22 +5235,25 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		(*-----*)AddToLog[{"Skipping merging since the moving files could not be found"}, 3];
 		Return[]];
 
+	(*leave out the contrasts that do not exist for all stacks*)
+	processAll = Select[merge["Process"], AllTrue[BuildBidsNameFromConfig[{fol, parts}, datType, #], NiiFileExistQ]&];
+	processNot = Complement[merge["Process"], processAll];
+	If[processNot =!= {},
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! Not merged, files missing:", StringRiffle[processNot, ", "], "!!!!!!!!!!!!!!!!!!!"}, 3]
+	];
+	If[processAll === {},
+		(*-----*)AddToLog[{"Skipping merging since none of the process files could be found"}, 3];
+		Return[]
+	];
+
 	(*process stack*)
-	process = Select[merge["Process"], !MemberQ[multDim, #] &];
-	processMD = Select[merge["Process"], MemberQ[multDim, #] &];
+	process = Select[processAll, !MemberQ[multDim, #] &];
+	processMD = Select[processAll, MemberQ[multDim, #] &];
 	length = Length @ process;
 	processAll = Join[process, processMD];
 	nSet = Length[processAll];
 	processStacks = BuildBidsNameFromConfig[{fol, parts}, datType, #]& /@ processAll;
-	fileCheck = (files = #; AllTrue[NiiFileExistQ /@ files, # &])& /@ processStacks;
 	debugBids["process stack: ", Column[Column/@processStacks]];
-	debugBids[fileCheck];
-
-	(*check if number of stacks are consistent*)
-	If[!AllTrue[fileCheck, #&],
-		(*-----*)AddToLog[{"Not all process files exist:", StringRiffle[ToString/@fileCheck, ", "]}, 3];
-		Return[]
-	];
 
 	(*start the merging, if check file has label done and version is recent skip*)
 	(*-----*)AddToLog[{"Start joining ", nStack, "stacs for", nSet, "dataypes"}, 3];
@@ -5626,7 +5668,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	, {setNr, nSet}];
 
 	(*make the check file*)
-	MakeCheckFile[outFile, Sort@Join[{"Check"->"done", "Inputs"->BidsCheckInputs[inputs]}, Normal@datType]];
+	MakeCheckFile[outFile, Sort@Join[{"Check"->"done", "Inputs"->BidsCheckInputs[inputs], "NotMerged"->processNot}, Normal@datType]];
 
 	(*compress the nii files if compression during ExportNii -> False*)
 	If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
