@@ -5188,12 +5188,12 @@ MuscleBidsMerge[datFol_?StringQ, merFol_?StringQ, datDis_?AssociationQ, opts:Opt
 
 
 MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
-		nonQuant, multDim, native, fol, parts, merge, fileCheck, 
+		nonQuant, multDim, native, binary, fol, parts, merge, fileCheck, 
 		outFile, tarFile, tarStack, movStack, nStack, files, sameData, inputs,
 		process, processMD, processAll, processNot, nSet, processStacks,
 		overT, overM, pad, motion, reverse, split, metReg, settings, sup,
 		target, cover, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
-		posAll, posNat, posScale, voxTarR, voxF, json,
+		posAll, posNat, posBin, posLin, posScale, overDrop, voxTarR, voxF, json,
 		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
 		geoT, geoM, geo, cfg, same, noPos, odd, voxC, affTar, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz, nWhole, whole, top
 	},
@@ -5207,6 +5207,8 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	nonQuant = {"inph", "outph", "wat", "fat", "inphscan", "outphscan", "watscan", "fatscan", "s0", "mean"};
 	multDim = {"tens", "data", "filt", "fasc", "data", "reg"};
 	native = {"tens", "fasc"};
+	(*native types that have to stay 0 or 1*)
+	binary = {"fasc"};
 
 	(*get the outFile names*)
 	{fol, parts} = PartitionBidsFolderName[folIn];
@@ -5491,6 +5493,10 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	posAll = Range[Length[names]];
 	posNat = Flatten[Position[names, _?(MemberQ[native, #] &), {1}]];
 	posScale = Complement[posAll, posNat];
+	posBin = Flatten[Position[names, _?(MemberQ[binary, #] &), {1}]];
+	posLin = Complement[posNat, posBin];
+	(*overlap of binary types, half of the overlapping slices is dropped from each stack*)
+	overDrop[over_] := {0, Ceiling[#/2], Floor[#/2]}& /@ If[IntegerQ[over], ConstantArray[over, nStack - 1], over];
 	voxTarR = First@voxMov;
 	voxF = If[MemberQ[native, names[[#]]], voxTarR, voxTar]&;
 
@@ -5528,7 +5534,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	];
 
 	debugBids["moving before registr: ", Column[Dimensions /@ # & /@ moving]];
-	debugBids["positions: ", {posScale, posNat}];
+	debugBids["positions: ", {posScale, posLin, posBin}];
 
 	(*import the json information*)
 	json = (files=#; MergeJSON[ImportJSON[ConvertExtension[#, ".json"]]&/@files]) &/@ processStacks;
@@ -5601,10 +5607,14 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 					If[#[[1]]==={}, {},
 						Transpose@ToPackedArray@N@Chop@Last@func[
 							#[[2]], {reg, voxMov[[i]]}, {movp[[All, #[[1]]]], voxMov[[i]]},
-							PrintTempDirectory -> False, DeleteTempDirectory -> True, Sequence @@ regMov
+							PrintTempDirectory -> False, DeleteTempDirectory -> True, TransformMethod -> #[[3]], Sequence @@ regMov
 						]
-					])& /@ {{posScale, {target[[i]], mskt, voxTar}}, {posNat, {targetR, msktR, voxTarR}}}
-				, 1][[Ordering[Join[posScale, posNat]]]];
+					])& /@ {
+						{posScale, {target[[i]], mskt, voxTar}, "Data"},
+						{posLin, {targetR, msktR, voxTarR}, "Data"},
+						{posBin, {targetR, msktR, voxTarR}, "Segmentation"}
+					}
+				, 1][[Ordering[Join[posScale, posLin, posBin]]]];
 				debugBids["Dimensions after registration: ", Dimensions@movp, Dimensions/@movp];
 				movp
 			]
@@ -5628,7 +5638,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		Table[
 			{pc, nz} = If[MemberQ[posNat, p], {pcN, nzN}, {pcT, nzT}];
 			BidsJoinPieces[If[MemberQ[nonQuant, names[[p]]], Ramp[moving[[p]]], moving[[p]]], pc["Ranges"], nz,
-				JoinSets[#1, #2, voxF[p],
+				JoinSets[#1, If[MemberQ[posBin, p], overDrop[#2], #2], voxF[p],
 					MonitorCalc->False, MotionCorrectSets->False,
 					PadOverlap->0, ReverseSets->True,
 					NormalizeSets->MemberQ[nonQuant, names[[p]]],
@@ -5642,7 +5652,11 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		debugBids["joining: ", posAll];
 		JoinSets[
 			If[MemberQ[nonQuant, names[[#]]], Ramp[moving[[#]]], moving[[#]]], 
-			If[MemberQ[posNat, #], overM, overT], voxF[#], 
+			Which[
+				MemberQ[posBin, #], overDrop[overM],
+				MemberQ[posNat, #], overM,
+				True, overT
+			], voxF[#], 
 			MonitorCalc->False, MotionCorrectSets->False, 
 			PadOverlap->pad, ReverseSets->reverse, 
 			NormalizeSets->MemberQ[nonQuant, names[[#]]], 

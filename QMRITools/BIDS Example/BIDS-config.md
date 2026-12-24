@@ -838,7 +838,7 @@ Rarely needed settings for this part: see [Process options](#process-options) in
 }
 ```
 
-If the `Target` comes from another dataset, all maps are moved to the space of that target. The diffusion tensor (`tens`, and `fasc`) is the exception: it is aligned too, but keeps its own voxel size, so that its directions stay correct. A list `[overTarget, overNative]` for `Overlap` gives the overlap in slices for the target resolution and for these maps.
+If the `Target` comes from another dataset, all maps are moved to the space of that target. The diffusion tensor (`tens`, and `fasc`) is the exception: it is aligned too, but keeps its own voxel size, so that its directions stay correct. The `fasc` map also stays 0 or 1, and is not blended where chunks overlap: each slice comes from one chunk, so fasciculations are not counted twice. A list `[overTarget, overNative]` for `Overlap` gives the overlap in slices for the target resolution and for these maps.
 
 A map in the `Process` list that does not exist for all stacks is left out and the other maps are merged. The log then says `Not merged, files missing:` with the names, so check the log for spelling mistakes in the list. Without the `Target` or `Moving` map nothing is merged.
 

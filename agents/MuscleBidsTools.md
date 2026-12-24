@@ -426,9 +426,13 @@ the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) int
 5. Register per stack **unless `!motion && sameData`** (`sameData`: `tarStack` names equal `movStack` names apart from
    the contrast). `Moving` contrast → target stack; scalar types into target space, `native` types (`tens`, `fasc`) into
    the target rescaled to native voxel size. With sameData the first stack (last with `Reverse`) is not registered.
-   `SplitRegistration` picks which stacks use the non-split functions (§6). The unregistered stack stays the `JoinSets`
+   `binary` types (`fasc`) are transformed with nearest neighbour (`TransformMethod -> "Segmentation"`), so they stay 0
+   or 1. `SplitRegistration` picks which stacks use the non-split functions (§6). The unregistered stack stays the `JoinSets`
    motion reference.
-6. `JoinSets` per type (`overM` for native). `nonQuant` (`inph outph wat fat`, their `<type>scan` versions, `s0 mean`) are `Ramp`ed and normalised.
+6. `JoinSets` per type (`overM` for native). `binary` types are not blended: `overDrop` drops half of the overlapping
+   slices from each stack, so each slice has the events of one acquisition. A registration that tilts the stack can
+   still split an event over two slices, which gives events below the detection size. `nonQuant` (`inph outph wat fat`,
+   their `<type>scan` versions, `s0 mean`) are `Ramp`ed and normalised.
 7. Export `outFile_<type>.nii` + json, check file.
 
 **Scanner position.** `BidsStackOrder[movStack]` (and `[tarStack]` for an unmerged other-dataset target) reads stack
@@ -653,7 +657,7 @@ step that ran (Convert and config steps never set 3). The script checks the wrap
 `BidsProcessMese`), or a new worker + case in `MuscleBidsProcessI`. Copy the guard structure (CheckFile → json → nii →
 import → compute → export → MakeCheckFile → compress). Name result variables as their suffix, declare them, set
 `outTypes`. Conversion differences go in `BidsConvert*`. If merged outputs are multi-dim or native, extend `multDim` /
-`native` / `nonQuant` in `MuscleBidsMergeI`. Shared behaviour: gated `If`s, not a copied body.
+`native` / `binary` / `nonQuant` in `MuscleBidsMergeI`. Shared behaviour: gated `If`s, not a copied body.
 
 **Add a config key:** default in `defaultConfig`, read with `ConfigLookup`, update §6 and the manual.
 
