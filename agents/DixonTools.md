@@ -20,6 +20,7 @@ this before changing that file. Code state: 5.6.0. Find functions with a grep fo
 - A wrong B0 or θ0 alias is a water-fat swap that the fit cannot repair; only `DixonPhase` can (§7). Rerun the regression
   stacks (§11) after changing `DixonPhase`.
 - With complex amplitudes φ0 is not fitted: the fit would be singular (§5).
+- Echoes without alternating readout direction (one echo per acquisition) need `DixonBipolar -> False` (§4).
 - `DixonPhaseCorrection`, `DixonFixBonds` and `DixonFatShift` are off by default, and off must stay identical (`===`) to
   the code without them (§5b, §5c). Use the first two together for "CallDB"/"FitDB".
 - The echo phase is one smooth field over the whole mask, never per leg or object (§5b).
@@ -115,6 +116,11 @@ removed before the next:
      the block field, fully the block field where they differ by > fs/4 (ramp from fs/8). The block minimum is biased
      in lean muscle (IDEAL slides into the glycerol peak, FF 0.97 patches), the start field in fat and steep fields;
      the blend handles both. Then one Bydder step re-estimates φ0.
+- **`DixonBipolar -> False`** leaves θ0 out: no bipolar step, no `AlignBipolar`, `phib` is 0. For echoes with the same
+  readout direction, e.g. every echo its own acquisition. With θ0 free, (B0 − fs/2, θ0 − 0.25) is the same signal, and at
+  ΔTE 0.76 ms (fs/2 = 658 Hz) that false field is only 224 Hz from a water-fat swap, so parts of a leg swap. BIDS also
+  leaves θ0 out of the IDEAL fit. With 4 echoes θ0 and FF are nearly the same phase pattern: a θ0 of 13 mrad is about
+  1 pp FF in lean muscle.
 - φ0 gets one **global** sign correction (phase of summed W+F); per voxel it soaks up the B0 fat bias and noise.
 - Known limitation: echoes 2 and 4 are 0.15 cycles apart in fat phase, so B0 in fat starts ≈ 70 Hz off (Q16).
 

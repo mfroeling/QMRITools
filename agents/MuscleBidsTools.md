@@ -219,6 +219,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `AnisotropicFilter` | True | DTI prep | `P2SDenoise` → `filt`; False → copy of `reg`, json `"None"` |
 | `DixonFixT2` | True | Dixon-A | True → fitted R2′, R2\* = R2′ + FF-weighted water/fat R2, extra `t2prime`/`r2prime`; False → fitted R2\* |
 | `DixonGraphCut` | 3 | Dixon-A | block size, `false` = off |
+| `DixonBipolar` | True | Dixon, Dixon-A | `false` for echoes with the same readout direction (one echo per acquisition): no bipolar phase in `DixonPhase` and the IDEAL fit, no `phbpi`, `phbp`, `phbpt` (DixonTools.md §4) |
 | `DixonPrecessions` | 1 | Dixon-A, -B | 1 or −1 |
 | `DixonUnwrapSplit` | true | Dixon-B | `UnwrapSplit` (two legs, `FindMiddle`); `false` → 3D `Unwrap` for one limb |
 | `DixonPhaseCorrection` | False | Dixon, Dixon-A | `true` or the order 1/2/3 (`true` = 2) of the echo phase field in the IDEAL fit (DixonTools.md §5b), `DixonGeometry -> dixAff` (or `dixVox` without header geometry). Needs ≥ 6 echoes. Output `phcal`, json `DixonCorrection` |

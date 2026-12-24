@@ -658,6 +658,7 @@ defaultConfig = <|
 		(*Dixon*)
 		"DixonFixT2" -> True,
 		"DixonGraphCut" -> 3,
+		"DixonBipolar" -> True,
 		"DixonPrecessions" -> 1,
 		"DixonUnwrapSplit" -> True,
 		"DixonPhaseCorrection" -> False,
@@ -4326,7 +4327,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 		data, mask, sig, snr, n, phii, phbpi, phbp, field, settingPro, suffix, types, magph, exist, denOpts,
 		dixOpts, phaseEchoes, phaseOpts, precRatio, precResult, t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo,
 		prec, fixT2, recOut, scanOut, recSet, recJson, recVox, dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff,
-		recAff, bp, bpt, phs, fatsh, flipped
+		recAff, bipolar, bp, bpt, phs, fatsh, flipped
 	},
 
 	(*get the context for exporting*)
@@ -4494,7 +4495,8 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 
 								(*calculated field maps*)
 								(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
-								phaseOpts = {DixonFieldStrength -> field, DixonPrecessions -> prec,
+								bipolar = ConfigLookup[datType, "Process", "DixonBipolar"];
+								phaseOpts = {DixonFieldStrength -> field, DixonPrecessions -> prec, DixonBipolar -> bipolar,
 									DixonGraphCut -> ConfigLookup[datType, "Process", "DixonGraphCut"]};
 								{{b0i, t2stari, phii, phbpi}, {e1, e2, n}} = DixonPhase[{real, imag}, echos, Sequence @@ phaseOpts];
 								phaseEchoes = {e1, e2};
@@ -4503,9 +4505,10 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 								(*perform the IDEAL dixon fit, with double bond fat model if enough echos*)
 								(*-----*)AddToLog["Starting Dixon reconstruction", 4, True];
 								fixT2 = ConfigLookup[datType, "Process", "DixonFixT2"];
-								(*with few echoes the bipolar phase terms are not fitted*)
-								{bp, bpt} = {Length[echos] > 3, Length[echos] > 4};
-								(*-----*)If[!bpt, AddToLog[{"!! Only", Length[echos], "echoes:", If[bp, "the bipolar phase time term is", "the bipolar phases are"],
+								(*the bipolar phase terms are not fitted with few echoes or without bipolar readout*)
+								{bp, bpt} = {bipolar && Length[echos] > 3, bipolar && Length[echos] > 4};
+								(*-----*)If[!bipolar, AddToLog["No bipolar readout, the bipolar phases are not fitted (no phbpi, phbp and phbpt output)", 5]];
+								(*-----*)If[bipolar && !bpt, AddToLog[{"!! Only", Length[echos], "echoes:", If[bp, "the bipolar phase time term is", "the bipolar phases are"],
 									"not fitted (no", If[bp, "phbpt", "phbp and phbpt"], "output)"}, 5]];
 								dixOpts = {
 									DixonPrecessions -> prec, DixonPhases -> {True, True, bp, True, bpt},
@@ -4536,7 +4539,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 									(*-----*)AddToLog[{"Fixed double bond:", Round[corr["BondFitInfo", "ReferenceDB"], 0.01], "from",
 										corr["BondFitInfo", "ReferenceVoxels"], "voxels (", corr["BondFitInfo", "ReferenceSource"], ")"}, 5]
 								];
-								outTypes = {If[bp, "phbp", Nothing], "phi", If[bpt, "phbpt", Nothing], "phii", "phbpi"};
+								outTypes = {If[bp, "phbp", Nothing], "phi", If[bpt, "phbpt", Nothing], "phii", If[bipolar, "phbpi", Nothing]};
 
 								(*double bond map, with fixed bonds dbond is the fitted map and dbondw the one used*)
 								If[Length[sigs] > 2,

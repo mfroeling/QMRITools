@@ -20,7 +20,8 @@ This page summarises what each major version of QMRITools brought, with a short 
   in ms next to the fit. Merge leaves out the maps in `Merging.Process` that do not exist, logs them and merges the
   rest, before it skipped the whole dataset. `Dixon-A` handles scans that store the same echo time for all echoes after
   the first, with the echo spacing from `EchoTime`. Merged scanner Dixon images (`watscan`, `fatscan`, `inphscan`,
-  `outphscan`) are normalised between stacks. Fixed: T2 data with a scanner T2 map in the same series was converted
+  `outphscan`) are normalised between stacks. `DixonBipolar` set to false fits Dixon data without alternating readout
+  direction, which prevents water-fat swaps in multi-acquisition scans. Fixed: T2 data with a scanner T2 map in the same series was converted
   wrongly; a segmentation target that starts with a dataset key with an underscore gave a file name that tractography
   and analysis did not find; `DixonFatShift` caused water-fat swaps in nearly pure fat.
 - **5.7** (December 2026): a better EPG T2 fit and an optional fat frequency shift in the Dixon fit. The EPG fit

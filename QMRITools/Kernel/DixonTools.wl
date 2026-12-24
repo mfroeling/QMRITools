@@ -261,7 +261,8 @@ UnwrapThresh::usage =
 to unwrap, the higher the value the less unwrapping will be done."
 
 DixonBipolar::usage = 
-"DixonBipolar is an option for FindInPhaseEchos. If set True the found echos will always be of the same polaritiy."
+"DixonBipolar is an option for DixonPhase and FindInPhaseEchos. For DixonPhase False leaves out the bipolar phase, for echoes that all have the
+same readout direction, e.g. one echo per acquisition. For FindInPhaseEchos True only finds echos of the same polarity."
 
 (* ::Subsection::Closed:: *)
 (*Error Messages*)
@@ -333,7 +334,8 @@ Options[DixonPhase] = {
 	UnwrapMask->True,
 	MaxIterations->15,
 	PhaseEchos -> Automatic,
-	DixonGraphCut -> 3
+	DixonGraphCut -> 3,
+	DixonBipolar -> True
 };
 
 SyntaxInformation[DixonPhase] = {"ArgumentsPattern" -> {_, _, OptionsPattern[]}};
@@ -341,7 +343,7 @@ SyntaxInformation[DixonPhase] = {"ArgumentsPattern" -> {_, _, OptionsPattern[]}}
 DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	freqs, amps, iop, A, Ah, Ai, Ap, proj, e1, e2, de, dt, hz, bip, mat, msk, comp, compi, ph, ph1, ph0, phi, 
 	ph1i, ph0i, norm, i, itt, l, hl, sw0, normN, UF, n, t2s, r2s, Ac,
-	unwrapF, um, cr, dm, t1 ,t2, t3, sl, bp, gc, objs
+	unwrapF, um, cr, dm, t1 ,t2, t3, sl, bp, gc, objs, bipolar
 	},
 
 	(*initial phase 10.1016/J.MRI.2010.08.011*)
@@ -406,6 +408,7 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	sl = Range[e1, l - de, Min[{hl, 3}]];
 	bp = Range[2, l - 1, 2];
 	sw0 = False;
+	bipolar = OptionValue[DixonBipolar];
 
 	(*unwrapping function, optionally with the mask as weights, with the DCT constant restored*)
 	um = OptionValue[UnwrapMask];
@@ -431,7 +434,7 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 
 		(*biplolar phase*)
 		t2 = First@AbsoluteTiming[
-			If[normN[[2]] >= 1,
+			If[bipolar && normN[[2]] >= 1,
 				UF = If[normN[[3]] < 25 || sw0, sw0 = True; # &, unwrapF];
 				ph0i = Mean[UF /@ Arg[bip[[bp]] Conjugate[compi[[bp - 1]] compi[[bp + 1]]] compi[[bp]]^2]];
 				norm[[-1, 2]] = Norm@Flatten@Pick[ph0i, msk, 1];
@@ -453,7 +456,7 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 		compi = ApplyPhase[comp, hz {ph, ph1, ph0}, mat];
 
 		(*stop if norm does not change anymore*)
-		If[AllTrue[normN, # < 10 &], Break[]]
+		If[AllTrue[normN[[If[bipolar, All, {1, 3}]]], # < 10 &], Break[]]
 	, {itt}];
 
 	(*get R2 star*)
@@ -465,9 +468,11 @@ DixonPhase[{real_, imag_}, echos_, OptionsPattern[]] := Block[{
 	objs = ObjectMasks[msk];
 
 	(*bipolar phase per object from its echo triplets, they need equal echo spacing*)
-	If[Max[Abs[Differences[echos, 2]]] <= 0.01 Abs[Mean[Differences[echos]]],
-		ph0 = AlignBipolar[comp, ph0, objs, bip, bp],
-		Message[DixonPhase::spacing]
+	If[bipolar,
+		If[Max[Abs[Differences[echos, 2]]] <= 0.01 Abs[Mean[Differences[echos]]],
+			ph0 = AlignBipolar[comp, ph0, objs, bip, bp],
+			Message[DixonPhase::spacing]
+		]
 	];
 
 	(*b0 alias per object, on data without decay*)

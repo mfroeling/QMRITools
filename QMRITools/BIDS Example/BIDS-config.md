@@ -1556,6 +1556,7 @@ Every key you leave out of `config.json` gets the value below. The blocks `Proce
     "FasciculationBvalue": 0,
     "DixonFixT2": true,
     "DixonGraphCut": 3,
+    "DixonBipolar": true,
     "DixonPrecessions": 1,
     "DixonUnwrapSplit": true,
     "DixonPhaseCorrection": false,
@@ -1636,6 +1637,7 @@ Change these only when the defaults do not fit your data.
 | `AnisotropicFilter` | For `DTI`. Smooths the registered diffusion data along the muscle fibres before the tensor is fitted. Set to `false` to fit the tensor on the unsmoothed data. | `true` |
 | `DixonFixT2` | For `Dixon-A`. With `true` the water and fat T2 are fixed and the fit gives R2′, the part of R2\* that comes from field differences. The maps `t2prime` and `r2prime` are added, and `t2star` and `r2star` include the water and fat T2 again. With `false` the fit gives R2\* directly and there are no `t2prime` and `r2prime` maps. | `true` |
 | `DixonGraphCut` | For `Dixon-A`. Corrects local water-fat swaps in the starting field map, in blocks of this many voxels. Set to `false` to turn it off, for example when a subject shows swaps that were not there without it. | `3` |
+| `DixonBipolar` | For `Dixon` and `Dixon-A`. Set to `false` when all echoes are read out in the same direction, for example when the scanner measures every echo in its own acquisition (multi-acquisition). Leave it at `true` for scans that read the echoes one after the other in alternating direction. A wrong setting can swap water and fat in part of a leg. | `true` |
 | `DixonPrecessions` | For `Dixon-A` and `Dixon-B`. The direction in which the fat signal rotates, which depends on the scanner. Use `-1` when the log or the output JSON says the precession check fits better with the opposite direction. | `1`; `1` or `-1` |
 | `DixonUnwrapSplit` | For `Dixon-B`. With `true` the left and right leg are unwrapped separately, which needs two legs in the image. Set to `false` for a single limb (an arm or one leg); otherwise the log shows `FindMiddle: could not find the center` and the limb is cut in two. | `true` |
 | `DixonPhaseCorrection` | For `Dixon-A`. Removes a small phase error of the scanner (eddy currents of the readout) that the Dixon fit cannot describe and that can give a left-right difference in fat fraction. The error is measured in each scan from the lean muscle, as one smooth field over the whole scan, and removed during the fit. When less than 5% of the body in a scan is lean muscle, as in very fatty muscle, it cannot be measured and is skipped; the log then says `Echo phase correction skipped`. Adds the map `phcal`. Use `true` or `false`, or `1`, `2` or `3` to set how flexible the field is (straight, curved, or more curved; `true` is `2`). Needs at least 6 echoes; with 6 echoes it works without `DixonFixBonds`. | `false` |
