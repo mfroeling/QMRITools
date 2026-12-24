@@ -204,7 +204,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | --- | --- | --- | --- |
 | `Method` | – | Convert, Process | Dixon: `Dixon`, `Dixon-B`, `Dixon-P`, `Dixon-S`, `Dixon-A`; dwi `DTI`; mese `EPGT2`, `Exp` |
 | `Types` | `{wat,fat,inph,outph}` | Convert P/S, Process branch 1 | vector = volume order in a 4D nii (P); matrix `[[suffix, tag]..]` = separate files (P: last `_` token of the name; S: `SeriesDescription == label_tag`) |
-| `EchoTime` | – | Convert | Dixon-B `[TE1, dTE]` ms. Dixon-A: same format, only used when the json files repeat an echo time (some Philips 5.6 and 5.9 scans store 30 ms for every echo after the first): first echo from the data, spacing from here; missing → role skipped + logged. mese: echo spacing ms, switches to single-4D mode, only for non-consistent dcm2niix (else ignored + logged) |
+| `EchoTime` | – | Convert | Dixon-B `[TE1, dTE]` ms. Dixon-A: echo spacing ms, only used when the json files repeat an echo time (some Philips 5.6 and 5.9 scans store 30 ms for every echo after the first); the first echo comes from the data, of the Dixon-B format only `dTE` is used; missing → role skipped + logged. mese: echo spacing ms, switches to single-4D mode, only for non-consistent dcm2niix (else ignored + logged) |
 | `MaskComponents` | 2 | all `Mask` calls of Process | 2 = two legs |
 | `Masking` | 5 | dwi, mese | `Mask` threshold |
 | `FlipPermute` | `{{1,1,1},{x,y,z}}` | DTI prep | `FlipGradientOrientation` |

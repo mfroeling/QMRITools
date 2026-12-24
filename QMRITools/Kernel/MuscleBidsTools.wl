@@ -3650,11 +3650,11 @@ BidsConvertDixon[{fol_, parts_}, {nameIn_, stkName_}, {files_, json_}, datType_,
 				(*the scanner stored one echo time for different echoes, use the echo spacing of the config after the first echo*)
 				If[!DuplicateFreeQ[Lookup[json[[pos]], "EchoTime", 0]],
 					echo = datType["Process", "EchoTime"];
-					If[!MatchQ[echo, {_?NumberQ, _?NumberQ}],
-						(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - EQUAL ECHO TIMES IN THE DATA, set EchoTime to [first echo, echo spacing] in ms in Process !!!!!!!!!!!!!!!!!!!"}, 4];
+					If[!MatchQ[echo, _?NumberQ | {_?NumberQ, _?NumberQ}],
+						(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - EQUAL ECHO TIMES IN THE DATA, set EchoTime to the echo spacing in ms in Process !!!!!!!!!!!!!!!!!!!"}, 4];
 						Continue[]
 					];
-					info["EchoTime"] = json[[First[pos], "EchoTime"]] + Range[0, Length[pos] - 1] echo[[2]] / 1000.;
+					info["EchoTime"] = json[[First[pos], "EchoTime"]] + Range[0, Length[pos] - 1] Last[Flatten[{echo}]] / 1000.;
 					(*-----*)AddToLog[{"Equal echo times in the data, using the echo spacing of the config, echo times [ms]:", 1000. info["EchoTime"]}, 4]
 				];
 				{data, vox, aff} = BidsImportNii[ConvertExtension[files[[pos]], ".nii"]];
