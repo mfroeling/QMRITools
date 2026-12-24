@@ -71,8 +71,9 @@ QMRITools`$SubPackages = {
 (*define context*)
 QMRITools`$Contexts = (Context[] <> # & /@ QMRITools`$SubPackages);
 (*version of the paclet this file is loaded from, not the first one installed*)
-QMRITools`$InstalledVersion = With[{ver = Quiet[PacletObject[File[ParentDirectory[DirectoryName[$InputFileName]]]]["Version"]]},
-	If[StringQ[ver], ver, First[PacletFind[StringDrop[Context[],-1]]]["Version"]]
+QMRITools`$InstalledVersion = Replace[
+	Quiet[PacletObject[File[ParentDirectory[DirectoryName[$InputFileName]]]]["Version"]],
+	Except[_String] :> First[PacletFind[StringDrop[Context[],-1]]]["Version"]
 ];
 
 
