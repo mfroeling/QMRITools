@@ -854,7 +854,7 @@ Rarely needed settings for this part: see [Merging options](#merging-options) in
 
 **Why:** segmentation draws the outline of each muscle automatically. You need it for the per-muscle analysis and for tracking per muscle. Without a `Segment` block the dataset is not segmented. You can then add your own segmentation instead (see below).
 
-**Defaults:** `Location` `"Body"`, `Dimensions` `"3D"`, `Device` `"CPU"`. `Target` has no default and you must set it.
+**Defaults:** `Location` `"Body"`, `Dimensions` `"3D"`, `Device` `"CPU"`, `MirrorInference` `true`. `Target` has no default and you must set it.
 
 **Keys:**
 
@@ -1576,7 +1576,8 @@ Every key you leave out of `config.json` gets the value below. The blocks `Proce
   "Segment": {
     "Device": "CPU",
     "Dimensions": "3D",
-    "Location": "Body"
+    "Location": "Body",
+    "MirrorInference": true
   },
   "Tractography": {
     "FlipPermute": [[1, 1, 1], ["x", "y", "z"]],
@@ -1664,6 +1665,7 @@ Change these only when the defaults do not fit your data.
 | `Dimensions` | `"2D"` segments each slice on its own. `"3D"` uses the whole volume at once. Any other value gives a warning in the log and is read as `"3D"`. | `"3D"` |
 | `Device` | Where the neural network runs. Use `"GPU"` only when your computer has a suitable graphics card. | `"CPU"` |
 | `Method` | How the segmentation is made: `"Automatic"` (the QMRITools networks, saved as `seg_auto_…`), `"MuscleMap"` (saved as `seg_musclemap_…`) or `"Registration"` (saved as `seg_reg_…`). Give a list, for example `["Automatic", "MuscleMap"]`, to make several. `"Registration"` aligns an existing segmentation to your data instead of using a network. It uses the keys `Target`, `Moving`, `Segmentation` and `VoxSize` (voxel size to resample to). | `"Automatic"` |
+| `MirrorInference` | The network also segments the left-right mirrored data, and the two results are averaged. This gives a better segmentation but doubles the time the network needs. Set to `false` to switch it off. Only used by the method `"Automatic"`. Existing segmentations are not redone by themselves after changing it. | `true` |
 | `MuscleMapEnvironment` | The folder of the MuscleMap conda environment (the folder with `python.exe`). Only needed when it is not found in the usual conda places. | found automatically |
 
 ### Tractography options

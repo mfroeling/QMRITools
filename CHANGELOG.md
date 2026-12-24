@@ -21,7 +21,8 @@ This page summarises what each major version of QMRITools brought, with a short 
   rest, before it skipped the whole dataset. `Dixon-A` handles scans that store the same echo time for all echoes after
   the first, with the echo spacing from `EchoTime`. Merged scanner Dixon images (`watscan`, `fatscan`, `inphscan`,
   `outphscan`) are normalised between stacks. `DixonBipolar` set to false fits Dixon data without alternating readout
-  direction, which prevents water-fat swaps in multi-acquisition scans. Fixed: T2 data with a scanner T2 map in the same series was converted
+  direction, which prevents water-fat swaps in multi-acquisition scans. Muscle-BIDS segmentation uses
+  `MirrorInference` by default, which can be switched off in the `Segment` block. Fixed: T2 data with a scanner T2 map in the same series was converted
   wrongly; a segmentation target that starts with a dataset key with an underscore gave a file name that tractography
   and analysis did not find; `DixonFatShift` caused water-fat swaps in nearly pure fat.
 - **5.7** (not released, part of 5.8): a better EPG T2 fit and an optional fat frequency shift in the Dixon fit. The EPG fit

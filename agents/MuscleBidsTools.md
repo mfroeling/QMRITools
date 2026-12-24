@@ -253,6 +253,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `Device` | `"CPU"` | `TargetDevice` |
 | `Dimensions` | `"3D"` | `"2D"`/`"3D"`; other values warn and become `"3D"` |
 | `Method` | `Automatic` | one or a list, each with own tag and check file (`bidsSegTags`): `"Automatic"` (`auto`), `"MuscleMap"` (`musclemap`), `"Registration"` (`reg`; uses `Target`, `Moving`, `Segmentation`, `VoxSize`). Symbol or string. Unknown → log + check `error` |
+| `MirrorInference` | True | `MirrorInference` of `SegmentData` (whose own default is False), only for `"Automatic"` |
 | `MuscleMapEnvironment` | Automatic | conda env folder (`MuscleMapPythonEnvironment`) |
 | `VoxSize` | Automatic | **only used by Registration** |
 
@@ -461,7 +462,7 @@ them back on the full target grid (zero outside coverage). json `Merge Pieces`.
   **one per dataset and method, not per target**. `BidsCheckFiles` lists the same.
 - Network methods: per target `BidsSegmentRun[method, {data, vox}, datType]` → `{seg, info}` →
   `seg/…_[key]_seg_<tag>_<target...>.nii`. Automatic → `SegmentData[{data, vox}, Location, SegmentationDimension,
-  TargetDevice]`; MuscleMap → `RunMuscleMap` (labels to `MuscleLabels`). Missing input, failed run or non-numeric seg
+  TargetDevice, MirrorInference]`; MuscleMap → `RunMuscleMap` (labels to `MuscleLabels`). Missing input, failed run or non-numeric seg
   (a MuscleMap label without QMRITools name) → log, check `"error"`. **A new method = one `BidsSegmentRun` definition +
   a `bidsSegTags` entry.**
 - `Registration`: one `RegisterDataTransform` of `Moving` to `Target`, applied to `Segmentation` → `seg_reg_…`, writes

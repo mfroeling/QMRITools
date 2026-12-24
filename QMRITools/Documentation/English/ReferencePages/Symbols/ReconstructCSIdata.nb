@@ -1,0 +1,848 @@
+(* Content-type: application/vnd.wolfram.mathematica *)
+
+(*** Wolfram Notebook File ***)
+(* http://www.wolfram.com/nb *)
+
+(* CreatedBy='Wolfram 15.0' *)
+
+(*CacheID: 234*)
+(* Internal cache information:
+NotebookFileLineBreakTest
+NotebookFileLineBreakTest
+NotebookDataPosition[       154,          7]
+NotebookDataLength[     32696,        838]
+NotebookOptionsPosition[     25849,        696]
+NotebookOutlinePosition[     26628,        722]
+CellTagsIndexPosition[     26549,        717]
+WindowFrame->Normal*)
+
+(* Beginning of Notebook Content *)
+Notebook[{
+
+Cell[CellGroupData[{
+Cell["ReconstructCSIdata", "ObjectName",
+ CellID->395111842,ExpressionUUID->"103cb06a-3872-1841-a508-68bda8185618"],
+
+Cell[TextData[{
+ Cell["   ", "ModInfo",ExpressionUUID->"60486313-241c-6142-88d2-4834e0c24a7c"],
+ Cell[BoxData[
+  RowBox[{
+   ButtonBox["ReconstructCSIdata",
+    BaseStyle->"Link",
+    ButtonData->"paclet:QMRIToolsReconstructionTools/ref/ReconstructCSIdata"],
+    "[", 
+   StyleBox["file", "TI"], "]"}]], "InlineFormula",ExpressionUUID->
+  "f3d0b5a1-1109-d24f-a686-5cf47c69674c"],
+ "\[LineSeparator]reconstructs the spectra and fids directly from a 2D or 3D \
+CSI list/data ",
+ Cell[BoxData[
+  StyleBox["file", "TI"]], "InlineFormula",ExpressionUUID->
+  "0f727921-7c3a-2147-ba94-25d90222b110"],
+ ". The noise is taken from the CSI data itself. \n",
+ Cell["   ", "ModInfo",ExpressionUUID->"d17a5a9e-0edf-5f4b-a7c0-70843c181c5d"],
+ Cell[BoxData[
+  RowBox[{
+   ButtonBox["ReconstructCSIdata",
+    BaseStyle->"Link",
+    ButtonData->"paclet:QMRIToolsReconstructionTools/ref/ReconstructCSIdata"],
+    "[", 
+   RowBox[{
+    StyleBox["file", "TI"], ",", 
+    StyleBox["noiseFile", "TI"]}], "]"}]], "InlineFormula",ExpressionUUID->
+  "e07b4cee-d564-8444-a55f-dae230f6d050"],
+ "\[LineSeparator]uses the list/data ",
+ Cell[BoxData[
+  StyleBox["file", "TI"]], "InlineFormula",ExpressionUUID->
+  "f13f813a-824a-624d-996a-1e979a6b204b"],
+ " of a separate noise scan for the noise. Output is {spectra, fids}, both \
+{z, y, x, samples}. ",
+ Cell[BoxData[
+  ButtonBox["All",
+   BaseStyle->"Link"]], "InlineFormula",ExpressionUUID->
+  "e72d04fb-2db3-9e4d-9f06-d47d0aab7529"],
+ " options of ",
+ Cell[BoxData[
+  ButtonBox["CoilWeightedReconCSI",
+   BaseStyle->"Link",
+   ButtonData->"paclet:QMRITools/ref/CoilWeightedReconCSI"]], "InlineFormula",
+  ExpressionUUID->"fa5bb310-a07f-ce4e-ad77-b4eaad9d8393"],
+ " can be used. With ",
+ Cell[BoxData[
+  ButtonBox["HammingFilter",
+   BaseStyle->"Link",
+   ButtonData->"paclet:QMRITools/ref/HammingFilter"]], "InlineFormula",
+  ExpressionUUID->"896d37b9-4bc6-954e-a5a3-601279b1421d"],
+ " ",
+ Cell[BoxData[
+  ButtonBox["True",
+   BaseStyle->"Link"]], "InlineFormula",ExpressionUUID->
+  "e11b447e-82f3-7341-bf99-6ae599d0b3da"],
+ ", the default, the k-space is given an exact Hamming weighting before the \
+reconstruction, also if the averages were already acquired with a weighting. \
+With False the acquired weighting is kept."
+}], "Usage",
+ CellChangeTimes->{{4.007113139119396*^9, 4.0071131394227333`*^9}},
+ CellID->166896604,ExpressionUUID->"ca3aa292-28fb-3045-9f99-ed142520104a"],
+
+Cell["The following options can be given: ", "Notes",
+ CellID->858953942,ExpressionUUID->"1423e3d4-a690-ba42-93f0-94c97758ed77"],
+
+Cell[BoxData[GridBox[{
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "7a0f277f-1926-e244-ada7-0799ca8f3bd0"], 
+    ButtonBox["HammingFilter",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/HammingFilter"], 
+    ButtonBox["True",
+     BaseStyle->"Link"], Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["HammingFilter",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/HammingFilter"]], "InlineFormula",
+      ExpressionUUID->"af2c62df-9f5b-9542-aac0-940cb16748f8"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"3aeab16e-4131-2b44-b6d2-c56efe93eb2b"],
+     "CSI. If ",
+     Cell[BoxData[
+      ButtonBox["True",
+       BaseStyle->"Link"]], "InlineFormula",ExpressionUUID->
+      "fec2576a-4a26-0440-b0cc-56180f0230ae"],
+     " it applies a spatial hamming filter to the data."
+    }], "TableText",ExpressionUUID->"0d81b13b-f0d3-6b49-94cc-0b87feb851b7"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "283e8805-b4f0-6f47-94b7-c06614d7c818"], 
+    ButtonBox["HammingFilter",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/HammingFilter"], 
+    ButtonBox["False",
+     BaseStyle->"Link"], Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["HammingFilter",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/HammingFilter"]], "InlineFormula",
+      ExpressionUUID->"eda9933d-7877-084b-9ea2-cb985c5e2825"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"5b230e1e-db00-224d-a8b2-9dba22570d59"],
+     "CSI. If ",
+     Cell[BoxData[
+      ButtonBox["True",
+       BaseStyle->"Link"]], "InlineFormula",ExpressionUUID->
+      "f10ba371-7e7f-054d-a4ce-9588ef1d74e3"],
+     " it applies a spatial hamming filter to the data."
+    }], "TableText",ExpressionUUID->"6a105f6c-554f-434b-a51d-c498fdf524ee"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "39c7d7b5-3fb4-1a46-b63d-5b079407f256"], 
+    ButtonBox["CoilSamples",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/CoilSamples"], 
+    RowBox[{"{", 
+     RowBox[{"2", ",", " ", "5"}], "}"}], Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["CoilSamples",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilSamples"]], "InlineFormula",
+      ExpressionUUID->"93f1a24e-47d7-2747-b200-f95c1930f54f"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"a1563ac5-d32e-f24f-a38d-9a3939a040cf"],
+     "CSI and specifies the range {first, last} of the fid samples used to \
+calculate the coil sensItivity for Roemer reconstruction.\nThe first fid \
+sample can be corrupted, therefore the default is {2, 5}. A single integer n \
+is the same as {2, n}."
+    }], "TableText",ExpressionUUID->"6dac8da0-16c5-0f49-8081-b25b20678365"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "2c954a85-912b-1f42-86a4-79abcec8eda2"], 
+    ButtonBox["SenseWeight",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/SenseWeight"], "0", Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["SenseWeight",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/SenseWeight"]], "InlineFormula",
+      ExpressionUUID->"4ef6af27-a211-0445-b9a5-68a83c69821b"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["MakeSense",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/MakeSense"]], "InlineFormula",
+      ExpressionUUID->"75118c07-7190-824e-a28b-aeb44dcb65aa"],
+     ", ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"469c7c11-b6a1-1940-aee6-e998c90bebf6"],
+     " and ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"aec624e5-a24a-3249-85da-ab1af008f4c7"],
+     "CSI. Is a number between 0 and Infinity, the coil signals are divided \
+by RSS^(1/(1 + ",
+     Cell[BoxData[
+      ButtonBox["SenseWeight",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/SenseWeight"]], "InlineFormula",
+      ExpressionUUID->"1b7da92d-c4fb-ab45-94f1-40e285d8521b"],
+     ")).\nThe default 0 is the full RSS weighting, which keeps the image \
+contrast. Higher values flatten the contrast of \"RoemerEqual",
+     Cell[BoxData[
+      ButtonBox["Signal",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/Signal"]], "InlineFormula",
+      ExpressionUUID->"7cd37896-0774-2246-8424-94d80fbe4975"],
+     "\" reconstructions, a negative value uses no RSS weighting and flattens \
+the most.\nWhere the RSS is low the flattening is limited such that the \
+background noise is amplified at most about 3 times. The limit is 0.1 of the \
+maximum RSS for ",
+     Cell[BoxData[
+      ButtonBox["SenseWeight",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/SenseWeight"]], "InlineFormula",
+      ExpressionUUID->"721c51f7-c48c-0041-bd54-9942064a9a34"],
+     " 1 and scales with ",
+     Cell[BoxData[
+      ButtonBox["SenseWeight",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/SenseWeight"]], "InlineFormula",
+      ExpressionUUID->"2f5dba91-79b7-da42-ba34-8552ce816c31"],
+     ".\nWith ",
+     Cell[BoxData[
+      ButtonBox["SenseSmoothing",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/SenseSmoothing"]], "InlineFormula",
+      ExpressionUUID->"7ac5ac61-5b30-c349-9c50-c2f34167cdd9"],
+     " the flattened images can have dark or bright edges. It has no effect \
+on \"RoemerEqualNoise\" or if the sense map is given.\nIn ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"bdaeac32-ea30-6148-be4f-78db82d1ea33"],
+     "CSI the flattening is applied after denoising and filtering."
+    }], "TableText",ExpressionUUID->"74a34589-e8bc-244a-8f22-5486c0722f98"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "2b022eb8-ed36-4d42-af54-62f1578fdc6e"], 
+    ButtonBox["Method",
+     BaseStyle->"Link"], "\"\<RoemerEqualNoise\>\"", Cell["\<\
+Method is an option for various algorithm-intensive functions that specifies \
+what internal methods they should use.\
+\>", "TableText",ExpressionUUID->"06f58c8c-235a-cd4d-bab7-5ba9b613a996"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "2080959a-19b1-9749-b2b2-904e24374fd9"], 
+    ButtonBox["NormalizeOutputSpectra",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/NormalizeOutputSpectra"], 
+    ButtonBox["True",
+     BaseStyle->"Link"], Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["NormalizeOutputSpectra",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/NormalizeOutputSpectra"]], 
+      "InlineFormula",ExpressionUUID->"cdc03410-5941-7144-ab75-e9ce607dba52"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"4bb43d45-0d6b-6a45-9e76-664049aadde1"],
+     "CSI."
+    }], "TableText",ExpressionUUID->"5b4efe3e-5809-a145-a364-d035552d5305"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "2374456b-ca43-e24d-8caf-d1c55df82c7d"], 
+    ButtonBox["AcquisitionMethod",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/AcquisitionMethod"], "\"\<Fid\>\"", 
+    Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["AcquisitionMethod",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/AcquisitionMethod"]], 
+      "InlineFormula",ExpressionUUID->"2695f923-a91f-7448-b227-fb6b90e1a53c"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"dd8d45aa-eafb-724d-b6e2-2195c20ae7a6"],
+     "CSI. Values can be \"Fid\" or \"Echo\"."
+    }], "TableText",ExpressionUUID->"42068378-7607-2543-8d2d-7e43a63ba1a7"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "90674fd8-f621-5d4b-bc43-57d18888aac1"], 
+    ButtonBox["NoisePrewhiten",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/NoisePrewhiten"], 
+    ButtonBox["True",
+     BaseStyle->"Link"], Cell[TextData[{
+     Cell[BoxData[
+      ButtonBox["NoisePrewhiten",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/NoisePrewhiten"]], "InlineFormula",
+      ExpressionUUID->"ebc70e42-162f-0a45-a073-cd9b7aac8268"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"dc6f98cb-14d3-bf44-a753-87effb9c603f"],
+     "CSI. Specifies if noise pre whitening is done for Roemer."
+    }], "TableText",ExpressionUUID->"b93c083c-dc10-4e4e-91db-e37b80e006f5"]},
+   {Cell["   ", "ModInfo",ExpressionUUID->
+     "176eb074-3a35-014c-90a6-89e3a2dddab5"], 
+    ButtonBox["DenoiseCSI",
+     BaseStyle->"Link",
+     ButtonData->"paclet:QMRITools/ref/DenoiseCSI"], "\"\<Spectra\>\"", Cell[
+    TextData[{
+     Cell[BoxData[
+      ButtonBox["DenoiseCSI",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/DenoiseCSI"]], "InlineFormula",
+      ExpressionUUID->"8712360f-cd4e-9b46-8304-471be8a983c6"],
+     " is an option for ",
+     Cell[BoxData[
+      ButtonBox["CoilWeightedRecon",
+       BaseStyle->"Link",
+       ButtonData->"paclet:QMRITools/ref/CoilWeightedRecon"]], 
+      "InlineFormula",ExpressionUUID->"4b613e5a-95bf-1444-a2db-3f62a37b0b4e"],
+     "CSI. Specifies if denoiseing needs to be applied. Can be \"Coils\", \
+\"Spectra\" or False."
+    }], "TableText",ExpressionUUID->"76cbb484-a101-cd45-9c44-2766540c8302"]}
+  }]], "3ColumnTableMod",
+ CellID->374239997,ExpressionUUID->"1eec7e3d-f39d-424d-937d-6cd308624d90"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "See Also",
+ Cell[BoxData[
+  TemplateBox[{"SeeAlso", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell[
+       "Insert links to any related reference (function) pages.", 
+        "MoreInfoText"], BaseStyle -> "IFrameBox"]], "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "a68c4aeb-c352-a14d-8d05-b7cc3cc93929"]
+}], "SeeAlsoSection",
+ CellID->245740378,ExpressionUUID->"b6ae4e7b-f59c-7044-b0b4-17a38fb868aa"],
+
+Cell[TextData[{
+ Cell[BoxData[
+  TagBox[
+   FrameBox["\<\"XXXX\"\>"],
+   "FunctionPlaceholder"]], "InlineSeeAlsoFunction",
+  TaggingRules->{"PageType" -> "Function"},ExpressionUUID->
+  "b3437cbf-f792-d04b-84eb-1adaff3bc28b"],
+ Cell[BoxData[
+  RowBox[{
+  Cell[TextData[StyleBox[
+   " \[FilledVerySmallSquare] ", "InlineSeparator"]],ExpressionUUID->
+    "268042a7-54dd-e645-b90a-c5d5fcff6fce"], 
+   DynamicModuleBox[{$CellContext`nbobj$$ = NotebookObject[
+     FrontEndObject[
+      LinkObject["i7bzb_shm", 209, 9]], 22], $CellContext`cellobj$$ = 
+    CellObject[6753]}, 
+    TemplateBox[{
+      GraphicsBox[{{
+         Thickness[0.06], 
+         StrokeForm[
+          Hue[0.4167, 0.406, 0.502]], 
+         CircleBox[{0, 0}]}, {
+         Thickness[0.06], 
+         StrokeForm[
+          Hue[0.4167, 0.406, 0.502]], 
+         LineBox[{{0, 0.62}, {0, -0.62}}]}, {
+         Thickness[0.06], 
+         StrokeForm[
+          Hue[0.4167, 0.406, 0.502]], 
+         LineBox[{{-0.62, 0}, {0.62, 0}}]}}, 
+       ImagePadding -> {{1., 1.}, {2.4, 1.}}, ImageSize -> 16, 
+       PlotRange -> {{-1.06, 1.06}, {-1.06, 1.06}}, 
+       BaselinePosition -> (Center -> 
+        Center)], $CellContext`nbobj$$, $CellContext`cellobj$$},
+     "InlineListingAddButton"],
+    Initialization:>($CellContext`nbobj$$ = 
+      EvaluationNotebook[]; $CellContext`cellobj$$ = EvaluationCell[])]}]], 
+  "InlineListingAddButton",ExpressionUUID->
+  "eadbbf6d-fa24-6445-b699-98ecb32e66e7"]
+}], "SeeAlso",
+ CellID->79652835,ExpressionUUID->"81839b6d-e5cc-5b48-972a-b1a1d86b762c"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "Tech Notes",
+ Cell[BoxData[
+  TemplateBox[{"TechNotes", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell["Insert links to related tech notes.", "MoreInfoText"], BaseStyle -> 
+       "IFrameBox"]], "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "11f0e726-1cb7-0c40-9e6a-d3522910ef00"]
+}], "TechNotesSection",
+ CellID->135621489,ExpressionUUID->"b8a1f068-1162-6c42-b72f-8c2125cad65c"],
+
+Cell["XXXX", "Tutorials",
+ CellID->271311863,ExpressionUUID->"bf9802d4-8c99-7e45-b7af-9c27d8d264dd"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["Related Guides", "MoreAboutSection",
+ CellID->327091678,ExpressionUUID->"70d6dcaf-7c20-7b45-837d-b964e0c1aa75"],
+
+Cell["XXXX", "MoreAbout",
+ CellID->33817250,ExpressionUUID->"8f41e711-f11d-7340-84ef-8a59961adbd5"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "Related Links",
+ Cell[BoxData[
+  TemplateBox[{"RelatedLinks", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell[
+       "Insert links to any related page, including web pages.", 
+        "MoreInfoText"], BaseStyle -> "IFrameBox"]], "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "d013ca6d-893f-0549-b6fc-64b10e460f58"]
+}], "RelatedLinksSection",
+ CellID->624015061,ExpressionUUID->"7404d905-e6bc-c044-b315-eaf9fafeacf9"],
+
+Cell["XXXX", "RelatedLinks",
+ CellID->1528882,ExpressionUUID->"a7a90867-734c-5a44-8dc1-00ed337517ca"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "Examples Initialization",
+ Cell[BoxData[
+  TemplateBox[{"ExamplesInitialization", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell[
+       "Input that is to be evaluated before any examples are run, e.g. \
+Needs[\[Ellipsis]].", "MoreInfoText"], BaseStyle -> "IFrameBox"]], 
+     "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "9e649bb2-603a-a346-9165-e2e3584d7fb0"]
+}], "ExamplesInitializationSection",
+ CellID->86441129,ExpressionUUID->"db4aca0d-7e0a-f046-86e6-39e2bbbed6e5"],
+
+Cell[BoxData[
+ RowBox[{"Needs", "[", "\"\<QMRITools`\>\"", "]"}]], "ExampleInitialization",
+ CellID->484883682,ExpressionUUID->"7fd803db-8a56-5e44-865f-5cef464fa47b"]
+}, Open  ]],
+
+Cell[BoxData[
+ InterpretationBox[GridBox[{
+    {
+     StyleBox[
+      RowBox[{"Basic", " ", "Examples"}], "PrimaryExamplesSection"], 
+     ButtonBox[
+      RowBox[{
+       RowBox[{"More", " ", "Examples"}], " ", "\[RightTriangle]"}],
+      BaseStyle->"ExtendedExamplesLink",
+      ButtonData:>"ExtendedExamples"]}
+   }],
+  $Line = 0; Null]], "PrimaryExamplesSection",
+ CellID->227359218,ExpressionUUID->"0245240d-4945-9942-a21b-0fd30839ac0c"],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "More Examples",
+ Cell[BoxData[
+  TemplateBox[{"MoreExamples", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell["Extended examples in standardized sections.", "MoreInfoText"], 
+       BaseStyle -> "IFrameBox"]], "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "ca092f6e-1864-ad40-bd28-8434255dace4"]
+}], "ExtendedExamplesSection",
+ CellTags->"ExtendedExamples",
+ CellID->549449006,ExpressionUUID->"71f88d0d-8e83-f74f-992d-8fb30997515a"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Scope", "ExampleSection",ExpressionUUID->
+   "cda70a21-088f-7e4d-b035-9cf4bb9cafcd"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->86124177,ExpressionUUID->"55ab378e-88a3-4944-884d-52d4db40543d"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Generalizations & Extensions", "ExampleSection",ExpressionUUID->
+   "e1853806-705b-3245-9dc9-4fdcd8e5e567"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->181963214,ExpressionUUID->"8a057f35-eb0d-cb46-9a40-e21a10bffa8d"],
+
+Cell[CellGroupData[{
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Options", "ExampleSection",ExpressionUUID->
+   "7e4ded57-c78a-144e-a934-76ce7bb367c1"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->130906803,ExpressionUUID->"a78c0125-568c-8f4a-8bdd-241659ee8480"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "HammingFilter", "ExampleSubsection",ExpressionUUID->
+   "40d3c6c1-0658-a347-a21c-0a226e08643e"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->513021423,ExpressionUUID->"70a466cd-3a45-2048-93fc-7658755d5433"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "HammingFilter", "ExampleSubsection",ExpressionUUID->
+   "48225b8d-4213-d04a-9cce-db35b9aba4b8"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->75303328,ExpressionUUID->"81252d10-5125-3842-abf8-687fd5aeba57"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "CoilSamples", "ExampleSubsection",ExpressionUUID->
+   "a6c292a5-e740-6742-b333-247e8567104c"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->32798384,ExpressionUUID->"e7d8bb17-622f-c74a-a7e7-f076706e7dca"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "SenseWeight", "ExampleSubsection",ExpressionUUID->
+   "5fd7d36d-6471-9b48-96b2-79b638b03a35"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->676650344,ExpressionUUID->"3463940d-0ad9-114b-9582-e6318d63f9f4"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Method", "ExampleSubsection",ExpressionUUID->
+   "06522724-8d1a-7b4b-8855-12aeec995afd"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->1439622,ExpressionUUID->"f060aa99-125c-5540-9d81-c2e945161bd9"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "NormalizeOutputSpectra", "ExampleSubsection",ExpressionUUID->
+   "d8dfc963-66ca-f249-b616-ca2e56a0b1ac"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->42629497,ExpressionUUID->"0cca0ede-6bb5-d747-87fe-dcb7a6e7b891"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "AcquisitionMethod", "ExampleSubsection",ExpressionUUID->
+   "b2fa01a3-7dec-3241-bcf9-8497cb880634"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->67512129,ExpressionUUID->"54ddaf90-6544-ca43-b77c-b2aa358cf7c6"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "NoisePrewhiten", "ExampleSubsection",ExpressionUUID->
+   "47bdfed3-efc5-da48-b106-d7605dfa787a"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->25604813,ExpressionUUID->"189abfdc-c43c-b54b-ae60-eac9ec5cf23b"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "DenoiseCSI", "ExampleSubsection",ExpressionUUID->
+   "9453949b-1679-db40-b551-284dbc5383c7"],
+  $Line = 0; Null]], "ExampleSubsection",
+ CellID->827433814,ExpressionUUID->"59bc5dce-ca01-e44e-bff3-3b3a7bbe8846"]
+}, Open  ]],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Applications", "ExampleSection",ExpressionUUID->
+   "e3a005fd-4c27-0849-abce-336630ac6a4c"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->224061016,ExpressionUUID->"d57c80a9-209d-5a40-aeb0-044d2f458df1"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Properties & Relations", "ExampleSection",ExpressionUUID->
+   "13524311-5992-f340-80e4-9fd6b0eea1be"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->195950883,ExpressionUUID->"bddb338d-fbd6-9b45-b187-d5be4a7b4916"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Possible Issues", "ExampleSection",ExpressionUUID->
+   "81c1c423-5530-c141-9d04-3100f64fdd87"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->584355927,ExpressionUUID->"19c4c18b-f403-6040-9b41-1278d701b1d7"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Interactive Examples", "ExampleSection",ExpressionUUID->
+   "8b5cfc3a-f0a1-b14f-9360-0339cefbffb5"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->194461325,ExpressionUUID->"f9fc4264-3c52-2249-a48c-3f0c5c376a36"],
+
+Cell[BoxData[
+ InterpretationBox[Cell[
+  "Neat Examples", "ExampleSection",ExpressionUUID->
+   "a80b0ba7-f0f7-8149-8c7b-eed4169855f0"],
+  $Line = 0; Null]], "ExampleSection",
+ CellID->65896869,ExpressionUUID->"2b2b6537-7f1f-d742-84fc-4700f151bbb8"]
+}, Open  ]],
+
+Cell[CellGroupData[{
+
+Cell["Metadata", "MetadataSection",
+ CellID->254201272,ExpressionUUID->"cd5cee9f-3437-3845-ad1f-a7dac0d1a3bd"],
+
+Cell[TextData[{
+ "New in: ",
+ Cell["XX", "HistoryData",
+  CellTags->"New",ExpressionUUID->"3d9464ab-5a46-a84a-a985-e786c1cafd46"],
+ " | Modified in: ",
+ Cell[" ", "HistoryData",
+  CellTags->"Modified",ExpressionUUID->"a9d15ad5-8b6e-c84e-bf4a-2841f4e0798a"],
+ " | Obsolete in: ",
+ Cell[" ", "HistoryData",
+  CellTags->"Obsolete",ExpressionUUID->"219caea2-1a04-a64d-867d-3af04abfca84"]
+}], "History",
+ CellID->191806829,ExpressionUUID->"adb39af6-e4c5-624d-8760-0b3aa261e2b0"],
+
+Cell[CellGroupData[{
+
+Cell[TextData[{
+ "Categorization",
+ Cell[BoxData[
+  TemplateBox[{"Metadata", 
+    Cell[
+     BoxData[
+      FrameBox[
+       Cell[
+       "Metadata such as page URI, context, and type of documentation page.", 
+        "MoreInfoText"], BaseStyle -> "IFrameBox"]], "MoreInfoTextOuter"]},
+   "MoreInfoOpenerButtonTemplate"]],ExpressionUUID->
+  "f43632f9-56aa-e24c-9f0c-c17e8bbefe10"]
+}], "CategorizationSection",
+ CellID->149414892,ExpressionUUID->"365109c4-a06a-c74d-8fee-a02edf0a3964"],
+
+Cell["Symbol", "Categorization",
+ CellLabel->"Entity Type",
+ CellID->18793051,ExpressionUUID->"50c10f9d-0ee0-1248-8bd0-872712d14cf5"],
+
+Cell["QMRITools", "Categorization",
+ CellLabel->"Paclet Name",
+ CellID->695863365,ExpressionUUID->"ec7cec46-3e8b-de45-b470-43d3042da9e9"],
+
+Cell["QMRITools`", "Categorization",
+ CellLabel->"Context",
+ CellID->372990242,ExpressionUUID->"c86febbf-e3b3-554b-a789-e1098a1a0593"],
+
+Cell["QMRITools/ref/ReconstructCSIdata", "Categorization",
+ CellLabel->"URI",
+ CellID->139004003,ExpressionUUID->"60db3d8d-0912-5548-8557-131f0ad1e626"]
+}, Closed]],
+
+Cell[CellGroupData[{
+
+Cell["Keywords", "KeywordsSection",
+ CellID->23245865,ExpressionUUID->"e4564222-78d0-9743-99a9-fff887eb2cb9"],
+
+Cell["XXXX", "Keywords",
+ CellID->655914213,ExpressionUUID->"25907876-5b06-734f-9653-6f59012b1443"]
+}, Closed]],
+
+Cell[CellGroupData[{
+
+Cell["Syntax Templates", "TemplatesSection",
+ CellID->231615265,ExpressionUUID->"b278b382-a2fa-314a-8845-f3ae608affbc"],
+
+Cell[BoxData[""], "Template",
+ CellLabel->"Additional Function Template",
+ CellID->98526930,ExpressionUUID->"f5c5d9bf-2cdd-2349-832e-711eb4e23606"],
+
+Cell[BoxData[""], "Template",
+ CellLabel->"Arguments Pattern",
+ CellID->220295429,ExpressionUUID->"93d42d30-06e3-0543-bc9e-81351076bb0a"],
+
+Cell[BoxData[""], "Template",
+ CellLabel->"Local Variables",
+ CellID->673565524,ExpressionUUID->"f6e31a40-ced1-3a4d-8210-836280544870"],
+
+Cell[BoxData[""], "Template",
+ CellLabel->"Color Equal Signs",
+ CellID->45683349,ExpressionUUID->"1c750499-a7a7-1e43-b38c-0be89b0cca62"]
+}, Closed]]
+}, Open  ]]
+},
+WindowSize->{700.5, 770.25},
+WindowMargins->{{4.5, Automatic}, {Automatic, 0}},
+TaggingRules-><|"Paclet" -> "QMRITools"|>,
+CellContext->"Global`",
+FrontEndVersion->"15.0 for Microsoft Windows (64-bit) (July 2, 2026)",
+StyleDefinitions->FrontEnd`FileName[{"Wolfram"}, "FunctionPageStylesExt.nb", 
+  CharacterEncoding -> "UTF-8"],
+ExpressionUUID->"e20f5f56-de77-0440-925e-bf8d1a05a278"
+]
+(* End of Notebook Content *)
+
+(* Internal cache information *)
+(*CellTagsOutline
+CellTagsIndex->{
+ "ExtendedExamples"->{
+  Cell[18282, 474, 487, 13, 42, "ExtendedExamplesSection",ExpressionUUID->"71f88d0d-8e83-f74f-992d-8fb30997515a",
+   CellTags->"ExtendedExamples",
+   CellID->549449006]}
+ }
+*)
+(*CellTagsIndex
+CellTagsIndex->{
+ {"ExtendedExamples", 26355, 710}
+ }
+*)
+(*NotebookFileOutline
+Notebook[{
+Cell[CellGroupData[{
+Cell[576, 22, 115, 1, 54, "ObjectName",ExpressionUUID->"103cb06a-3872-1841-a508-68bda8185618",
+ CellID->395111842],
+Cell[694, 25, 2404, 59, 140, "Usage",ExpressionUUID->"ca3aa292-28fb-3045-9f99-ed142520104a",
+ CellID->166896604],
+Cell[3101, 86, 128, 1, 19, "Notes",ExpressionUUID->"1423e3d4-a690-ba42-93f0-94c97758ed77",
+ CellID->858953942],
+Cell[3232, 89, 10349, 233, 611, "3ColumnTableMod",ExpressionUUID->"1eec7e3d-f39d-424d-937d-6cd308624d90",
+ CellID->374239997]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[13618, 327, 458, 13, 30, "SeeAlsoSection",ExpressionUUID->"b6ae4e7b-f59c-7044-b0b4-17a38fb868aa",
+ CellID->245740378],
+Cell[14079, 342, 1542, 40, 16, "SeeAlso",ExpressionUUID->"81839b6d-e5cc-5b48-972a-b1a1d86b762c",
+ CellID->79652835]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[15658, 387, 435, 12, 30, "TechNotesSection",ExpressionUUID->"b8a1f068-1162-6c42-b72f-8c2125cad65c",
+ CellID->135621489],
+Cell[16096, 401, 100, 1, 15, "Tutorials",ExpressionUUID->"bf9802d4-8c99-7e45-b7af-9c27d8d264dd",
+ CellID->271311863]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[16233, 407, 117, 1, 30, "MoreAboutSection",ExpressionUUID->"70d6dcaf-7c20-7b45-837d-b964e0c1aa75",
+ CellID->327091678],
+Cell[16353, 410, 99, 1, 15, "MoreAbout",ExpressionUUID->"8f41e711-f11d-7340-84ef-8a59961adbd5",
+ CellID->33817250]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[16489, 416, 472, 13, 30, "RelatedLinksSection",ExpressionUUID->"7404d905-e6bc-c044-b315-eaf9fafeacf9",
+ CellID->624015061],
+Cell[16964, 431, 101, 1, 15, "RelatedLinks",ExpressionUUID->"a7a90867-734c-5a44-8dc1-00ed337517ca",
+ CellID->1528882]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[17102, 437, 529, 14, 51, "ExamplesInitializationSection",ExpressionUUID->"db4aca0d-7e0a-f046-86e6-39e2bbbed6e5",
+ CellID->86441129],
+Cell[17634, 453, 166, 2, 35, "ExampleInitialization",ExpressionUUID->"7fd803db-8a56-5e44-865f-5cef464fa47b",
+ CellID->484883682]
+}, Open  ]],
+Cell[17815, 458, 442, 12, 52, "PrimaryExamplesSection",ExpressionUUID->"0245240d-4945-9942-a21b-0fd30839ac0c",
+ CellID->227359218],
+Cell[CellGroupData[{
+Cell[18282, 474, 487, 13, 42, "ExtendedExamplesSection",ExpressionUUID->"71f88d0d-8e83-f74f-992d-8fb30997515a",
+ CellTags->"ExtendedExamples",
+ CellID->549449006],
+Cell[18772, 489, 240, 5, 24, "ExampleSection",ExpressionUUID->"55ab378e-88a3-4944-884d-52d4db40543d",
+ CellID->86124177],
+Cell[19015, 496, 264, 5, 16, "ExampleSection",ExpressionUUID->"8a057f35-eb0d-cb46-9a40-e21a10bffa8d",
+ CellID->181963214],
+Cell[CellGroupData[{
+Cell[19304, 505, 243, 5, 16, "ExampleSection",ExpressionUUID->"a78c0125-568c-8f4a-8bdd-241659ee8480",
+ CellID->130906803],
+Cell[19550, 512, 255, 5, 18, "ExampleSubsection",ExpressionUUID->"70a466cd-3a45-2048-93fc-7658755d5433",
+ CellID->513021423],
+Cell[19808, 519, 254, 5, 16, "ExampleSubsection",ExpressionUUID->"81252d10-5125-3842-abf8-687fd5aeba57",
+ CellID->75303328],
+Cell[20065, 526, 252, 5, 16, "ExampleSubsection",ExpressionUUID->"e7d8bb17-622f-c74a-a7e7-f076706e7dca",
+ CellID->32798384],
+Cell[20320, 533, 253, 5, 16, "ExampleSubsection",ExpressionUUID->"3463940d-0ad9-114b-9582-e6318d63f9f4",
+ CellID->676650344],
+Cell[20576, 540, 246, 5, 16, "ExampleSubsection",ExpressionUUID->"f060aa99-125c-5540-9d81-c2e945161bd9",
+ CellID->1439622],
+Cell[20825, 547, 263, 5, 16, "ExampleSubsection",ExpressionUUID->"0cca0ede-6bb5-d747-87fe-dcb7a6e7b891",
+ CellID->42629497],
+Cell[21091, 554, 258, 5, 16, "ExampleSubsection",ExpressionUUID->"54ddaf90-6544-ca43-b77c-b2aa358cf7c6",
+ CellID->67512129],
+Cell[21352, 561, 255, 5, 16, "ExampleSubsection",ExpressionUUID->"189abfdc-c43c-b54b-ae60-eac9ec5cf23b",
+ CellID->25604813],
+Cell[21610, 568, 252, 5, 16, "ExampleSubsection",ExpressionUUID->"59bc5dce-ca01-e44e-bff3-3b3a7bbe8846",
+ CellID->827433814]
+}, Open  ]],
+Cell[21877, 576, 248, 5, 24, "ExampleSection",ExpressionUUID->"d57c80a9-209d-5a40-aeb0-044d2f458df1",
+ CellID->224061016],
+Cell[22128, 583, 258, 5, 16, "ExampleSection",ExpressionUUID->"bddb338d-fbd6-9b45-b187-d5be4a7b4916",
+ CellID->195950883],
+Cell[22389, 590, 251, 5, 16, "ExampleSection",ExpressionUUID->"19c4c18b-f403-6040-9b41-1278d701b1d7",
+ CellID->584355927],
+Cell[22643, 597, 256, 5, 16, "ExampleSection",ExpressionUUID->"f9fc4264-3c52-2249-a48c-3f0c5c376a36",
+ CellID->194461325],
+Cell[22902, 604, 248, 5, 16, "ExampleSection",ExpressionUUID->"2b2b6537-7f1f-d742-84fc-4700f151bbb8",
+ CellID->65896869]
+}, Open  ]],
+Cell[CellGroupData[{
+Cell[23187, 614, 110, 1, 53, "MetadataSection",ExpressionUUID->"cd5cee9f-3437-3845-ad1f-a7dac0d1a3bd",
+ CellID->254201272],
+Cell[23300, 617, 473, 11, 19, "History",ExpressionUUID->"adb39af6-e4c5-624d-8760-0b3aa261e2b0",
+ CellID->191806829],
+Cell[CellGroupData[{
+Cell[23798, 632, 484, 13, 15, "CategorizationSection",ExpressionUUID->"365109c4-a06a-c74d-8fee-a02edf0a3964",
+ CellID->149414892],
+Cell[24285, 647, 133, 2, 25, "Categorization",ExpressionUUID->"50c10f9d-0ee0-1248-8bd0-872712d14cf5",
+ CellID->18793051],
+Cell[24421, 651, 137, 2, 25, "Categorization",ExpressionUUID->"ec7cec46-3e8b-de45-b470-43d3042da9e9",
+ CellID->695863365],
+Cell[24561, 655, 134, 2, 25, "Categorization",ExpressionUUID->"c86febbf-e3b3-554b-a789-e1098a1a0593",
+ CellID->372990242],
+Cell[24698, 659, 152, 2, 25, "Categorization",ExpressionUUID->"60db3d8d-0912-5548-8557-131f0ad1e626",
+ CellID->139004003]
+}, Closed]],
+Cell[CellGroupData[{
+Cell[24887, 666, 109, 1, 15, "KeywordsSection",ExpressionUUID->"e4564222-78d0-9743-99a9-fff887eb2cb9",
+ CellID->23245865],
+Cell[24999, 669, 99, 1, 70, "Keywords",ExpressionUUID->"25907876-5b06-734f-9653-6f59012b1443",
+ CellID->655914213]
+}, Closed]],
+Cell[CellGroupData[{
+Cell[25135, 675, 119, 1, 15, "TemplatesSection",ExpressionUUID->"b278b382-a2fa-314a-8845-f3ae608affbc",
+ CellID->231615265],
+Cell[25257, 678, 147, 2, 70, "Template",ExpressionUUID->"f5c5d9bf-2cdd-2349-832e-711eb4e23606",
+ CellID->98526930],
+Cell[25407, 682, 137, 2, 70, "Template",ExpressionUUID->"93d42d30-06e3-0543-bc9e-81351076bb0a",
+ CellID->220295429],
+Cell[25547, 686, 135, 2, 70, "Template",ExpressionUUID->"f6e31a40-ced1-3a4d-8210-836280544870",
+ CellID->673565524],
+Cell[25685, 690, 136, 2, 70, "Template",ExpressionUUID->"1c750499-a7a7-1e43-b38c-0be89b0cca62",
+ CellID->45683349]
+}, Closed]]
+}, Open  ]]
+}
+]
+*)
+
+(* End of internal cache information *)
+

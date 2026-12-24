@@ -165,7 +165,7 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
   - `"Confidence"` → `ClassConfidence`, averaged
   - `"Both"`
   - `"Volume"` → a raw averaged volume (for pretrained reconstruction nets)
-- `MirrorInference -> True` (default `False`, also on `SegmentData`) runs each patch a second time left-right mirrored and
+- `MirrorInference -> True` (default `False`, also on `SegmentData`; on by default in Muscle-BIDS) runs each patch a second time left-right mirrored and
   averages the class probabilities before `ClassDecoder`/`ClassConfidence`. Doubles the network time. Last axis only, the
   only flip used in training (§8): level 4 of the net input (`{1,z,y,x}`, 2D `{z,1,y,x}`) and level 3 of its output
   (`{z,y,x,class}`); a net trained with `"Flip" -> False` should not use it.

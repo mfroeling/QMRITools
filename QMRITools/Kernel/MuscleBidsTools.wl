@@ -682,6 +682,7 @@ defaultConfig = <|
 		"Dimensions" -> "3D",
 		"Location" -> "Body",
 		"Method" -> Automatic,
+		"MirrorInference" -> True,
 		"MuscleMapEnvironment" -> Automatic
 	|>,
 	"Tractography" -><|
@@ -5737,7 +5738,11 @@ BidsSegmentRun["Automatic", {out_, vox_}, datType_] := Block[{segDim, location, 
 	(*-----*)AddToLog[{"Segmenting location using dimensions: ", location, " - ", segDim}, 4];
 	debugBids[{segDim, location, vox}];
 
-	segOpts = {SegmentationDimension -> segDim, TargetDevice -> ConfigLookup[datType, "Segment", "Device"]};
+	segOpts = {
+		SegmentationDimension -> segDim,
+		TargetDevice -> ConfigLookup[datType, "Segment", "Device"],
+		MirrorInference -> ConfigLookup[datType, "Segment", "MirrorInference"]
+	};
 	seg = SegmentData[{out, vox}, location, Monitor -> False, Sequence @@ segOpts];
 	{seg, <|
 		"SegmentData" -> OptionsToJSON[segOpts],
