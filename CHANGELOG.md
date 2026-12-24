@@ -16,6 +16,26 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.7** (December 2026): a better EPG T2 fit and an optional fat frequency shift in the Dixon fit. The EPG fit
+  simulates the slice profiles of the pulses for each B1. The fat signal is one peak with 15% water, or with the new
+  `EPGFatModel` option `"Jcoupling"` a J-coupled fat spectrum with 10% water, which gives a better water T2 in muscle
+  with much fat. Muscle-BIDS fits B1 from 0.3 to 1.0, because a B1 above 1 gives nearly the same signal as one below 1.
+  For `Dixon-A` with at least 6 echoes, `DixonFatShift` (off by default) fits the fat frequency shift relative to water
+  and gives it as a map. `DixonPhaseCorrection` takes the order of the phase field, uses only lean muscle that fits the
+  model, and is skipped when there is too little of it. Segmentation keeps the most certain label where parts overlap,
+  and `MirrorInference` averages with the left-right mirrored data. `ReconstructCSIdata` reconstructs CSI list/data
+  files, and `DenoiseCSIdata` takes 2D data. NIfTI compression is faster (`$NiiGzip`), and tracts are read and written
+  in world coordinates, also for TrackVis (`ExportTrackVis`, `ImportTrackVis`). In Muscle-BIDS the analysis is faster,
+  can use a second segmentation or Dixon dataset in its own block, and can be changed per subject; `MuscleBidsGUI` has
+  a Subjects tab. `ShowTrainLog` switches between training runs. `Icefire` and `Berlin` colors are new. Fixed: Dixon
+  echoes with a 180 degree phase flip are detected and corrected; a Dixon water-fat swap of one leg when the B0 echoes
+  are three steps apart; the B1 model, regularization and initial values of the AMARES fit; the coil combination of CSI data; sign and voxel order of
+  `DataToVector` for sparse data; the sign convention and spoiling of the J-coupling simulation; the analysis no longer
+  uses the data of the previous file when an import fails; Convert skips diffusion data without bval or bvec and keeps
+  the raw files. The versions 5.6.1-5.6.5 were not released.
+  **EPG water T2, fat fraction and B1 change on a rerun, most in fatty muscle, so do not mix them with earlier results.
+  Processed data is not redone by itself after changing `EPGFatModel`. Dixon fat fractions with phase correction,
+  AMARES fits with B1, CSI reconstructions and new segmentations can also change.**
 - **5.6** (December 2026): Muscle-BIDS keeps the scanner geometry from conversion to merge. NIfTI files carry the
   scanner position (`NiiFileGeometry`, `GeometryInfo`, `GeometryRescale`), and Merge orders, overlaps and cuts the
   stacks by that position. Stacks with another slice thickness are rescaled to that of most stacks, and a skipped merge

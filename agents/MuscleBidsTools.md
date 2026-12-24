@@ -388,7 +388,7 @@ name it as the suffix, append to `outTypes`.
 resolved against `defaultConfig` (`"ProcessSettings"`, likewise `"SegmentSettings"`, `"TractographySettings"`) plus
 `"ProcessVersion"`. Method settings:
 
-- Dixon: `DixonSource`, `Denoise`, `DixonPhaseEchos`, `DixonPhaseSettings` (Dixon-A), `DixonSettings`, `DixonT2Star`
+- Dixon: `DixonSource`, `Denoise`, `DixonFlippedEchos` (echoes corrected by `FixDixonFlips`, Dixon and Dixon-A), `DixonPhaseEchos`, `DixonPhaseSettings` (Dixon-A), `DixonSettings`, `DixonT2Star`
   (initial T2\* echo, fixed R2Water/R2Fat, definition of R2\*), `DixonPrecessionCheck` (`{Ratio, Result}`).
 - EPGT2: `Denoise`, `SliceProfile`, `EPGSettings`, `EPGCalibration`. Exp: `Denoise`, `T2FitSettings`.
 - dwi prep: `FlipPermute`, `RicianCorrection`, `Denoise`, `Registration`, `AnisotropicFilter`, registration keys. DTI:

@@ -4295,7 +4295,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 		data, mask, sig, snr, n, phii, phbpi, phbp, field, settingPro, suffix, types, magph, exist, denOpts,
 		dixOpts, phaseEchoes, phaseOpts, precRatio, precResult, t2prime, r2prime, rel, amp, r2w, r2f, ffc, t2sInfo,
 		prec, fixT2, recOut, scanOut, recSet, recJson, recVox, dixOut, sigs, corr, dbondw, phcal, auto, gof, dixAff,
-		recAff, bp, bpt, phs, fatsh
+		recAff, bp, bpt, phs, fatsh, flipped
 	},
 
 	(*get the context for exporting*)
@@ -4451,14 +4451,15 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 							{mag, ph} = Through[{Abs, Arg}[real + I imag]];
 							snr = SNRCalc[Mean@Transpose@mag, sig];
 							prec = ConfigLookup[datType, "Process", "DixonPrecessions"];
+							flipped = {};
 
 							Switch[datType["Process", "Method"],
 								(*Dixon processing scrip for multi echo gradient echo complex data as used in motion study*)
 								"Dixon" | "Dixon-A",
 
 								(*see if there are dixon flips*)
-								(*{{mag, ph, real, imag}, pos} = FixDixonFlips[{mag, ph, real, imag}];
-								(*-----*)If[pos=!={}, AddToLog[{"Found complex flips in volumes: ", pos}, 4]];*)
+								{{mag, ph, real, imag}, flipped} = FixDixonFlips[{mag, ph, real, imag}];
+								(*-----*)If[flipped =!= {}, AddToLog[{"Found and corrected 180 degree phase flips in echoes: ", flipped}, 4]];
 
 								(*calculated field maps*)
 								(*-----*)AddToLog[{"Starting field map calculation"}, 4, True];
@@ -4585,7 +4586,7 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 
 							(*settings used for the fit, exported with the data*)
 							settingPro = <|
-								"DixonSource" -> "QMRITools", "Denoise" -> OptionsToJSON[denOpts],
+								"DixonSource" -> "QMRITools", "Denoise" -> OptionsToJSON[denOpts], "DixonFlippedEchos" -> flipped,
 								"DixonPhaseEchos" -> phaseEchoes, "DixonPhaseSettings" -> OptionsToJSON[phaseOpts],
 								"DixonSettings" -> OptionsToJSON[dixOpts], "DixonT2Star" -> JSONSafe[t2sInfo],
 								"DixonPrecessionCheck" -> <|"Ratio" -> Round[precRatio, 0.001], "Result" -> precResult|>,

@@ -86,7 +86,9 @@ Output is {ratio, result}, where ratio is the residual of the current sense divi
 opposite sense and result is \"ok\" (ratio < 0.9), \"undecided\" or \"opposite precession fits better\" (ratio > 1.1)."
 
 FixDixonFlips::usage =
-"FixDixonFlips[{mag, phase, real, imag}] checks if any volumes are 180 degrees out of phase and corrects them."
+"FixDixonFlips[{mag, phase, real, imag}] checks if any echoes are 180 degrees out of phase and corrects them.
+The data is {z, echo, y, x} with at least 4 equally spaced echoes. The echoes are only corrected if the flips are clear in the whole volume.
+Output is {{mag, phase, real, imag}, echoes}, with echoes the list of corrected echoes."
 
 
 SimulateDixonSignal::usage = 
@@ -532,7 +534,7 @@ ObjectMasks[msk_] := Block[{lab},
 
 
 SelectAlias[comp_, b0_, proj_, echos_, dt_, fs_, objs_] := Block[{
-		size, mean, ref, kb, res, par, cand, kAll
+		size, mean, ref, kb, nAlias, res, shift, cand, kAll
 	},
 	(*field map ambiguity 10.1002/mrm.20654, offsets between disconnected regions 10.1002/mrm.10354*)
 	(*b0 in units of 1/dt, comp without decay and phases, proj on the residual space of the water fat model*)
@@ -545,12 +547,17 @@ SelectAlias[comp_, b0_, proj_, echos_, dt_, fs_, objs_] := Block[{
 	(*align the other objects to the mean b0 of the reference*)
 	kb = Round[mean[b0][[ref]] - mean[b0]];
 
-	(*model residual of the even and odd alias per object*)
-	res = AliasResidual[comp, #, Transpose[proj], echos, dt, fs] & /@ objs;
+	(*number of different aliases, the echo steps between the two echoes of b0*)
+	nAlias = Max[2, Round[dt / Mean[Differences[echos]]]];
 
-	(*one global alias, its parity from the residual summed over all objects, the reference takes the smallest field*)
-	par = First@Ordering[Table[Total@MapThread[#1[[Mod[#2 + p, 2] + 1]] &, {res, kb}], {p, 0, 1}]] - 1;
-	cand = Select[Range[-2, 2], EvenQ[# - par] &];
+	(*model residual of each alias per object*)
+	res = AliasResidual[comp, #, Transpose[proj], echos, dt, fs, nAlias] & /@ objs;
+
+	(*one global alias from the residual summed over all objects, the reference takes the smallest field*)
+	shift = First@Ordering[Table[
+		Total@MapThread[#1[[Mod[#2 + alias, nAlias] + 1]] &, {res, kb}]
+	, {alias, 0, nAlias - 1}]] - 1;
+	cand = Select[Range[-nAlias, nAlias], Divisible[# - shift, nAlias] &];
 	kAll = First@MinimalBy[cand, Abs[mean[b0][[ref]] + #] &];
 
 	(*each voxel gets the b0 alias of its object*)
@@ -558,7 +565,7 @@ SelectAlias[comp_, b0_, proj_, echos_, dt_, fs_, objs_] := Block[{
 ]
 
 
-AliasResidual[comp_, obj_, proj_, echos_, dt_, fs_] := Block[{pos, sig, wd},
+AliasResidual[comp_, obj_, proj_, echos_, dt_, fs_, nAlias_] := Block[{pos, sig, wd},
 	(*signals of the object as voxel rows*)
 	pos = Position[obj, 1];
 	sig = Transpose[Extract[#, pos] & /@ comp];
@@ -566,12 +573,12 @@ AliasResidual[comp_, obj_, proj_, echos_, dt_, fs_] := Block[{pos, sig, wd},
 	(*search window around each alias, from the fat shift fs*)
 	wd = Min[0.18 Abs[fs], 0.2 / dt];
 
-	(*per voxel the lowest residual within the window around the even and odd alias*)
+	(*per voxel the lowest residual within the window around each alias*)
 	(*variable projection residual 10.1002/mrm.21522*)
-	(*summed residual of the even and odd alias*)
+	(*summed residual of each alias*)
 	Table[Total[Min /@ Transpose@Table[
 		Total[Abs[sig . (Exp[-2 Pi I (k / dt + df) echos] proj)]^2, {2}]
-	, {df, -wd, wd, wd / 8}]], {k, 0, 1}]
+	, {df, -wd, wd, wd / 8}]], {k, 0, nAlias - 1}]
 ]
 
 
@@ -795,12 +802,38 @@ FixDixonFlips[{mag_,phase_,real_,imag_}]:=Block[{p,r,i},
 ]
 
 
-FindComplexFlips[real_,imag_]:=Block[{comp,diff,diffM,means},
-	comp=real+I imag;
-	diff=Differences[Transpose[comp]];
-	diffM=Median@Abs@diff;
-	means=MeanNoZero[Flatten[#]]&/@Abs[#-diffM&/@Abs[diff]];
-	Flatten[Position[Partition[Append[Boole[# > 2 Median[means] & /@ means],1], 2, 1], {1, 1}]] + 1
+FindComplexFlips[real_, imag_] := Block[{
+		nEcho, comp, mag, sel, trip, quad, signs, flips
+	},
+	(*needs at least four echoes*)
+	nEcho = Dimensions[real][[2]];
+	If[nEcho < 4, Return[{}, Block]];
+
+	(*unit signal of the voxels with enough signal, per echo*)
+	comp = Flatten /@ Transpose[real + I imag];
+	mag = Mean[Abs[comp]];
+	sel = Flatten[Position[DixonSignalMask[mag, Unitize[mag]], 1]];
+	comp = Sign[comp[[All, sel]]];
+
+	(*echo triplets without b0, products of neighbouring triplets also without bipolar phase*)
+	trip = Table[comp[[echo]]^2 Conjugate[comp[[echo - 1]] comp[[echo + 1]]], {echo, 2, nEcho - 1}];
+	quad = Re[Mean /@ (Most[trip] Rest[trip])];
+	trip = Re[Mean /@ trip];
+
+	(*no flips if all products are positive or if they are not clear*)
+	If[Min[quad] > 0 || Min[Abs[quad]] < 0.2, Return[{}, Block]];
+
+	(*sign per triplet, the overall sign follows the measured triplets*)
+	signs = FoldList[Times, 1, Sign[quad]];
+	If[signs . trip < 0, signs = -signs];
+
+	(*sign per echo, a triplet gives the sign between its first and last echo*)
+	flips = ConstantArray[1, nEcho];
+	Do[flips[[echo + 2]] = signs[[echo]] flips[[echo]], {echo, nEcho - 2}];
+
+	(*fewest flips in the odd and in the even echoes*)
+	Do[If[Total[flips[[start ;; ;; 2]]] < 0, flips[[start ;; ;; 2]] *= -1], {start, 2}];
+	Flatten[Position[flips, -1]]
 ]
 
 

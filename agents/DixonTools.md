@@ -33,6 +33,7 @@ this before changing that file. Code state: 5.6.0. Find functions with a grep fo
 ```text
 real, imag {z, echo, y, x}
   → background mask (Mask 15, MaskComponents -> 2, dilation 1) → PCADeNoise (complex, patch, kernel 5)
+  → FixDixonFlips    : echoes with a 180° phase flip multiplied by −1 (§6)
   → DixonPhase       : start maps {b0, t2star, phi0, phib} + echoes used, graph cut (§4)
   → DixonReconstruct : IDEAL per voxel, "CallDB" (>6 echoes) or "Fixed" (§5); BIDS drops phbpt at ≤ 4, phbp at ≤ 3 echoes
        → optional echo phase correction (DixonPhaseCorrection, §5b)
@@ -93,11 +94,12 @@ removed before the next:
      **centroid**; a corner anchor gave the equivalent alias pair). The θ0 map is wrapped to within half a cycle of it.
      Needed because the legs' true θ0 differ by about half the ambiguity, so aligning across the gap is ill-posed (Q27).
      Only with equal echo spacing, else skipped with `DixonPhase::spacing` (Q29).
-  2. **B0 parity** (`AliasResidual`): water-fat residual of the even and odd alias, **each minimised per voxel over
-     ±min(0.18 fs, 0.2/dt)** (non-overlapping windows). Without that refinement a biased start B0 picks the wrong one
-     (at 3 T alias 500 Hz and fat shift 434 Hz are 66 Hz apart). One global parity from the residual summed over
+  2. **B0 alias class** (`AliasResidual`): with the two echoes N steps apart there are N different aliases (at least 2 are
+     tested; N = 2 for ΔTE 1 ms and echoes {2, 4}, 3 for the clinical 6-echo scans). Water-fat residual of each, **minimised
+     per voxel over ±min(0.18 fs, 0.2/dt)** (non-overlapping windows). Without that refinement a biased start B0 picks the wrong one
+     (at 3 T alias 500 Hz and fat shift 434 Hz are 66 Hz apart). One global class from the residual summed over
      objects, after aligning objects by mean B0.
-  3. **B0 alias** within the parity (k ∈ −2…2): the reference takes the smallest mean field.
+  3. **B0 alias** within the class (k ∈ −N…N): the reference takes the smallest mean field.
 - T2* from a log fit of the magnitude from the first echo after 0.75 · in-phase period.
 - **`GraphCutField`** (`DixonGraphCut`, default 3 = block size, `False` = off; Q15), on data with θ0 and decay removed:
   1. Data term: VARPRO residual `r(f) = c0 + 2 Re Σ c_τ e^(2πi f τ)` (amplitudes projected out, φ0 absorbed); the c_τ
@@ -179,7 +181,7 @@ Both off by default; off gives output identical (`===`) to the code without them
   `Weights`, `Coordinates` (`Scanner`/`Millimeter`/`Voxel`), `Basis`, `Coefficients` (rad), `Units`. BIDS exports
   `phcal`, `dbond`, `dbondw`, json `DixonCorrection`.
 - Shared helpers: `DixonAmpComplex`, `DixonAmpMatrix`, `DixonComplexSignal`, `DixonSignalPD`, `DixonFatFraction`,
-  `DixonSignalMask`, `DixonGeometryType`, `ObjectMasks` (`AlignBipolar`, `SelectAlias`). `FitGradientMap`
+  `DixonSignalMask` (also `FindComplexFlips`), `DixonGeometryType`, `ObjectMasks` (`AlignBipolar`, `SelectAlias`). `FitGradientMap`
   (GeneralTools) solves with `LeastSquares` on a monomial basis.
 
 ## 5c. Fat frequency shift (`DixonFatShift`)
@@ -212,6 +214,12 @@ Off by default. The susceptibility of fat shifts its frequency relative to water
 
 - **`DixonToPercent`**: magnitude discrimination (Liu 2007) in both modes, minor = 1 − major/|W+F| (can be slightly
   negative). `clip` only sets the range. For ROI means use `DixonClipFraction -> False`.
+- **`FixDixonFlips`**: Philips sometimes reconstructs single echoes with the phase 180° off: the whole volume, all
+  tissues, normal magnitude, also the first echo or two echoes. The fit cannot describe it and FF is wrong in the whole
+  stack. `FindComplexFlips` uses the mean unit triplet T_n = `S_n² / (S_{n−1} S_{n+1})` (B0 cancels, a flip of echo n
+  changes the sign of T_{n−1} and T_{n+1}) and T_n T_{n+1}, in which the bipolar phase cancels too. The products give the
+  sign pattern, the triplets the overall sign. Nothing is changed when all products are positive or one is unclear
+  (|Re| < 0.2). Needs ≥ 4 equally spaced echoes. Flipping all odd or all even echoes is the θ0 alias, so it is not a flip.
 - **`SimulateDixonSignal`**: `fr` is the **water** fraction, TE and T2 in s (Q18).
 - **`FindInPhaseEchos`**: ranks pairs by in-phase-ness, phase difference, distance, first echo; fallback `{1, n}`.
 - **`OptimizeDixonEcho`**: Manipulate with the condition number of A only.
@@ -224,7 +232,7 @@ Off by default. The susceptibility of fat shifts its frequency relative to water
   start B0.
 - **With ΔTE = 1 ms a 500 Hz B0 error is a sign flip on every other echo**, which the bipolar phase models exactly. With
   bipolar terms fitted, IDEAL cannot fix a wrong alias; only `DixonPhase` can.
-- Whole-leg swaps came from the lost DC (Q4) and alias selection (Q5, Q25, Q27, Q28). Phantom: offsets to 300 Hz,
+- Whole-leg swaps came from the lost DC (Q4) and alias selection (Q5, Q25, Q27, Q28, Q34). Phantom: offsets to 300 Hz,
   −434 Hz (locked on fat) and a 300 Hz jump between legs all give the correct B0.
 - Remaining: isolated voxels (0.2–0.4%) at fat/muscle edges (Q16) and sub-block striping where two minima are equally
   deep (Q15).
@@ -251,7 +259,7 @@ Signal `msk Exp[-40 t + 2πi(φ0 + B0 t + (−1)^e θ0)] ((1 − FF) + FF fatBas
 | `DixonPhase`, `ApplyPhase`, `DotAc` | start maps; compiled helpers |
 | `RestoreDC`, `AlignBipolar`, `BipolarPlane`, `SelectAlias`, `AliasResidual`, `ObjectMasks` | DC restore, θ0 per object, B0 alias (§4) |
 | `GraphCutField`, `BlockSum`, `EdgeParts`, `GraphCutCandidatesC` | graph cut start B0 |
-| `FixDixonFlips`, `FindComplexFlips` | 180° volume flips (commented out in BIDS) |
+| `FixDixonFlips`, `FindComplexFlips` | 180° echo flips (§6) |
 | `DixonReconstruct`, `DixonFit`, `TotalPhase`, `InOutPhase`, `DixonFitC`, `DixonFitFC` | IDEAL fit |
 | `DixonPhaseMap`, `DixonGeometryType`, `DixonSpatialBasis`, `DixonFixBond`, `DixonReferenceBond` | §5b |
 | `DixonShiftMatrix`, `DixonShiftFat`, `DixonSmoothShift` | §5c |
@@ -304,9 +312,15 @@ Kept so they are not fixed again.
 | Q28 ✔ | θ0 plane on the hip | **Fixed.** Signal⁸-weighted triplet slopes made one plane over the joined pelvis too steep → unit-weight `Sign[trip]`. |
 | Q29 ✔ | unequal echo spacing | **Guarded.** Steps differing > 1 % skip `AlignBipolar` with `DixonPhase::spacing`. |
 | Q32 ✔ | `DixonPhaseCorrection` in very fatty muscle | **Fixed.** The field was fitted on swapped fat, skin, bone edges and bladder (~350 mrad instead of ≤ 50, FF 8–24 pp too low) → only voxels that fit the model, skipped below 5% of the body. |
+| Q33 ✔ | `FixDixonFlips` | **Fixed.** Compared magnitudes of echo differences: missed a flipped first echo and one of two flipped echoes, and was off in BIDS → echo triplets (§6), on in `Dixon` and `Dixon-A`. |
+| Q34 ✔ | `SelectAlias` with echoes 3 steps apart | **Fixed.** Only the even and odd alias were tested, so aliases +1 and −1 counted as the same: one leg swapped after the graph cut → one residual per echo step (§4). |
 
 ### Validation record
 
 Regression sets for the alias fixes (author's data, BIDS settings; the stack lists are with the author): Q25 on 42
 stacks (37 identical, 4 swapped calves fixed); Q27 on 31 stacks, all symmetric and clean, θ0 within 0.01–0.03 of the raw
 triplet θ0; Q28 on 11 hip stacks. Rerun the relevant set after changing `DixonPhase`.
+Q33 on 84 stacks (6 and 10 echoes, 1.5 and 3 T): flips found only in the two stacks that have them; one echo flipped by
+hand was found in 83, and one stack with unclear triplets was left alone.
+Q34 on 54 whole stacks: 52 keep their alias, the swapped leg is repaired, one more stack gets a better alias with nearly the
+same maps; output identical for echoes 2 steps apart. Test alias choices on whole stacks: 12 slices did not show the swap.
