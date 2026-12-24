@@ -19,7 +19,8 @@ This page summarises what each major version of QMRITools brought, with a short 
 - **5.7** (December 2026): a better EPG T2 fit and an optional fat frequency shift in the Dixon fit. The EPG fit
   simulates the slice profiles of the pulses for each B1. The fat signal is one peak with 15% water, or with the new
   `EPGFatModel` option `"Jcoupling"` a J-coupled fat spectrum with 10% water, which gives a better water T2 in muscle
-  with much fat. Muscle-BIDS fits B1 from 0.3 to 1.0, because a B1 above 1 gives nearly the same signal as one below 1.
+  with much fat. Muscle-BIDS and the defaults of `EPGT2Fit` and `CreateT2Dictionary` use B1 from 0.3 to 1.0, because a B1
+  above 1 gives nearly the same signal as one below 1.
   For `Dixon-A` with at least 6 echoes, `DixonFatShift` (off by default) fits the fat frequency shift relative to water
   and gives it as a map. `DixonPhaseCorrection` takes the order of the phase field, uses only lean muscle that fits the
   model, and is skipped when there is too little of it. Segmentation keeps the most certain label where parts overlap,

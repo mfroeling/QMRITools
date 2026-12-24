@@ -158,7 +158,8 @@ DictT2Range::usage =
 "DictT2Range is an option for CreateT2Dictionary and EPGT2Fit. is specifies the range and step of the t2 values in the dictionary {min, max, step} in ms."
 
 DictB1Range::usage = 
-"DictB1Range is an option for CreateT2Dictionary and EPGT2Fit. It specifies the range and step of the b1 values in the dictionary {min, max, step}."
+"DictB1Range is an option for CreateT2Dictionary and EPGT2Fit. It specifies the range and step of the b1 values in the dictionary {min, max, step}.
+A b1 above 1 gives nearly the same signal as one below 1. With EPGFatModel \"Jcoupling\" the maximum is 1."
 
 DictT2fRange::usage = 
 "DictT2fRange is an option for CreateT2Dictionary and EPGT2Fit. is specifies the range and step of the t2 fat values in the dictionary {min, max, step} in ms. 
@@ -188,6 +189,7 @@ The water signal fraction of adipose tissue in the fat model is then also reduce
 
 
 EPGT2Fit::jcoup = "The \"Jcoupling\" fat model needs slice profiles, a shift {excitation, refocusing} and a dictionary method.";
+EPGT2Fit::jcoupb1 = "The \"Jcoupling\" fat model needs a DictB1Range between 0.3 and 1, not `1`.";
 
 CalibrateEPGT2Fit::data = "Not enough data points for calibration, the default values are returned."
 
@@ -680,7 +682,7 @@ fatWatFr = <|"EPG" -> 0.15, "Jcoupling" -> 0.1|>;
 fatWatT2 = 20.;
 
 (*default lipid t2 for each fat model*)
-fatLipT2 = <|"EPG" -> 160, "Jcoupling" -> 210|>;
+fatLipT2 = <|"EPG" -> 160, "Jcoupling" -> 220|>;
 
 (*fat tissue signal from lipid and water signal, g is the water signal fraction*)
 MixFatWater[fat_, wat_, g_] := (1. - g) fat + g wat
@@ -898,7 +900,7 @@ DictionaryMinSearchi[{dict_, dictMat_, vals_}, ydat_, {maxx_, maxy_, maxz_}] := 
 
 Options[EPGT2Fit]= {
 	EPGRelaxPars -> {1400., 365.},
-	DictB1Range -> {0.5, 1.4, 0.02}, 
+	DictB1Range -> {0.3, 1., 0.02}, 
 	DictT2Range -> {15., 45., 0.2}, 
 
 	EPGFitFat -> True,
@@ -943,6 +945,10 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 	If[OptionValue[EPGFatModel] === "Jcoupling" && 
 		!(VectorQ[OptionValue[EPGFatShift]] && ListQ[First[angle]] && OptionValue[EPGMethod] =!= "NLLS"),
 		Return[Message[EPGT2Fit::jcoup]; $Failed]
+	];
+	If[OptionValue[EPGFatModel] === "Jcoupling" && 
+		!(0.3 <= OptionValue[DictB1Range][[1]] && OptionValue[DictB1Range][[2]] <= 1),
+		Return[Message[EPGT2Fit::jcoupb1, OptionValue[DictB1Range]]; $Failed]
 	];
 
 	(*Get Input*)
@@ -1293,7 +1299,7 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 
 	(*grids of the calibration dictionary, 1comp: pure lipid, 2comp: also fit the water t2, 2compF: fixed water t2*)
 	met = OptionValue[EPGMethodCal];
-	b1vals = N@Range[0.5, 1.1, 0.02];
+	b1vals = N@Range[0.5, 1., 0.02];
 	t2fvals = N@Range[If[met === "1comp", 20., 100.], 300., 1.];
 	t2wvals = N@If[met === "2comp", Range[10., 50., 1.], {fatWatT2}];
 	g = FatWaterSignalFraction[{T1m, T1f}, OptionValue[EPGRepetitionTime] - Times @@ echo, fatWatFr[OptionValue[EPGFatModel]]];
@@ -1357,7 +1363,7 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 
 
 Options[CreateT2Dictionary] = {
-	DictB1Range -> {0.5, 1.4, 0.01}, 
+	DictB1Range -> {0.3, 1., 0.01}, 
 	DictT2Range -> {10., 70., 0.2}, 
 	DictT2fRange -> {100., 200., 2.},
 
@@ -1488,6 +1494,8 @@ fatT2Ratio = {1., 0.977, 0.689, 0.574, 0.676, 0.409};(*t2 of each system relativ
 
 fatJScale = 0.71;(*scales the j values of the fat systems, 7 Hz becomes 5 Hz*)
 
+fatChainJ = 7.;(*j between neighbouring CH2 groups of the chain in Hz, https://doi.org/10.1002/mrm.24340*)
+
 JcouplingDictionary[echo_, t1_, ang_, shift_, field_, t2vals_, b1vals_] := JcouplingDictionary[echo, t1, ang, shift, field, t2vals, b1vals] = Block[{
 		b1lib, t2lib, signals, times, func, t2sys
 	},
@@ -1508,42 +1516,71 @@ JcouplingDictionary[echo_, t1_, ang_, shift_, field_, t2vals_, b1vals_] := Jcoup
 
 
 (* ::Subsubsection::Closed:: *)
+(*JcouplingFatSystems*)
+
+
+JcouplingFatSystems[] := Block[{systems, protons},
+	systems = AssociationMap[GetSpinSystem, fatSystems];
+	protons = Total[Flatten[Values[systems][[All, 3]]]];
+	(*one more coupled CH2 at the chain end and next to the double bond*)
+	(*https://doi.org/10.1002/nbm.3387*)
+	Do[
+		systems[name] = JcouplingAddChain[systems[name]]
+	, {name, {"fatEnd", "fatDouble"}}];
+	(*take the added protons from the uncoupled chain*)
+	systems[["fatMet", 3]] -= Total[Flatten[Values[systems][[All, 3]]]] - protons;
+	(*scale the j values*)
+	MapAt[fatJScale # &, Values[systems], {All, 1}]
+]
+
+JcouplingAddChain[{sysJ_, sysS_, scale_, sysSi_, names_, it_, name_}] := Block[{nSpins, chain, coupling},
+	nSpins = Length[sysS];
+	(*copy the 1.3 ppm protons and couple the copies to the originals*)
+	chain = Flatten[Position[sysSi, 1.3]];
+	coupling = PadRight[sysJ, nSpins + {2, 2}];
+	coupling[[chain, nSpins + {1, 2}]] = fatChainJ;
+	{coupling, Join[sysS, sysS[[chain]]], Join[scale, scale[[chain]]], Join[sysSi, sysSi[[chain]]], Join[names, names[[chain]]], Range[nSpins + 2], name}
+]
+
+
+(* ::Subsubsection::Closed:: *)
 (*JcouplingFatLibrary*)
 
 
 JcouplingFatLibrary[echo_, t1_, ang_, shift_, field_] := JcouplingFatLibrary[echo, t1, ang, shift, field] = Block[{
-		nEcho, te, b1vals, t2vals, systems, hams, protons, samples, slice, shifts, funcs, angles, tasks, states, signals
+		nEcho, te, b1vals, t2vals, systems, hams, counts, protons, samples, slice, shifts, funcs, angles, tasks, states, signals
 	},
 	(*j-coupled signal of each fat system on a coarse grid {system, b1, t2, echo}*)
 	debugEPG["building j-coupled fat library, T1 ", t1, ", field ", field];
 	{nEcho, te} = echo;
-	b1vals = N@Range[0.3, 1.4, 0.1];
+	b1vals = N@Range[0.3, 1., 0.1];
 	t2vals = {40., 75., 140., 300.};
 
 	(*spin systems with scaled j values and the number of protons*)
-	systems = MapAt[fatJScale # &, GetSpinSystem[#], 1] & /@ fatSystems;
-	hams = SimHamiltonian[#, FieldStrength -> field] & /@ systems;
-	(*normal matrices for the parallel kernels*)
-	hams = hams /. mat_SparseArray :> Normal[mat];
+	systems = JcouplingFatSystems[];
+	(*spin matrices with grouped protons, several sets per system*)
+	hams = QMRITools`JcouplingTools`Private`SimHamiltonianGroup[#, field] & /@ systems;
+	counts = Length /@ hams;
+	hams = Flatten[hams, 1];
 	protons = Total[Flatten[systems[[All, 3]]]];
 
-	(*slice shift of each spin in samples {system, pulse, spin}, shift is defined for 3.4 ppm*)
-	shifts = Outer[Times, shift, 4.7 - #[[4]]]/3.4 & /@ systems;
+	(*slice shift of each group in samples {set, pulse, group}, shift is defined for 3.4 ppm*)
+	shifts = Outer[Times, shift, 4.7 - ("shifts" /. #[[2]])]/3.4 & /@ hams;
 	(*every second slice position around the middle of the fat spectrum*)
 	samples = Last[Dimensions[ang]];
 	slice = N@Range[-samples, samples, 2] + shift[[1]] (4.7 - 3.1)/3.4;
 
-	(*angles of each spin {system, b1, pulse, position, spin}*)
+	(*angles of each group {set, b1, pulse, position, group}*)
 	funcs = Table[
 		Interpolation[Transpose[{Range[0., samples - 1.], ProfileAtB1[profile, b1]}], 
 			"ExtrapolationHandler" -> {(0.) &, "WarningMessage" -> False}]
 	, {b1, b1vals}, {profile, ang}];
 	angles = Table[
-		Transpose[func[[pulse]][Abs[slice - #]] & /@ system[[pulse]]]
-	, {system, shifts}, {func, funcs}, {pulse, 2}];
+		Transpose[func[[pulse]][Abs[slice - #]] & /@ set[[pulse]]]
+	, {set, shifts}, {func, funcs}, {pulse, 2}];
 
-	(*echo states of every system, b1 and t2, averaged over the slice*)
-	tasks = Tuples[{Range[Length[systems]], Range[Length[b1vals]], t2vals}];
+	(*echo states of every set, b1 and t2, averaged over the slice*)
+	tasks = Tuples[{Range[Length[hams]], Range[Length[b1vals]], t2vals}];
 	DistributeDefinitions[
 		QMRITools`JcouplingTools`Private`SequenceCPMGi, QMRITools`JcouplingTools`Private`SimApply,
 		QMRITools`JcouplingTools`Private`SimRotateM, QMRITools`JcouplingTools`Private`SimPhaseM,
@@ -1557,13 +1594,19 @@ JcouplingFatLibrary[echo_, t1_, ang_, shift_, field_] := JcouplingFatLibrary[ech
 	(*signals scaled to one proton and to the slice average of the epg signal*)
 	signals = MapThread[Re[I (Function[state, SimSignal[state, hams[[#1[[1]], 2]]]] /@ #2)] &, {tasks, states}];
 	signals = 4. signals/protons 4 Length[slice]/(4 samples - 3);
-	signals = ArrayReshape[signals, {Length[systems], Length[b1vals], Length[t2vals], nEcho}];
+	signals = ArrayReshape[signals, {Length[hams], Length[b1vals], Length[t2vals], nEcho}];
+	(*sum the sets of each system*)
+	signals = Total /@ TakeList[signals, counts];
 	{b1vals, t2vals, ToPackedArray[N@signals]}
 ]
 
-JcouplingSliceState[{din_, ham_}, {te_, nEcho_}, relax_, {excite_, refocus_}] := Mean@MapThread[
-	QMRITools`JcouplingTools`Private`SequenceCPMGi[din, ham, {te, nEcho}, relax, {#1, #2}, 1.] &
-, {excite, refocus}]
+JcouplingSliceState[{din_, ham_}, {te_, nEcho_}, relax_, {excite_, refocus_}] := Block[{excited},
+	(*simulate only the positions with excitation, average over all positions*)
+	excited = UnitStep[Max /@ Abs[excite] - 10.^-6];
+	Total@MapThread[
+		QMRITools`JcouplingTools`Private`SequenceCPMGi[din, ham, {te, nEcho}, relax, {#1, #2}, 1.] &
+	, {Pick[excite, excited, 1], Pick[refocus, excited, 1]}]/Length[excite]
+]
 
 
 (* ::Section:: *)

@@ -98,8 +98,10 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   pooled B1 (§6).
 - **B1 below 0.5 is real at 3 T** in the centre of the thighs (dielectric shading): echo2/echo1 of 1.7–1.8, above the
   model maximum at 0.5. The BIDS range starts at 0.3.
-- **The BIDS range ends at 1.0**: B1 above and below 1 look alike, and a higher limit gives jumps in the map (Q27). A real
-  B1 above 1 reads as a value below 1.
+- **Every B1 range ends at 1.0** (BIDS, function defaults, calibration, J-coupled library): B1 above and below 1 look
+  alike, and a higher limit gives jumps in the map (Q27). A real B1 above 1 reads as a value below 1, the same for water
+  and fat although their slices are shifted: 1.1 reads as 0.85–0.9, 1.2 as 0.75–0.78, 1.3 as 0.68. Noise-free, water T2 then reads
+  1–2 ms too long up to 50% fat, 3 ms at B1 1.3; at 80% fat 2 ms at B1 1.1, 4–5 ms at 1.2 and 8 ms at 1.3.
 - **Output order.** `EPGT2Fit` returns `{{T2map, T2fatMap, B1Map}, {wat, fat, fatMap}, residual}`, plus the calibration
   when `OutputCalibration -> True` and `EPGCalibrate -> True`. `residual` is the RMS over echoes in signal units.
 
@@ -132,15 +134,22 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 - Only the lipid signal and the water fraction of adipose tissue change; the calibration and the fit are the same. In BIDS it is
   the config key `EPGFatModel`, default `"EPG"`.
 - Six spin systems (`fatSystems`, [JcouplingTools.md](JcouplingTools.md) §5), each a `SequenceCPMG` train with hard
-  pulses. `JcouplingFatLibrary` simulates them on a coarse grid (B1 0.3–1.4 step 0.1, four T2 values, every second slice
+  pulses. `JcouplingFatLibrary` simulates them on a coarse grid (B1 0.3–1.0 step 0.1, four T2 values, every second slice
   sample), `JcouplingDictionary` interpolates over B1 and 1/T2 with the decay taken out and sums them. Both are cached
-  per kernel session. The library is the expensive part: minutes, once per protocol.
+  per kernel session. The library is the expensive part, once per protocol. Equal protons are simulated as one group
+  (`SimHamiltonianGroup`, [JcouplingTools.md](JcouplingTools.md) §2), and `JcouplingSliceState` skips slice positions
+  without excitation; both leave the signal unchanged.
+- **Coupling along the chain.** `JcouplingFatSystems` takes the six systems of `GetSpinSystem` and couples one more 1.3 ppm
+  CH2 (`fatChainJ`, 7 Hz) to the CH2 of `fatEnd` and `fatDouble`. Without it the J loss of the late echoes comes back,
+  which the measured signal does not do (Breitkreutz et al., NMR Biomed 2015, 10.1002/nbm.3387). The added protons come
+  out of `fatMet`, so the total stays 101.4. More CH2 groups, or one at `fatStart`, give the same signal.
+  `GetSpinSystem` itself is not changed, because the spectral basis functions use it.
 - **Slice shift per spin.** Each spin has its own excitation and refocusing displacement,
   `{shiftEx, shiftRef} (4.7 − ppm)/3.4`. Coupled partners can lie several mm apart (5.3 against 1.3 and 2.0 ppm), so
   often only one of them is refocused and most of the J evolution cancels. With only the difference between the pulses
   the J decay of the first echoes is much too strong. The duration of the pulses hardly matters.
 - **T2.** One T2fat, that of the 1.3 ppm resonance, with fixed ratios between the systems (`fatT2Ratio`). It reads
-  about 200 ms where the single peak model reads 150–170 ms, so do not compare them, and set `DictT2fValue` to match
+  200–230 ms where the single peak model reads 150–170 ms, so do not compare them, and set `DictT2fValue` to match
   without calibration.
 - **J values are scaled.** `fatJScale = 0.71` multiplies the J matrix of the fat systems when the library is built, so 7 Hz
   acts as 5 Hz (user decision). A tuned value: with it one setting fits both tested protocols (Q28). `GetSpinSystem` keeps
@@ -214,13 +223,14 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   protocol, T2fat 100–300 ms or 20–300 for `"1comp"`, 1 ms step), mixed with the water-in-fat signal at the water signal
   fraction, one free amplitude per entry, best entry per fat voxel, median over voxels. Global, so no start-value
   dependence; under a second once cached.
-- **B1 limited to 0.5–1.1 in the calibration.** In subcutaneous fat the summed cost has a second, lower minimum at the
+- **B1 limited to 0.5–1.0 in the calibration.** In subcutaneous fat the summed cost has a second, lower minimum at the
   upper B1 bound (residual about 20% lower at B1 ≈ 1.45 on one stack). Most likely the model mimics something it lacks,
   such as fat J-coupling, with an unrealistic B1; the neighbouring muscle shows B1 ≈ 1. T2fat barely depends on it (142
-  vs 143.5 ms), but the limited range keeps the logged calibration B1 physical (1.02 ± 0.07).
+  vs 143.5 ms; a limit of 1.0 or 1.1 differs at most 1 ms on five stacks, with both fat models), but the limited range
+  keeps the logged calibration B1 physical.
 - The water fraction is fixed on purpose (user decision, and Keene): a fitted fraction is too variable.
 - Output `{median, sd}` per parameter. With fewer than 5 fat voxels: message `CalibrateEPGT2Fit::data`, no fit, and the
-  defaults (`{160, 1}` for `"2compF"`, `{210, 1}` with the J-coupled model; `fatLipT2`). BIDS logs the calibrated values and writes them as `EPGCalibration` to the json,
+  defaults (`{160, 1}` for `"2compF"`, `{220, 1}` with the J-coupled model; `fatLipT2`). BIDS logs the calibrated values and writes them as `EPGCalibration` to the json,
   so a fallback shows as exactly these numbers.
 - Only use `"2comp"`/`"2compF"` together with `DictT2IncludeWater -> True` (and `"1comp"` without), otherwise the
   calibration and the dictionary use different fat models.
@@ -255,10 +265,11 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | `ProfileAtB1` | Relaxometry | angle profile at one B1, also used by `SimulateSliceEPG` with its full context |
 | `FatDictionary` | Relaxometry | fat signals of the chosen `EPGFatModel` |
 | `JcouplingDictionary`, `JcouplingFatLibrary`, `JcouplingSliceState` | Relaxometry | J-coupled fat signals: interpolated, coarse grid, one slice average; uses private functions of JcouplingTools |
+| `JcouplingFatSystems`, `JcouplingAddChain` | Relaxometry | fat spin systems with one extra coupled CH2 and scaled J values |
 | `ShiftPulseProfile` | Relaxometry | mirror profiles, shift the fat refocusing profile |
 | `ErrorFunc2M`, `NonLinearEPGFit(i)` | Relaxometry | NLLS fit of T2 and B1 |
 | `fatWatFr`, `fatWatT2`, `fatLipT2`, `MixFatWater` | Relaxometry | adipose tissue model, water fraction and fallback fat T2 per fat model |
-| `fatSystems`, `fatT2Ratio`, `fatJScale` | Relaxometry | constants of the J-coupled fat |
+| `fatSystems`, `fatT2Ratio`, `fatJScale`, `fatChainJ` | Relaxometry | constants of the J-coupled fat |
 | `LeastSquaresC`, `PseudoInverseC`, `LeastSquaresErrorC`, ... | Relaxometry | compiled linear amplitude fits |
 | `DictionaryMinSearch(i)`, `DictionaryB1Cost` | Relaxometry | dictionary search; per-voxel cost per B1 for pooling |
 | `EPGT2Fit`, `CalibrateEPGT2Fit` | Relaxometry | main fit, T2fat calibration |
@@ -284,8 +295,7 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | Q23 | validation data | **Open, needs data.** The analysis behind Q18–Q20 used blocks, not muscles, and no Dixon. A dataset with Dixon and segmentations is needed to repeat it per muscle and to explain the low-fat T2 shift between toolbox 4.3 and 5.3. |
 | Q24 | one peak per EPG (§3) | **Intentional.** The default fat is one shifted lipid resonance plus water in fat: simple and fast. The J-coupled model is the option (§4). |
 | Q25 | EPG against Dixon fat fraction | **Open.** Highly correlated (muscle r 0.99) but the EPG reads higher, most at 30–50% fat (up to 17 points), with both fat models. Added fat in the mixing test is recovered, so the difference is probably in the signals; magnetization transfer from the other slices is a possible cause, not tested. |
-| Q27 | B1 on both sides of 1 | **BIDS fixed, function defaults open.** With the B1 simulated profile, signals at B1 = 1 − x and about 1 + x are nearly equal (0.8 and 1.15 differ 0.9%), so the fit can pick the wrong side: B1 rises to 1.3 around a dark spot and then jumps to 0.5. Water T2 hardly changes. `DictB1Range` up to 1.0 gives smooth maps, up to 1.1 leaves a rim. BIDS uses 0.3–1.0; the defaults of `EPGT2Fit` and `CreateT2Dictionary` still go up to 1.4. |
-| Q28 | fat model per protocol | **Open.** With the published J values the J-coupled model over-corrects water T2 on the 13 × 10 ms protocol, even without water in fat (+3 ms at 70% fat; +9 ms with 10% at 30 ms). The single peak with 15% water at 20 ms stays within 3 ms up to 80% fat on both tested protocols (10%: down to −7 ms). BIDS keeps `"EPG"`, now with 15% (user decision). Real subcutaneous fat wants about half of the simulated J loss on both protocols (0.4–0.9 at 7.6 ms, 0.3–0.5 at 10 ms with 8% water in fat). At 7.6 ms the loss is small (4% of echo 1 at echo 4) and the error hardly shows, at 10 ms it is 10%. Ruled out: the CPMG code (equal to an independent density matrix simulation), instant against shaped pulses, longer CH2 chains, the pulses of the protocol, an error shared with muscle water, and the fat composition (the 10 ms data want 0.5–1 double bonds, Dixon measures 2.9 in the same fat), the T2 ratios of the fat groups, and a wrong ratio between the slice gradients (no value improves both protocols and the muscle fit). A fat shift 1.25–1.5 times larger at the same slab thickness fits both protocols better, but needs pulses with a 20–33% lower bandwidth, while the simulated excitation agrees with the protocol within 3%: a tuning factor, do not build it in. No missing scale factor: J, ppm, slice shift, proton weights and crusher phases all match a known answer. J values × 0.71 fit pure fat of both protocols best (the effect goes with J²), × 0.5 or frequencies × 0.5 or 2 do not. In the mixing test J × 0.71 with 10% water at 20 ms stays within 2.5 ms up to 80% fat on both protocols. The lowest published J values (chain end 7.5, allylic 6.5, glycerol 4.4 and 5.6 Hz) explain only a part: 6.5 ms error at 70% fat on the 10 ms protocol instead of 9. So × 0.71 is tuning, chosen on the same stacks, and is built in as `fatJScale`; check it on new data or an oil phantom before making `"Jcoupling"` the default. Reason unknown. |
+| Q28 | fat model per protocol | **Open.** With the published J values the J-coupled model over-corrects water T2 on the 13 × 10 ms protocol, even without water in fat (+3 ms at 70% fat; +9 ms with 10% at 30 ms). The single peak with 15% water at 20 ms stays within 3 ms up to 80% fat on both tested protocols (10%: down to −7 ms). BIDS keeps `"EPG"`, now with 15% (user decision). Real subcutaneous fat wants about half of the simulated J loss on both protocols (0.4–0.9 at 7.6 ms, 0.3–0.5 at 10 ms with 8% water in fat). At 7.6 ms the loss is small (4% of echo 1 at echo 4) and the error hardly shows, at 10 ms it is 10%. Ruled out: the CPMG code (equal to an independent density matrix simulation), instant against shaped pulses, the pulses of the protocol, an error shared with muscle water, and the fat composition (the 10 ms data want 0.5–1 double bonds, Dixon measures 2.9 in the same fat), the T2 ratios of the fat groups, and a wrong ratio between the slice gradients (no value improves both protocols and the muscle fit). A fat shift 1.25–1.5 times larger at the same slab thickness fits both protocols better, but needs pulses with a 20–33% lower bandwidth, while the simulated excitation agrees with the protocol within 3%: a tuning factor, do not build it in. No missing scale factor: J, ppm, slice shift, proton weights and crusher phases all match a known answer. J values × 0.71 fit pure fat of both protocols best (the effect goes with J²), × 0.5 or frequencies × 0.5 or 2 do not. In the mixing test J × 0.71 with 10% water at 20 ms stays within 2.5 ms up to 80% fat on both protocols. The lowest published J values (chain end 7.5, allylic 6.5, glycerol 4.4 and 5.6 Hz) explain only a part: 6.5 ms error at 70% fat on the 10 ms protocol instead of 9. So × 0.71 is tuning, chosen on the same stacks, and is built in as `fatJScale`; check it on new data or an oil phantom before making `"Jcoupling"` the default. Reason unknown. One more coupled CH2 (§4) removes part of the difference: J × 0.71 with 10% water at 20 ms then stays within 1 ms up to 80% fat on both protocols (four stacks at 7.6 ms, one at 10 ms). Published J values with that CH2 still fail on the 10 ms protocol (6.5 ms error with 5% water, 15.5 ms with 10%). |
 | Q29 | residual of the B1 simulated profile | **Open.** In real low-fat muscle the residual is 7–19% higher than with the scaled profile, in all tested stacks, although the profile matches a full pulse simulation. The pulses of the scanner may differ from their description. |
 
 Ask the user before fixing an open one.
@@ -307,6 +317,7 @@ Kept so they are not fixed again.
 | Q15 ✔ | B1 smoothing | **Fixed.** The median filter of voxelwise B1 set the background to 1 and could not remove noise on the B1 > 1 plateau. Replaced by pooled cost (§6). The plateau itself is physics: pooled patches can still sit at the upper bound. |
 | Q20 ✔ | adipose stand-in (§4) | **Fixed.** Fat was only one lipid peak with 10% water, which stands in for J-coupling. Now `EPGFatModel -> "Jcoupling"` as an option. |
 | Q26 ✔ | B1 and the slice profile | **Fixed.** The angle profile was multiplied by B1, up to 30% error in an echo at B1 0.4. Now simulated per B1 (§3). Changes B1 maps, hardly the T2 of low-fat muscle. |
+| Q27 ✔ | B1 on both sides of 1 | **Fixed.** With the B1 simulated profile, signals at B1 = 1 − x and about 1 + x are nearly equal (0.8 and 1.15 differ 0.9%), so the fit could pick the wrong side: B1 rose to 1.3 around a dark spot and then jumped to 0.5. All ranges now end at 1.0 (up to 1.1 still left a rim). |
 
 ### Validation (synthetic phantom)
 

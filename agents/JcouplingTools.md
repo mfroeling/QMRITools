@@ -13,6 +13,7 @@ all agent docs: [AGENTS.md](../AGENTS.md). House style: [CodeStyle.md](CodeStyle
   its correction for the removed weak couplings.
 - Fat composition: Hamilton et al., JMRI 2017, 10.1002/jmri.25453 (adipose tissue triglyceride composition at 3 T).
 - J-coupling in CPMG: Allerhand, J Chem Phys 1966; Stables et al., J Magn Reson 1999; Hardy et al., JMRI 1992.
+- Equal protons as one larger spin (composite particle model): Diehl, Jones & Bernstein, Can J Chem 1965, 10.1139/v65-011.
 - Coherence pathways and spoiling: Bodenhausen, Kogler & Ernst, J Magn Reson 1984.
 
 ---
@@ -43,6 +44,11 @@ sig          = SimSignal[dout, ham]      or   {fids, d} = SimReadout[dout, ham, 
   `Fx`, `Fy`, `Fz` are in the structure. The density matrix is 2^n × 2^n, so cost grows as 4^n to 8^n.
 - **Hamiltonian**: chemical shift plus full I·I coupling (strong coupling included). The eigensystem is stored, and
   `SimEvolveM` builds exp(−iHt) from it as `Transpose[U] . D . Conjugate[U]` (`Eigensystem` returns rows).
+- **Grouped spins** (`SimHamiltonianGroup`, private): protons with the same shift, scale and couplings act as one larger
+  spin: a CH2 as spin 1 or 0, a CH3 as spin 3/2 (once) or 1/2 (twice). It returns `{din, ham}` for every combination,
+  with the keys that `SequenceCPMGi` and `SimSignal` need; the total signal is the sum over the combinations, exact and
+  with much smaller matrices (`fatStart` at most 27 instead of 64). `"shifts"` and the flip angles are then per group. The
+  two protons of a glycerol CH2 have different couplings and stay separate. Used by the J-coupled fat of the EPG fit.
 - **Pulses**: hard pulses. `SimRotate[din, ham, angle, phase]` rotates all spins about an axis at `phase` in the
   transverse plane, `angle` is one value or a list with one angle per spin (matrix from `SimRotateM`). `SimAddPhase` is a rotation about Fz: what a gradient does at one position.
 - **Readout**: `SimSignal` gives −Tr(ρ·Σ scale·I−)/2^n (§3); `SimReadout` evolves in steps of 1/bandwidth and applies the line
@@ -117,6 +123,7 @@ sig          = SimSignal[dout, ham]      or   {fids, d} = SimReadout[dout, ham, 
 | --- | --- |
 | `GetSpinSystem`, `MakeSpinSystem`, `SysToMat`, `SysTable` | spin systems, J matrix, table view |
 | `SimHamiltonian` | operators, Hamiltonian and its eigensystem |
+| `SimHamiltonianGroup`, `SimSpinMatrix` | the same for grouped equal protons, several small systems; matrices of any spin |
 | `SimEvolve`, `SimEvolveM` | free evolution (propagator from the eigensystem) |
 | `SimRotate`, `SimRotateM`, `SimAddPhase`, `SimPhaseM`, `SimSpoil` | hard pulse, z rotation, spoiling |
 | `PackComplex`, `SimApply` | packed matrix, apply a propagator to the density matrix |
@@ -150,6 +157,7 @@ Ask the user before fixing an open one.
 
 ### Validation
 
+- `SimHamiltonianGroup`: the echo train of all six fat systems, with an angle per group, equals `SimHamiltonian` to 2e-14.
 - Hahn echo of an AX system equals an independent Kronecker-product calculation to 1e-8; AB transitions match the
   analytic lines.
 - CPMG of an uncoupled spin with 180° refocusing equals `EPGSignal` up to a constant factor.

@@ -289,6 +289,68 @@ SimHamiltonian[sisI_,OptionsPattern[]]:=Block[{
 ]
 
 
+(* ::Subsection::Closed:: *)
+(*SimHamiltonianGroup*)
+
+
+SimHamiltonianGroup[sys_, field_] := Block[{
+		sysJ, sysS, scale, groups, first, couplings, offsets, spinSets, dims, ops, embed, Hix, Hiy, Hiz, ham, valD, matU
+	},
+	(*group the spins with the same shift, scale and couplings, composite particle model*)
+	(*https://doi.org/10.1139/v65-011*)
+	{sysJ, sysS, scale} = sys[[;; 3]];
+	sysJ = sysJ + Transpose[sysJ];
+	groups = Gather[Range[Length[sysS]],
+		sysS[[#1]] == sysS[[#2]] && scale[[#1]] == scale[[#2]] && Delete[sysJ[[#1]], {{#1}, {#2}}] == Delete[sysJ[[#2]], {{#1}, {#2}}] &];
+	first = groups[[All, 1]];
+	couplings = 2. Pi sysJ[[first, first]];
+	offsets = -2. Pi field GyromagneticRatio["1H"] sysS[[first]];
+
+	(*total spins of each group with the number of times they occur*)
+	spinSets = Tuples[Table[
+		{Length[group]/2 - flip, Binomial[Length[group], flip] - Binomial[Length[group], flip - 1]}
+	, {group, groups}, {flip, 0, Floor[Length[group]/2]}]];
+
+	Table[
+		(*angular momentum operators of each group in the product basis*)
+		dims = 2 spinSet[[All, 1]] + 1;
+		embed[mat_, pos_] := KroneckerProduct[IdentityMatrix[Times @@ dims[[;; pos - 1]]], mat, IdentityMatrix[Times @@ dims[[pos + 1 ;;]]]];
+		ops = Table[embed[#, pos] & /@ SimSpinMatrix[spinSet[[pos, 1]]], {pos, Length[dims]}];
+		{Hix, Hiy, Hiz} = Transpose[ops];
+
+		(*hamiltonian with chemical shift and coupling*)
+		ham = Total[offsets Hiz] + Sum[
+			couplings[[pos1, pos2]] Sum[op[[pos1]] . op[[pos2]], {op, {Hix, Hiy, Hiz}}]
+		, {pos2, Length[dims]}, {pos1, pos2 - 1}];
+		{valD, matU} = Eigensystem[Re[N[ham]]];
+
+		(*same structure as SimHamiltonian, the readout counts how often the spin set occurs*)
+		{Total[Hiz], {
+			"shifts" -> sysS[[first]],
+			"nSpins2" -> 2^Length[sysS],
+			"Ix" -> Hix,
+			"Fx" -> Total[Hix],
+			"Fz" -> Total[Hiz],
+			"wFxy" -> Times @@ spinSet[[All, 2]] Total[scale[[first]] (Hix - I Hiy)],
+			"Hval" -> valD,
+			"Hvec" -> matU
+		}}
+	, {spinSet, spinSets}]
+]
+
+
+(* ::Subsection::Closed:: *)
+(*SimSpinMatrix*)
+
+
+SimSpinMatrix[spin_] := Block[{levels, raise},
+	(*angular momentum matrices {Ix, Iy, Iz} for any spin*)
+	levels = N@Range[spin, -spin, -1];
+	raise = N@Table[If[col == row + 1, Sqrt[spin (spin + 1) - levels[[row]] levels[[col]]], 0.], {row, Length[levels]}, {col, Length[levels]}];
+	{(raise + Transpose[raise])/2, (raise - Transpose[raise])/(2 I), DiagonalMatrix[levels]}
+]
+
+
 (* ::Subsection:: *)
 (*Excite and evolve*)
 
