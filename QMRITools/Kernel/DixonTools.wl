@@ -87,8 +87,9 @@ opposite sense and result is \"ok\" (ratio < 0.9), \"undecided\" or \"opposite p
 
 FixDixonFlips::usage =
 "FixDixonFlips[{mag, phase, real, imag}] checks if any echoes are 180 degrees out of phase and corrects them.
-The data is {z, echo, y, x} with at least 4 equally spaced echoes. The echoes are only corrected if the flips are clear in the whole volume.
-Output is {{mag, phase, real, imag}, echoes}, with echoes the list of corrected echoes."
+The data is {z, echo, y, x} with at least 4 equally spaced echoes. The whole volume is checked first and
+then each separate body part, e.g. a leg, of at least 5% of the volume with signal. Echoes are only corrected if the flips are clear.
+Output is {{mag, phase, real, imag}, echoes}, with echoes the list of corrected echoes, or one list per body part if they differ."
 
 
 SimulateDixonSignal::usage = 
@@ -796,28 +797,59 @@ RuntimeOptions -> {"Speed", "WarningMessages" -> False}, Parallelization -> True
 
 SyntaxInformation[FixDixonFlips] = {"ArgumentsPattern" -> {{_, _, _, _}}};
 
-FixDixonFlips[{mag_,phase_,real_,imag_}]:=Block[{p,r,i},
-	p = FindComplexFlips[real,imag];
-	{If[p==={},
-		{mag,phase,real,imag}, 
-		r = real;r[[All,p]]=-r[[All,p]];
-		i = imag;i[[All,p]]=-i[[All,p]];
-		Through[{Abs,Arg,Re,Im}[r+I i]]
-	],p}
+FixDixonFlips[{mag_, phase_, real_, imag_}] := Block[{
+		comp, mask, flips, objs, flipObj, objFlips, step, ref, even, extra
+	},
+	comp = real + I imag;
+	mask = Unitize[Total[Transpose[Abs[comp]]]];
+
+	(*echoes that are flipped in the whole volume*)
+	flips = FindComplexFlips[comp, mask];
+	comp[[All, flips]] *= -1;
+
+	(*separate body parts of at least 5% of the mask*)
+	objs = ObjectMasks[DeleteSmallComponents[MorphologicalComponents[mask], Round[0.05 Total[mask, -1]]]];
+	If[Length[objs] < 2, objs = {}];
+
+	(*echoes that are flipped in only some of the body parts*)
+	flipObj = Function[{obj, echoes}, Do[comp[[All, echo]] *= 1 - 2 obj, {echo, echoes}]];
+	objFlips = FindComplexFlips[comp, #] & /@ objs;
+	If[Flatten[objFlips] =!= {},
+		MapThread[flipObj, {objs, objFlips}];
+
+		(*mean phase step between the echoes per part, the parts without flips are the reference*)
+		step = Total[Transpose[Sign[comp[[All, 2 ;;]] Conjugate[comp[[All, ;; -2]]]]]];
+		step = Total[# step, -1] & /@ objs;
+		ref = Total[step Boole[# === {} & /@ objFlips]];
+		If[ref == 0, ref = First[MaximalBy[step, Abs]]];
+
+		(*also flip the even echoes of a part with the opposite step*)
+		even = Range[2, Dimensions[comp][[2]], 2];
+		extra = MapThread[If[#1 =!= {} && Re[#2 Conjugate[ref]] < 0, even, {}] &, {objFlips, step}];
+		MapThread[flipObj, {objs, extra}];
+
+		(*one list of echoes per body part*)
+		flips = MapThread[SymmetricDifference[flips, SymmetricDifference[#1, #2]] &, {objFlips, extra}]
+	];
+
+	{If[flips === {},
+		{mag, phase, real, imag},
+		Through[{Abs, Arg, Re, Im}[comp]]
+	], flips}
 ]
 
 
-FindComplexFlips[real_, imag_] := Block[{
+FindComplexFlips[compI_, mask_] := Block[{
 		nEcho, comp, mag, sel, trip, quad, signs, flips
 	},
 	(*needs at least four echoes*)
-	nEcho = Dimensions[real][[2]];
+	nEcho = Dimensions[compI][[2]];
 	If[nEcho < 4, Return[{}, Block]];
 
 	(*unit signal of the voxels with enough signal, per echo*)
-	comp = Flatten /@ Transpose[real + I imag];
+	comp = Flatten /@ Transpose[compI];
 	mag = Mean[Abs[comp]];
-	sel = Flatten[Position[DixonSignalMask[mag, Unitize[mag]], 1]];
+	sel = Flatten[Position[DixonSignalMask[mag, Flatten[mask]], 1]];
 	comp = Sign[comp[[All, sel]]];
 
 	(*echo triplets without b0, products of neighbouring triplets also without bipolar phase*)

@@ -34,7 +34,7 @@ this before changing that file. Code state: 5.6.0. Find functions with a grep fo
 ```text
 real, imag {z, echo, y, x}
   → background mask (Mask 15, MaskComponents -> 2, dilation 1) → PCADeNoise (complex, patch, kernel 5)
-  → FixDixonFlips    : echoes with a 180° phase flip multiplied by −1 (§6)
+  → FixDixonFlips    : echoes with a 180° phase flip multiplied by −1, whole volume and per body part (§6)
   → DixonPhase       : start maps {b0, t2star, phi0, phib} + echoes used, graph cut (§4)
   → DixonReconstruct : IDEAL per voxel, "CallDB" (>6 echoes) or "Fixed" (§5); BIDS drops phbpt at ≤ 4, phbp at ≤ 3 echoes
        → optional echo phase correction (DixonPhaseCorrection, §5b)
@@ -222,12 +222,17 @@ Off by default. The susceptibility of fat shifts its frequency relative to water
 
 - **`DixonToPercent`**: magnitude discrimination (Liu 2007) in both modes, minor = 1 − major/|W+F| (can be slightly
   negative). `clip` only sets the range. For ROI means use `DixonClipFraction -> False`.
-- **`FixDixonFlips`**: Philips sometimes reconstructs single echoes with the phase 180° off: the whole volume, all
-  tissues, normal magnitude, also the first echo or two echoes. The fit cannot describe it and FF is wrong in the whole
-  stack. `FindComplexFlips` uses the mean unit triplet T_n = `S_n² / (S_{n−1} S_{n+1})` (B0 cancels, a flip of echo n
+- **`FixDixonFlips`**: Philips sometimes reconstructs single echoes with the phase 180° off: the whole volume or one
+  leg only, all tissues, normal magnitude, also the first echo or two echoes. The fit cannot describe it and FF is wrong there.
+  `FixDixonFlips` first corrects the whole volume, then checks every separate part of the mask (`ObjectMasks`, at least 5% of the
+  mask) on the corrected data. Echoes: one list, or one list per part when the parts differ.
+  `FindComplexFlips` uses the mean unit triplet T_n = `S_n² / (S_{n−1} S_{n+1})` (B0 cancels, a flip of echo n
   changes the sign of T_{n−1} and T_{n+1}) and T_n T_{n+1}, in which the bipolar phase cancels too. The products give the
   sign pattern, the triplets the overall sign. Nothing is changed when all products are positive or one is unclear
   (|Re| < 0.2). Needs ≥ 4 equally spaced echoes. Flipping all odd or all even echoes is the θ0 alias, so it is not a flip.
+  Between body parts that alias does matter: {2, 5} instead of {4, 5, 6} in one leg is a B0 jump of 1/(2 ΔTE) between the legs, and
+  `SelectAlias`, which takes one alias class for all objects, then swaps the good leg. So a part with flips also gets its even
+  echoes flipped when its mean phase step between echoes is opposite to that of the parts without flips.
 - **`SimulateDixonSignal`**: `fr` is the **water** fraction, TE and T2 in s (Q18).
 - **`FindInPhaseEchos`**: ranks pairs by in-phase-ness, phase difference, distance, first echo; fallback `{1, n}`.
 - **`OptimizeDixonEcho`**: Manipulate with the condition number of A only.
@@ -323,6 +328,7 @@ Kept so they are not fixed again.
 | Q33 ✔ | `FixDixonFlips` | **Fixed.** Compared magnitudes of echo differences: missed a flipped first echo and one of two flipped echoes, and was off in BIDS → echo triplets (§6), on in `Dixon` and `Dixon-A`. |
 | Q34 ✔ | `SelectAlias` with echoes 3 steps apart | **Fixed.** Only the even and odd alias were tested, so aliases +1 and −1 counted as the same: one leg swapped after the graph cut → one residual per echo step (§4). |
 | Q35 ✔ | `DixonFatShift` in nearly pure fat | **Fixed.** The final fit started from the B0 and phases of the fit with a free shift, which drift without water: 2–6% of the fat voxels swapped → starts from the short fit, 57–76% fewer swaps, other voxels nearly the same. |
+| Q36 ✔ | flips in one leg | **Fixed.** `FixDixonFlips` averaged over the whole volume, so a flip in one leg made the products unclear and nothing was corrected → also checked per body part (§6). |
 
 ### Validation record
 
