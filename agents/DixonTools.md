@@ -195,12 +195,14 @@ Off by default. The susceptibility of fat shifts its frequency relative to water
    the model fits only db; other fat models are used as they are.
 3. `DixonSmoothShift`, in-plane: weights (FF (1−FF))² · signal², radius 2, going over to a radius 4 mean where the weights
    are low and to 0 where there is no water or no fat nearby.
-4. Full `DixonFit` with Δ fixed (mode 1). `DixonFitFC` (output filter) and `DixonFixBond` use the same Δ.
+4. Full `DixonFit` from the maps of step 1, with Δ fixed (mode 1). `DixonFitFC` (output filter) and `DixonFixBond` use the same Δ.
 
 - Output `"FatShift"` in ppm in the 7th element, positive towards water; BIDS key `DixonFatShift`, map `fatsh`. In lean muscle and pure fat it is filled in, not
   measured: the noise per voxel is ~0.2 ppm at 5% FF, 0.05 at 20%, 0.02 at 50% (10 echoes, SNR 40).
 - `DixonFitC` has one body with a switch (`mode` 0 off, 1 fixed, 2 fitted); mode 0 costs nothing measurable. With Δ the
   matrix differs per voxel, so ρ comes from `CholeskySolve` instead of `matAi`. The last output is always Δ in Hz.
+- **Why step 4 does not start from step 2**: in nearly pure fat the shift is not determined, so B0 drifts with it and the
+  final fit swaps. Only the shift of step 2 is used (Q35).
 - **Why db is fixed in step 2**: free db and Δ trade off, the shift gets noisier and lower. **Why separate start
   phases**: one shared phase is less noisy in theory, but swaps in pure fat pulled the smoothed shift down in vivo.
 - Fewer than 6 echoes: skipped (`::shift`). 6 echoes with 1 ms spacing are poor (noise ~3x that of 10), 1.5 ms is better.
@@ -314,6 +316,7 @@ Kept so they are not fixed again.
 | Q32 ✔ | `DixonPhaseCorrection` in very fatty muscle | **Fixed.** The field was fitted on swapped fat, skin, bone edges and bladder (~350 mrad instead of ≤ 50, FF 8–24 pp too low) → only voxels that fit the model, skipped below 5% of the body. |
 | Q33 ✔ | `FixDixonFlips` | **Fixed.** Compared magnitudes of echo differences: missed a flipped first echo and one of two flipped echoes, and was off in BIDS → echo triplets (§6), on in `Dixon` and `Dixon-A`. |
 | Q34 ✔ | `SelectAlias` with echoes 3 steps apart | **Fixed.** Only the even and odd alias were tested, so aliases +1 and −1 counted as the same: one leg swapped after the graph cut → one residual per echo step (§4). |
+| Q35 ✔ | `DixonFatShift` in nearly pure fat | **Fixed.** The final fit started from the B0 and phases of the fit with a free shift, which drift without water: 2–6% of the fat voxels swapped → starts from the short fit, 57–76% fewer swaps, other voxels nearly the same. |
 
 ### Validation record
 

@@ -1072,7 +1072,6 @@ DixonReconstruct[{real_, imag_}, echo_, {b0i_, t2i_, ph0i_, phbi_}, OptionsPatte
 			(*fit the shift per voxel, limited to 0.5 ppm*)
 			ppmHz = GyromagneticRatio[OptionValue[DixonNucleus]] Times @@ OptionValue[{DixonPrecessions, DixonFieldStrength}];
 			result = DixonFit[complex, RotateDimensionsLeft[phi], mask, vec, matS, fitSel, {eta, maxItt}, {shift, 2, 0.5 Abs[ppmHz], con}, par];
-			phi[[fitSel]] = result[[nS + 3 ;; -2]];
 
 			(*smooth the shift using the water and fat signals of this fit*)
 			sigS = DixonComplexSignal[result[[1 ;; nS]], con];
