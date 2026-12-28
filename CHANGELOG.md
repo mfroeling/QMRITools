@@ -16,6 +16,12 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.8.2** (December 2026): `SegmentData` is faster and splits the data in fewer patches on the GPU. The memory estimate of the 3D
+  networks is now based on measurements for the CPU and the GPU, and the automatic `MaxMemorySize` for the GPU is 6 GB, before
+  it was 8 GB. An existing `MaxMemorySize` setting can give other patch sizes. `Monitor` also shows the time for the network
+  preparation. `ClassifyData` and `SplitDataForSegmentation` accept `{data, vox, mask}` to use an existing mask, and
+  `FindPatchDim` has the target device as optional fourth argument. The confidence of `SegmentData` and
+  `ApplySegmentationNetwork`, and `PatchesToData` without labels, now give a normal array, before it was a `SparseArray`.
 - **5.8.1** (December 2026): all 2D and 3D muscle segmentation networks of the shoulder, hip, upper leg and lower leg are
   newly trained. The 3D networks and the 2D hip network were already in 5.8, the other 2D networks are new. New
   segmentations can differ from those made with 5.6 or earlier. Muscle-BIDS Merge keeps the fasciculation map `fasc` 0 or

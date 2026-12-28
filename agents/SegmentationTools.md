@@ -109,7 +109,7 @@ SegmentData[{data, vox}, what, opts]            overloads: data | {data,vox} | d
   4D -> data[[All,1]]
   rescale vox -> {6,1.5,1.5} (3D) or {vox1,1.5,1.5} (2D)   ONLY if vox =!= {1,1,1}
   Mask[..,10] -> MaskData -> AutoCropData
-  SplitDataForSegmentation[data, what]  -> {{patches, pts, dim}, loc}         (§4.1)
+  SplitDataForSegmentation[{data, vox, mask}, what]  -> {{patches, pts, dim}, loc}   (§4.1), mask is reused by ClassifyData
   check Net2D/Net3D exists for every loc, else Return[$Failed]
   per part: ApplySegmentationNetwork[part, netAsset, NetworkOutput->...]      (§4.2)
             ReplaceLabels[seg, {loc, side}, what]                             train labels -> output labels
@@ -143,7 +143,7 @@ Key facts:
    making training data.
 
 `ClassifyData` runs the `"Body"` classifier on 2D slice images (`MakeClassifyImage`). It returns per-slice
-`"Side"` and `"Position"` values. The side is the most frequent value. **The classifier always runs on CPU.**
+`"Side"` and `"Position"` values. With `{data, vox, mask}` it uses that mask, otherwise it makes one. The side is the most frequent value. **The classifier always runs on CPU.**
 `SplitDataForSegmentation` hard-codes `TargetDevice->"CPU"` for it.
 
 `FindBodyPos` fits a monotone integer staircase to the noisy per-slice position labels with
@@ -157,7 +157,7 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
 
 - Single dataset: accepts an array, a nii path, or a 4D array (takes `[[All,1]]`). It autocrops, pads by
   `DataPadding`, then calls `FindPatchDim` to pick the **largest patch that fits `MaxMemorySize`** (default 32 GB on
-  CPU, 8 GB on GPU). `ChangeNetDimensions` resizes the net, `DataToPatches` cuts the data, each patch is normalised
+  CPU, 6 GB on GPU). `ChangeNetDimensions` resizes the net, `DataToPatches` cuts the data, each patch is normalised
   (`NormalizeData[.., "Uniform"]`; for a 2D net each slice on its own, as in training), and the patches go through the net (`WorkingPrecision` is `"Mixed"` on a Windows
   GPU, otherwise `"Real32"`).
 - `NetworkOutput`:
@@ -177,7 +177,12 @@ so the thigh net does not run over the whole pelvis, where it was never trained.
 `FindPatchDim`: patch sizes are multiples of the net's downsampling factor
 (`Input / MinEncodingOut`). A 2D net uses the full slice. For a 3D net, when over budget, it shrinks z first (down to
 about ¼ of the in-plane size), then the larger in-plane dimension (down to 75 % of the ratio), then the other. The
-reported memory is divided by 4 (an empirical factor).
+memory of a 3D net is `fixed + scale * netMem`, with `netMem` all layer outputs and weights in 16 bit, scaled from the
+stored patch size to the new one, so the net is not built for it. The same value is
+used for the budget (90% of the limit) and the report. `{fixed, scale}` is measured per device (argument `dev`):
+`{1.1, 0.32}` on the GPU, first call, and `{1., 1.15}` on the CPU. On the GPU `"Mixed"` uses the same memory as
+`"Real32"`. Measure again when the net architecture or the Mathematica version changes: peak `nvidia-smi` memory minus
+idle, in a fresh kernel with `SetMXenvironment["StartSegment"]`. The 2D estimate is not calibrated.
 
 ## 5. Patching
 
@@ -185,8 +190,9 @@ reported memory is divided by 4 (an empirical factor).
   evenly. If `dim <= patch`, there is one range `{1,dim}` and the patch is **zero-padded on the right** by `GetPatch`.
 - `DataToPatches[dat, patch, nPatch|"All", PatchNumber->, PatchPadding->]` returns `{patches, ranges}`. Passing
   `ranges` instead extracts at known positions. That is how the segmentation is cut identically to the data.
-- `PatchesToData[patches, ranges, dim]` **averages** overlaps (SparseArray sums divided by unitized counts) and clips
-  the right-side padding.
+- `PatchesToData[patches, ranges, dim]` **averages** overlaps (`AveragePatches`, zeros do not count) and clips
+  the right-side padding. It returns a packed array: the confidence has a value in every voxel, sparse is slower and larger.
+  Binary label masks stay sparse (`PatchesToDataI`), a normal array per label would fill the memory.
 - `PatchesToData[patches, ranges, dim, labels]` works **per label**: it merges each label's binary masks, keeps only
   the largest connected component (`SmoothMask[MaskComponents->1]`), resolves overlaps (`RemoveMaskOverlaps`), and
   calls `MergeSegmentations`. **This is where "one cluster per muscle" is enforced.**
@@ -425,7 +431,7 @@ producer-status grid (Produced/Used per link), and check `ReadLinkL` timeouts (1
 | `GetNeuralNet` / `GetNeuralNetI` / `NeuralNetFunc` | cached net loading |
 | `ImportITKLabels`, `MuscleLabelToName`, `MuscleNameToLabel` | label files |
 | `ClassifyData`, `FindBodyPos` | body position/side |
-| `PatchesToData`, `PatchesToDataI` | patches → volume |
+| `PatchesToData`, `PatchesToDataI`, `AveragePatches` | patches → volume |
 | `DataToPatches`, `GetPatch`, `GetPatchRanges`, `GetPatchRangeI` | volume → patches |
 | `SetMXenvironment` | MXNet env presets `StartSegment`/`StartTrain`/`Reset` |
 | `SegmentData` | inference entry |

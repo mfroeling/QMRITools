@@ -1281,7 +1281,7 @@ FindMiddle[dataIn_, "Legs", opts:OptionsPattern[]] := Block[{
 	dat = dataIn;
 	fDat = Flatten[dat];
 	(*dat = Clip[dat, {0, Quantile[Pick[fDat, Unitize[fDat], 1], .75]}];*)
-	dat = Clip[dat, {0, Quantile[Select[fDat, # != 0 &], .75]}];
+	dat = Clip[dat, {0, Quantile[Pick[fDat, Unitize[fDat], 1], .75]}];
 	dat = N@Nest[Mean, dat, ArrayDepth[dat] - 1];
 	len = Length[dat];
 	max = 0.85 len;

@@ -100,7 +100,8 @@ ClassifyData::usage =
 "ClassifyData[data, method] classifies the input data using the Body classification network. 
 Method \"Body\" returns {side, positions}. Any method containing \"Side\" returns the detected side only. 
 Any other method returns the raw network output.
-ClassifyData[{data, vox}, method] additionally gives the voxel size, used for the slice ranges of the positions. Without vox {5, 1, 1} mm is assumed."
+ClassifyData[{data, vox}, method] additionally gives the voxel size, used for the slice ranges of the positions. Without vox {5, 1, 1} mm is assumed.
+ClassifyData[{data, vox, mask}, method] uses the given mask instead of making one."
 
 
 ShowTrainLog::usage =
@@ -158,6 +159,7 @@ Output is {patches, ranges} where ranges can be passed to PatchesToData."
 FindPatchDim::usage =
 "FindPatchDim[net, dim] finds the largest patch size for the network net that fits within 8 GB for data of dimensions dim {z, y, x}.
 FindPatchDim[net, dim, lim] uses a maximum memory of lim GB.
+FindPatchDim[net, dim, lim, dev] uses the memory need of target device dev, which can be \"CPU\" (default) or \"GPU\".
 Output is {memory in GB, patch size}."
 
 PatchesToData::usage =
@@ -217,6 +219,7 @@ SplitDataForSegmentation[data, what] splits for the specified region. What can b
 SplitDataForSegmentation[data, seg] splits both data and segmentation identically for \"Legs\".
 SplitDataForSegmentation[data, seg, what] does the same for the specified region.
 In all cases data can also be {data, vox}, vox is used for the slice ranges of the locations. Without vox {5, 1, 1} mm is assumed.
+With {data, vox, mask} the mask is used for the classification instead of making one.
 Output is {{patches, ranges, dim}, locations}."
 
 
@@ -307,6 +310,7 @@ previous run left off."
 
 MaxMemorySize::usage = 
 "MaxMemorySize is an option for SegmentData and ApplySegmentationNetwork. Defines the maximum memory a patch can use in GB.
+Automatic uses 32 GB for the CPU and 6 GB for the GPU.
 Lower values give more and smaller patches, which is slower but can recover a missed muscle."
 
 SegmentationDimension::usage = 
@@ -672,8 +676,11 @@ SyntaxInformation[ClassifyData] = {"ArgumentsPattern" -> {_, _, OptionsPattern[]
 
 ClassifyData[dat_?ArrayQ, met_, opts:OptionsPattern[]] := ClassifyData[{dat, $DefaultVoxelSize}, met, opts]
 
-ClassifyData[{dat_?ArrayQ, vox_?VectorQ}, met_, OptionsPattern[]] := Block[{
-		dev, mask, mon, net, imSize, ims, class, side
+ClassifyData[{dat_?ArrayQ, vox_?VectorQ}, met_, opts:OptionsPattern[]] := ClassifyData[{dat, vox, 
+	Mask[NormalizeData[dat], 10, MaskSmoothing -> True, MaskClosing -> 5, SmoothIterations -> 1]}, met, opts]
+
+ClassifyData[{dat_?ArrayQ, vox_?VectorQ, mask_?ArrayQ}, met_, OptionsPattern[]] := Block[{
+		dev, mon, net, imSize, ims, class, side
 	},
 
 	dev = OptionValue[TargetDevice];
@@ -685,8 +692,6 @@ ClassifyData[{dat_?ArrayQ, vox_?VectorQ}, met_, OptionsPattern[]] := Block[{
 	imSize = NetDimensions[NetReplacePart[net, "Input"->None], "Input"][[2;;]];
 
 	(*convert data*)
-	mask = Mask[NormalizeData[dat], 10, MaskSmoothing -> True, 
-		MaskClosing -> 5, SmoothIterations -> 1];
 	ims = MakeClassifyImage[MaskData[dat, mask], ImageSize -> imSize];
 
 	(*perform classification*)
@@ -805,7 +810,7 @@ PatchesToData[patches_, location_, dim : {_?IntegerQ, _?IntegerQ, _?IntegerQ}, l
 
 	If[labs === {},
 		(*no labs given, assuming normal data*)
-		PatchesToDataI[patches, location, dim]
+		AveragePatches[patches, location, dim]
 		,
 		(*labs given, assuming segmentations*)
 		{seg, lab} = Transpose[SplitSegmentations /@ patches];
@@ -830,6 +835,20 @@ PatchesToData[patches_, location_, dim : {_?IntegerQ, _?IntegerQ, _?IntegerQ}, l
 		If[MinMax[seg] =!= {0, 0}, seg = RemoveMaskOverlaps@seg];
 		MergeSegmentations[seg, labs]
 	]
+]
+
+
+AveragePatches[data_, loc_, dim_] := Block[{sum, num, part, zRan, yRan, xRan},
+	sum = num = ConstantArray[0., dim];
+	Do[
+		(*clip the patch to its range, it can be padded with 0s on the right side*)
+		{zRan, yRan, xRan} = Span @@@ loc[[pat]];
+		part = Take[ToPackedArray@N@Normal@data[[pat]], Sequence @@ (loc[[pat, All, 2]] - loc[[pat, All, 1]] + 1)];
+		(*add the values and count the patches that have a value*)
+		sum[[zRan, yRan, xRan]] += part;
+		num[[zRan, yRan, xRan]] += Unitize[part];
+	, {pat, Length[loc]}];
+	sum / Clip[num, {1., N@Length[loc]}]
 ]
 
 
@@ -1011,33 +1030,42 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 		data = Switch[ArrayDepth[datI], 4, datI[[All,1]], _, datI];
 		dimI = Dimensions@data;
 
-		(*figure out if the data needs rescaling*)
-		rescale = If[vox =!= {1, 1, 1}, N@{vox, If[sDim === "2D", {vox[[1]], 1.5, 1.5}, {6., 1.5, 1.5}]}, Automatic];
-
-		If[rescale =!= Automatic && rescale[[1]]=!=rescale[[2]],
-			data = RescaleData[data, rescale, InterpolationOrder -> 1];
-			mon[Dimensions@data, "Data is rescaled to:"]];
-		dimR = Dimensions@data;
-
-		mask = Mask[NormalizeData[data], 10, MaskSmoothing -> True, MaskClosing -> 5];
-		data = MaskData[data, mask];
-		{data, crop} = AutoCropData[data];
-
-		(*split the data in anatomical based patches for segmentation*)
 		time = First@AbsoluteTiming[
-			{{patch, pts, dim}, loc} = SplitDataForSegmentation[{data, If[rescale === Automatic, $DefaultVoxelSize, rescale[[2]]]}, what, 
-				Monitor -> monO, TargetDevice -> dev];
+			(*figure out if the data needs rescaling*)
+			rescale = If[vox =!= {1, 1, 1}, N@{vox, 
+				If[sDim === "2D", {vox[[1]], 1.5, 1.5}, {6., 1.5, 1.5}]
+			}, Automatic];
+
+			If[rescale =!= Automatic && rescale[[1]]=!=rescale[[2]],
+				data = RescaleData[data, rescale, InterpolationOrder -> 1];
+				mon[Dimensions@data, "Data is rescaled to:"]];
+			dimR = Dimensions@data;
+
+			(*mask and crop the data*)
+			mask = Mask[NormalizeData[data], 10, MaskSmoothing -> True, MaskClosing -> 5];
+			data = MaskData[data, mask];
+			{data, crop} = AutoCropData[data];
+
+			(*split the data in anatomical based patches for segmentation*)
+			{{patch, pts, dim}, loc} = SplitDataForSegmentation[
+				{data, If[rescale === Automatic, 
+					$DefaultVoxelSize, 
+					rescale[[2]]
+				], ApplyCrop[mask, crop]}, what, Monitor -> monO, TargetDevice -> dev];
+
+			(*check if the network is correct*)
+			GetNetwork[loc_, sDim_] := Lookup[$SegmentationLocations[loc], "Net"<>sDim, $Failed];
+			(*check if the networks of the found locations can be loaded*)
+			net = Select[DeleteDuplicates[loc[[All, 1]]], 
+				!MatchQ[GetNeuralNet[GetNetwork[#, sDim]], _NetGraph | _NetChain]&];
 		];
 
 		mon["--------------------"];
 		mon[Round[time, .1], "Total time for preparation [s]: "];
 		mon["--------------------"];
-		mon[Column@Thread[{loc, Dimensions/@ patch}], "Segmenting \""<>what<>"\" locations with dimensions:"];
+		mon[Column@Thread[{loc, Dimensions/@ patch}], 
+			"Segmenting \""<>what<>"\" locations with dimensions:"];
 
-		(*check if the network is correct*)
-		GetNetwork[loc_, sDim_] := Lookup[$SegmentationLocations[loc], "Net"<>sDim, $Failed];
-		(*check if the networks of the found locations can be loaded*)
-		net = Select[DeleteDuplicates[loc[[All, 1]]], !MatchQ[GetNeuralNet[GetNetwork[#, sDim]], _NetGraph | _NetChain]&];
 		If[net =!= {},
 			Message[SegmentData::net, StringRiffle[net, ", "], sDim];
 			SetMXenvironment["Reset"];
@@ -1064,16 +1092,16 @@ SegmentData[{datI_, vox_?VectorQ}, what_?StringQ, OptionsPattern[]] := Block[{
 		mon[Round[time, .1], "Total time for segmentations [s]: "];
 		mon["--------------------"];
 
-		(*where parts overlap keep the most certain label*)
-		If[Length[loc] > 1, {seg, conf} = KeepMostCertain[seg, conf, pts, dim]];
-
-		(*Merge all segmentations for all expected labels*)
-		labs = GetSegmentationLabels /@ seg;
-		all = Select[Sort[DeleteDuplicates[Flatten[labs]]], IntegerQ];
-		mon[Column[labs], "Putting together the segmentations with labels: "];
-
-		(*after this only one cluster per label remains*)
 		time = First@AbsoluteTiming[
+			(*where parts overlap keep the most certain label*)
+			If[Length[loc] > 1, {seg, conf} = KeepMostCertain[seg, conf, pts, dim]];
+
+			(*Merge all segmentations for all expected labels*)
+			labs = GetSegmentationLabels /@ seg;
+			all = Select[Sort[DeleteDuplicates[Flatten[labs]]], IntegerQ];
+			mon[Column[labs], "Putting together the segmentations with labels: "];
+
+			(*after this only one cluster per label remains*)
 			seg = ReverseCrop[PatchesToData[seg, pts, dim, all], dimR, crop];
 			If[bothOut, conf = ReverseCrop[PatchesToData[conf, pts, dim], dimR, crop]];
 
@@ -1111,7 +1139,8 @@ KeepMostCertain[seg_, conf_, pts_, dim_] := Block[{best, cer, rng},
 	], {i, Length[cer]}];
 
 	(*remove labels that are less certain and their confidence, with equal confidence both are kept*)
-	Transpose@MapThread[With[{keep = UnitStep[#3 - best[[Sequence @@ #4]]]}, {#1 keep, #2 keep}]&, {seg, conf, cer, rng}]
+	Transpose@MapThread[With[{keep = UnitStep[#3 - best[[Sequence @@ #4]]]}, 
+		{#1 keep, #2 keep}]&, {seg, conf, cer, rng}]
 ]
 
 
@@ -1170,7 +1199,7 @@ SplitDataForSegmentation[data_, opt:OptionsPattern[]] := SplitDataForSegmentatio
 
 SplitDataForSegmentation[data_?ArrayQ, what_?StringQ, opt:OptionsPattern[]] := SplitDataForSegmentation[{data, $DefaultVoxelSize}, what, opt]
 
-SplitDataForSegmentation[{data_?ArrayQ, vox_?VectorQ}, what_?StringQ, opt:OptionsPattern[]] := Block[{
+SplitDataForSegmentation[{data_?ArrayQ, vox_?VectorQ, mask___?ArrayQ}, what_?StringQ, opt:OptionsPattern[]] := Block[{
 		dim, whatSide, side, whatPos, dat, right, left, cut, pts, loc,
 		monO, mon, overP, dev, over, locs, class
 	},
@@ -1180,8 +1209,8 @@ SplitDataForSegmentation[{data_?ArrayQ, vox_?VectorQ}, what_?StringQ, opt:Option
 
 	(*Based on the body location tag decide what to do with the classification*)
 	class = Switch[$SegmentationGroups[what, "Classify"],
-		"Position", ClassifyData[{data, vox}, "Body", TargetDevice -> "CPU", Monitor -> monO],
-		"Side", {ClassifyData[data, "Side", TargetDevice -> "CPU", Monitor -> monO], 
+		"Position", ClassifyData[{data, vox, mask}, "Body", TargetDevice -> "CPU", Monitor -> monO],
+		"Side", {ClassifyData[{data, vox, mask}, "Side", TargetDevice -> "CPU", Monitor -> monO], 
 			{#, {1, dim[[1]]}}& /@ $SegmentationGroups[what, "Locations"]},
 		"None", {"Both", {#, {1, dim[[1]]}}& /@ $SegmentationGroups[what, "Locations"]},
 		_, $Failed
@@ -1293,7 +1322,7 @@ ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 
 	{dev, pad, lim, mon, netOut, mirror} = OptionValue[{TargetDevice, DataPadding, MaxMemorySize, Monitor,
 		NetworkOutput, MirrorInference}];
-	If[lim === Automatic, lim = If[dev==="CPU", 32, 8]];(*memory limit in GB*)
+	If[lim === Automatic, lim = If[dev==="CPU", 32, 6]];(*memory limit in GB*)
 	mon = If[mon, MonitorFunction, List];
 
 	precision = If[(dev=!="CPU") && ($OperatingSystem === "Windows"), "Mixed", "Real32"];
@@ -1305,32 +1334,36 @@ ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 	];
 	If[ArrayDepth[data] === 4, data = data[[All, 1]]];
 
-	dimO = Dimensions@data;
-	{data, crp} = AutoCropData[data, CropPadding->0];
-	data = N@ArrayPad[data, pad, 0.];
-	dim = Dimensions[data];
-
 	net = GetNeuralNet[netI];
 
 	If[net===$Failed, $Failed,
-		(*calculate the patch size for the data *)
-		is2D = Length[Rest[NetDimensions[net, "Input"]]] === 2;
-		{mem, size} = FindPatchDim[net, dim, lim];
-		mem = If[mem < 1, ToString[Round[1000 mem]] <> " MB", ToString[Round[mem, .1]] <> " GB"];
+		time = First@AbsoluteTiming[
+			(*crop and pad the data*)
+			dimO = Dimensions@data;
+			{data, crp} = AutoCropData[data, CropPadding->0];
+			data = N@ArrayPad[data, pad, 0.];
+			dim = Dimensions[data];
 
-		(*create the network*)
-		net = ChangeNetDimensions[net, "Dimensions" ->If[is2D, Rest@size, size]];
-		nClass = NetDimensions[net,"Output"][[-1]];
+			(*calculate the patch size for the data *)
+			is2D = Length[Rest[NetDimensions[net, "Input"]]] === 2;
+			{mem, size} = FindPatchDim[net, dim, lim, dev];
+			mem = If[mem < 1, ToString[Round[1000 mem]] <> " MB", ToString[Round[mem, .1]] <> " GB"];
 
-		(*dataNormalization function*)
-		normF = NormalizeData[#, NormalizeMethod -> "Uniform"]&;
+			(*create the network*)
+			net = ChangeNetDimensions[net, "Dimensions" ->If[is2D, Rest@size, size]];
+			nClass = NetDimensions[net,"Output"][[-1]];
 
-		(*create the patches*)
-		{patch, pts} = DataToPatches[data, size, PatchNumber -> 0, PatchPadding->pad];
-		mon[{size, Length@patch}, "Patch size and created number of patches is:"];
-		mon[mem, "Estimated memory need is:"];
-		(*2D networks are trained on slices normalized one by one*)
-		patch = If[is2D, (normF[{#}]& /@ #)& /@ patch, {normF[#]}&/@patch];
+			(*dataNormalization function*)
+			normF = NormalizeData[#, NormalizeMethod -> "Uniform"]&;
+
+			(*create the patches*)
+			{patch, pts} = DataToPatches[data, size, PatchNumber -> 0, PatchPadding->pad];
+			mon[{size, Length@patch}, "Patch size and created number of patches is:"];
+			mon[mem, "Estimated memory need is:"];
+			(*2D networks are trained on slices normalized one by one*)
+			patch = If[is2D, (normF[{#}]& /@ #)& /@ patch, {normF[#]}&/@patch];
+		];
+		mon[Round[time, .1], "Time for network preparation [s]: "];
 
 		(*perform the segmentation*)
 		If[node==="",
@@ -1380,12 +1413,14 @@ ApplySegmentationNetwork[dat_, netI_, node_, OptionsPattern[]] := Block[{
 (*FindPatchDim*)
 
 
-SyntaxInformation[FindPatchDim] = {"ArgumentsPattern" -> {_, _, _.}};
+SyntaxInformation[FindPatchDim] = {"ArgumentsPattern" -> {_, _, _., _.}};
 
 FindPatchDim[net_, dim_] := FindPatchDim[net, dim, 8]
 
-FindPatchDim[net_, dim_, lim_] := Block[{
-		dz, dy, dx, inp, sz, sy, sx, base, out, rat, netMem, x, y, z,
+FindPatchDim[net_, dim_, lim_] := FindPatchDim[net, dim, lim, "CPU"]
+
+FindPatchDim[net_, dim_, lim_, dev_] := Block[{
+		dz, dy, dx, inp, sz, sy, sx, base, out, rat, netMem, memFix, memScale, x, y, z,
 		budget, zMin, zC, yMin, yC, xC, zMax, yMax, xMax
 	},
 
@@ -1412,9 +1447,12 @@ FindPatchDim[net_, dim_, lim_] := Block[{
 		out = {Ceiling[dim[[1]], sz], Ceiling[dim[[2]], sy], Ceiling[dim[[3]], sx]};
 		rat = N[out[[2]] / out[[3]]];
 		
+		(*measured fixed memory in GB and scaling of the net memory*)
+		{memFix, memScale} = If[dev === "CPU", {1., 1.15}, {1.1, 0.32}];
+
 		(*figure out net memory and memory steps*)
-		base = netMem[net];
-		budget = 0.9 lim;
+		base = memScale netMem[net];
+		budget = 0.9 lim - memFix;
 		z = zMax = out[[1]];
 		(*make sure largest of yx dims is used first*)
 		{y, x} = {yMax, xMax} = If[rat > 1, out[[{2, 3}]], 
@@ -1440,7 +1478,7 @@ FindPatchDim[net_, dim_, lim_] := Block[{
 		];
 
 		out = If[rat > 1, {z, y, x}, {z, x, y}];
-		{Round[netMem[ChangeNetDimensions[net, "Dimensions" -> out]] / 4, .1], out}
+		{Round[memFix + base (z y x) / (dz dy dx), .1], out}
 	]
 ]
 
