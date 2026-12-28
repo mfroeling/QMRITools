@@ -6335,7 +6335,7 @@ BidsMaskStats[data_, ind_, wt_, mean_] := Block[{dat, w, val, wl, sel},
 		(*voxels without weight are excluded, zeros are only kept for the mean types*)
 		sel = Unitize[wl] If[mean, 1, Unitize[val]];
 		If[Total[sel] < 2,
-			{0., 0.},
+			{Missing[], Missing[]},
 			val = Pick[val, sel, 1];
 			val = If[wt === 1, val, WeightedData[val, Pick[wl, sel, 1]]];
 			If[mean, {Mean[val], StandardDeviation[val]}, {Median[val], InterquartileRange[val]}]
@@ -6501,7 +6501,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		];
 		KeyValueMap[
 			If[#2[[2]] =!= {},
-				(*-----*)AddToLog[{"The segmentation for", #1, "does not have the labels", StringRiffle[ToString /@ #2[[2]], ", "], ", the values will be zero."}, 3, True]
+				(*-----*)AddToLog[{"The segmentation for", #1, "does not have the labels", StringRiffle[ToString /@ #2[[2]], ", "], ", the values will be missing."}, 3, True]
 			]&
 		, segO];
 
@@ -6674,9 +6674,9 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 				(*mask based analysis*)
 				label = StringRiffle[datType[[-2;;]], "_"];
 				Join[
-					Thread[{label, label<>"_IQR"} -> Transpose[scale BidsMaskStats[data, If[tract, sgT, sg], wt, meanType]]],
+					Thread[{label, label<>"_IQR"} -> Transpose[BidsMaskStats[scale data, If[tract, sgT, sg], wt, meanType]]],
 					If[filtMask===1, {},
-						Thread[{label<>"_F", label<>"_F_IQR"} -> Transpose[scale BidsMaskStats[data, If[tract, sgTF, sgF], wt, meanType]]]
+						Thread[{label<>"_F", label<>"_F_IQR"} -> Transpose[BidsMaskStats[scale data, If[tract, sgTF, sgF], wt, meanType]]]
 					]
 				]
 

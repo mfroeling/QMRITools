@@ -1046,7 +1046,7 @@ You can use the section in two layouts:
 | Key | What it is for | Default / allowed values |
 | --- | --- | --- |
 | `Segmentation.Type` | The name parts of the segmentation file to measure in, for example `["seg", "auto", "megre", "dix", "outph"]`. | Required. No default. |
-| `Segmentation.TypeSegmentation` | Optional. Measure some image types in their own segmentation, for example `{"dwi": ["seg", "auto", "dwi", "dti", "s0"], "mese": ["seg", "auto", "mese", "t2", "wat"]}`. Every entry of `Analysis.Types` whose name contains the image type (`dwi`, `megre`, `mese`) is measured in that segmentation, all others in `Type`. The muscle list, volume, cross-section and pictures always come from `Type`. | Not set: everything is measured in `Type`. If a muscle is missing in the other segmentation its values are 0 and the log tells which. If the file is missing or has another image size, the subject is skipped and the check file gets status `error`. |
+| `Segmentation.TypeSegmentation` | Optional. Measure some image types in their own segmentation, for example `{"dwi": ["seg", "auto", "dwi", "dti", "s0"], "mese": ["seg", "auto", "mese", "t2", "wat"]}`. Every entry of `Analysis.Types` whose name contains the image type (`dwi`, `megre`, `mese`) is measured in that segmentation, all others in `Type`. The muscle list, volume, cross-section and pictures always come from `Type`. | Not set: everything is measured in `Type`. If a muscle is missing in the other segmentation its cells are empty and the log tells which. If the file is missing or has another image size, the subject is skipped and the check file gets status `error`. |
 | `Segmentation.Labels` | A number `n`, a word `what`, or both as `[n, what]`. The muscles are the labels up to `n`. Higher labels (bones and other structures) are not measured. `what` gives the muscle names. | Required. For the default `Body` location use `[799, "Body"]`. Other values: see the table below. |
 
 Which `Labels` fits which `Segment.Location`. A number alone uses the names of `"Body"`. A word alone uses the number in
@@ -1120,6 +1120,18 @@ There is one `.xlsx` file for each subject and session. It is saved in a folder 
 | `volume_F`, `cross_F` | Only with `UseFilter`: the volume and cross-section of the filtered part. |
 | `dix_fatfr`, `dix_fatfr_IQR`, ... | One pair of columns for each map in `Types`. |
 | `dix_fatfr_F`, `dix_fatfr_F_IQR`, ... | Only with `UseFilter`: the same pairs, measured only in the filtered part. |
+
+**Empty cells and zeros.** One rule holds for every value in the table:
+
+- A **number** means that the muscle was measured. This number can be `0`.
+- An **empty cell** means that it could not be measured: the muscle is not in the segmentation used for that map, or
+  fewer than 2 usable voxels are left. This can happen after `MaskErosion`, or when a muscle has no tracts.
+
+Leave empty cells out when you calculate an average, do not replace them by 0. A muscle that is only just large enough
+still gets a number, but that number is not reliable. Check the `volume` column for small muscles, or muscles that are
+only partly in the scan, and decide for your study which ones to leave out.
+
+In tables made before version 5.8.1 these values are `0` instead of empty. Run the analysis again to change this.
 
 The combined file `All_<date>.xlsx` is in the same folder and holds the rows of all subjects.
 

@@ -505,7 +505,14 @@ datasets on separate grids.
   `DilateMask[seg,-1]` per label). The `_F` masks are the filter on the uneroded labels. Output
   `<sub_ses[_chunk-KEY]>.xlsx` + `.wxf` + `.json` (`AnalysisVersion`, config with defaults, segmentation, filter, tract
   mask, per type file/seg/statistic/scale and source `ProcessVersion`/`MergeVersion`, missing types). The `_xls` check
-  is only written when all three exports succeed. An empty label mask gives zeros.
+  is only written when all three exports succeed.
+- **One rule for every table value:** a muscle that can be measured gets its number, which can be 0. A muscle that is
+  not in the segmentation, or has fewer than 2 usable voxels in the mask, gets `Missing[]` (an empty xlsx cell). The
+  limit is in `BidsMaskStats`. Two voxels is the minimum for a spread; a higher limit is a choice of the study, made with
+  the `volume` column. Rows come from the labels of the default segmentation, so `volume` is never 0 there, and
+  `volume_F` = 0 is measured. `scale` goes on the data, not on the result, because `100 Missing[]` is not an empty cell.
+  Fasciculation counts per muscle (not built) have to follow the same rule: no events in a measured muscle is 0. The
+  `fasc` map is also 0 where there is no data, so the measured voxels have to come from the DTI data.
 - **Label masks are flat voxel indices.** `BidsMaskSeg` returns, per label in `musNr` order, the flat positions of five
   masks: all, eroded, eroded ∩ tracts, filtered, filtered ∩ tracts (`BidsLabelIndex`, empty for a missing label).
   They are built once per segmentation and reused for every data type, so all data must be on the segmentation grid:
