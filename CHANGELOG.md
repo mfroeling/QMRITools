@@ -16,11 +16,13 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
-- **5.8.1** (in development): Muscle-BIDS Merge keeps the fasciculation map `fasc` 0 or 1 and does not blend it where
-  stacks overlap. Before, it was interpolated, which changed the number of events. Muscle-BIDS Analysis leaves the
-  cell empty (`Missing[]` in the `.wxf`) when a muscle could not be measured, before it gave 0. Existing tables keep their
-  zeros until Analysis is run again. Fixed: Dixon echoes with a 180 degree phase
-  flip in only one leg are now detected and corrected.
+- **5.8.1** (December 2026): all 2D and 3D muscle segmentation networks of the shoulder, hip, upper leg and lower leg are
+  newly trained. The 3D networks and the 2D hip network were already in 5.8, the other 2D networks are new. New
+  segmentations can differ from those made with 5.6 or earlier. Muscle-BIDS Merge keeps the fasciculation map `fasc` 0 or
+  1 and does not blend it where stacks overlap. Before, it was interpolated, which changed the number of events.
+  Muscle-BIDS Analysis leaves the cell empty (`Missing[]` in the `.wxf`) when a muscle could not be measured, before it
+  gave 0. Existing tables keep their zeros until Analysis is run again. Fixed: Dixon echoes with a 180 degree phase flip
+  in only one leg are now detected and corrected.
 - **5.8** (December 2026): includes the changes of 5.7 below. Muscle-BIDS keeps the T2 map that some Philips scanners store with the T2 echoes, as `t2scan`
   in ms next to the fit. Merge leaves out the maps in `Merging.Process` that do not exist, logs them and merges the
   rest, before it skipped the whole dataset. `Dixon-A` handles scans that store the same echo time for all echoes after
