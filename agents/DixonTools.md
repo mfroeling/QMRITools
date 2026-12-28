@@ -40,7 +40,7 @@ real, imag {z, echo, y, x}
        → optional echo phase correction (DixonPhaseCorrection, §5b)
        → optional fat frequency shift (DixonFatShift, §5c)
        → DixonFit/DixonFitC (complex amplitudes; constrained mode: two stages)
-       → R2 clip, φ0 = Arg(W+F), median filter field maps, DixonFitFC refit
+       → φ0 = Arg(W+F), R2 clip, optional median filter field maps (DixonFilterOutput), DixonFitFC refit
        → optional fixed double bond in low-fat voxels (DixonFixBonds)
        → in/out-phase images, proton density, DixonToPercent
   → DixonPrecessionCheck on the fitted FF (log + json) (Q21)
@@ -137,8 +137,9 @@ removed before the next:
   `CholeskySolve`, keep the first `Length[sel]`, update. Stop when `Total[{1,1,100,100,100}[[sel]] · |Δφ|] <
   DixonTolerance` or `DixonIterations`. The check comes **before** the update, so ρ/rms belong to the returned φ.
   Compiled with `"InlineExternalDefinitions" -> True`: no `MainEvaluate`, no `CompiledFunctionCall` (CodeStyle.md §10).
-- Output filter (`DixonFilterOutput`, default True): R2 clipped [1, 200], field maps median filtered
-  (`DixonFilterType`, `DixonFilterSize`), then `DixonFitFC` refits amplitudes. `res` always scaled like the signals.
+- After the fit, always: R2 clipped [1, 200] and `DixonFitFC` refits amplitudes. With `DixonFilterOutput` (default False, Q37)
+  the field maps are median filtered in between (`DixonFilterType`, `DixonFilterSize`); only then `DixonFitPhase` fits the
+  output phase maps. `res` always scaled like the signals.
 - Output: `{{watFr, fatFr}, {watSig, fatSig, model params…}, {inph, outph}, {{b0, phb, ph0, phbt}[[sel]], {t2, r2}},
   itt, res}`, plus a 7th element with §5b options.
 
@@ -164,7 +165,7 @@ Both off by default; off gives output identical (`===`) to the code without them
   - **Why one global weighted quadratic**: per-object (5.5.0, linear, then refit; removed in 5.6.0, not reproducible)
     left a lateral R−L FF excess in the thigh; quadratic per object only shifted the level; unweighted global was worse.
     The weighted global field removed the excess (12/12 stacks) and brought thigh R−L 0.26 → ~0.15 pp, lower leg ≈ EPG.
-    One map step suffices (alternating rounds converge at once). Still useful from 5.5.0: subtracting the water-fat
+    Without the fat shift the field is estimated once; with it three times (§5c). Still useful from 5.5.0: subtracting the water-fat
     signal is needed; without fixed bonds the free db absorbs leftover phase, so use both options together for
     "CallDB"/"FitDB"; the full refit after correction matters.
   - Order 3: the residual after the quadratic field in the author's data has a small reproducible x³ (left-right) part; the y/z cubic
@@ -196,23 +197,44 @@ Off by default. The susceptibility of fat shifts its frequency relative to water
 (Baudin, 10.1002/mrm.70565; about −0.1 to +0.2 ppm). The shift Δ sits on the fat columns of A only:
 `S = Exp[ψ] (W a_w + F a_f Exp[2πi Δ t])`. Without it Δ ends up in the free db, the fat-water start phase and FF.
 
-1. Short `DixonFit` (3 iterations), shared with the echo phase correction, which runs first and does not know Δ.
-2. `DixonFit` with Δ fitted per voxel (mode 2, limit ±0.5 ppm), db fixed to `DixonReferenceBond` of the short fit when
-   the model fits only db; other fat models are used as they are.
-3. `DixonSmoothShift`, in-plane: weights (FF (1−FF))² · signal², radius 2, going over to a radius 4 mean where the weights
-   are low and to 0 where there is no water or no fat nearby.
-4. Full `DixonFit` from the maps of step 1, with Δ fixed (mode 1). `DixonFitFC` (output filter) and `DixonFixBond` use the same Δ.
+1. Short `DixonFit` (3 iterations, no shift), shared with the echo phase correction. Gives the start maps, the first FF and B0
+   and, when the model fits only db, the reference db (`DixonReferenceBond`). All later fits start from these maps.
+2. With `DixonPhaseCorrection`: the field from the uncorrected data (`DixonPhaseMap`, with the last FF, B0 and Δ in its
+   water-fat signal), then removed from the data.
+3. `DixonFit` with Δ fitted per voxel (mode 2, limit ±0.5 ppm) and db fixed to the reference; other fat models are used as they
+   are. Gives the FF and B0 for the next pass.
+4. `DixonSmoothShift`, in-plane: weighted least squares over all mask voxels of a slice, Σ w (Δs − Δ)² + 0.01 Σ (difference
+   between neighbours)², with w = (FF (1−FF))² · signal², 0 at the fit limit. Voxels that measure Δ well keep it, the rest is
+   filled in from the surroundings. A small constant (1e-5) pulls Δ to 0 where nothing in the slice measures it.
+5. With `DixonPhaseCorrection` steps 2-4 run three times (`nPass`), without it once. If the field cannot be estimated (§5b) the
+   loop stops after that pass; the result is then that of the option off.
+6. Full `DixonFit` from the maps of step 1, with Δ fixed (mode 1). `DixonFitFC` and `DixonFixBond` use the same Δ.
 
 - Output `"FatShift"` in ppm in the 7th element, positive towards water; BIDS key `DixonFatShift`, map `fatsh`. In lean muscle and pure fat it is filled in, not
   measured: the noise per voxel is ~0.2 ppm at 5% FF, 0.05 at 20%, 0.02 at 50% (10 echoes, SNR 40).
 - `DixonFitC` has one body with a switch (`mode` 0 off, 1 fixed, 2 fitted); mode 0 costs nothing measurable. With Δ the
   matrix differs per voxel, so ρ comes from `CholeskySolve` instead of `matAi`. The last output is always Δ in Hz.
-- **Why step 4 does not start from step 2**: in nearly pure fat the shift is not determined, so B0 drifts with it and the
-  final fit swaps. Only the shift of step 2 is used (Q35).
-- **Why db is fixed in step 2**: free db and Δ trade off, the shift gets noisier and lower. **Why separate start
+- **Why three passes, field first**: a field estimated without Δ takes up part of it, and Δ fitted without the field takes
+  up part of the field. Phantom, mostly with fields measured in vivo, muscle FF 2.5–25%, largest muscle FF error (pp) /
+  water error (%): no Δ 1.9 / 2.1; one pass 1.2 / 1.4 (90 cases, Δ −0.08 to 0.12 ppm); three passes 0.08 / 0.25 (60 cases, Δ 0 or
+  0.12/0.08 ppm per leg, true db 2.62 and 3.0; the water error is ≤ 0.07 up to 10% FF, 0.25 at 20%). At 20–40% FF three passes
+  are not fully converged (up to 30% FF within ~0.15 pp and water ~−0.4%; at 40% −0.35 pp and −2% in one leg). Starting with Δ is worse: after one pass it gives a left-right difference in Δ that is not there. Δ first looks
+  better with only a smooth t² eddy field, so test the order with a measured field.
+- **Why FF and B0 come from the shift fit**: simpler, no extra short fit with free db per pass, and as good in the phantom. The
+  left-right FF difference in vivo is not an argument, the true difference is unknown.
+- **Limit**: Δ needs fat. In 2.5% FF muscle without fattier voxels about 75–80% of Δ is found with the
+  loop at normal noise (0.7% of the signal) and 60% at double noise, muscle FF error up to −0.06 and −0.15 pp.
+- **Why no Gaussian kernel for the smoothing**: a weighted Gaussian (radius 2 going over to 4) left blobs of the kernel size and false
+  spots in marrow, and found less of Δ in lean muscle (65% and 20% in the case above). Hidden voxels in vivo are predicted 5–7% better
+  with the penalty; a weight of 0.005–0.01 predicts best, higher smooths too much. Connecting the slices does not help (6–8 mm slices).
+  Bright bands in marrow near a joint are measured, not filled in. Mean muscle FF in vivo changes < 0.03 pp.
+- **Why step 6 does not start from step 3**: in nearly pure fat the shift is not determined, so B0 drifts with it and the
+  final fit swaps. Only the shift, FF and B0 of step 3 are used, FF and B0 only for the field (Q35).
+- **Why db is fixed in step 3**: free db and Δ trade off, the shift gets noisier and lower. **Why separate start
   phases**: one shared phase is less noisy in theory, but swaps in pure fat pulled the smoothed shift down in vivo.
 - Fewer than 6 echoes: skipped (`::shift`). 6 echoes with 1 ms spacing are poor (noise ~3x that of 10), 1.5 ms is better.
-- Reconstruction takes ~1.75x as long.
+- Reconstruction takes ~2.4x as long as without corrections, ~6x together with `DixonPhaseCorrection` (~3x the time of only that
+  correction).
 - Fatty muscle (one patient, hip and thigh, 1.5 T, 6 echoes, 1.6 ms spacing): residual 11-31% lower at 20-75% FF,
   13-45% higher above 85% FF, median FF change below 0.5 pp, fat-water start phase 0.2-0.3 -> 0.07-0.12 rad. Median
   shift +0.07 ppm in the hip, +0.16 ppm in the thigh. It does not repair swaps: there the shift is meaningless and the
@@ -286,7 +308,7 @@ Signal `msk Exp[-40 t + 2πi(φ0 + B0 t + (−1)^e θ0)] ((1 − FF) + FF fatBas
 
 | # | Where | Status |
 | --- | --- | --- |
-| Q13 | output median filter | **Intentional.** Pulls B0 to 0 at the mask edge. `FillBackground` was tried and **removed on request**. Do not re-add. |
+| Q13 | output median filter | **Intentional** (only with `DixonFilterOutput`). Pulls B0 to 0 at the mask edge. `FillBackground` was tried and **removed on request**. Do not re-add. |
 | Q15 ◐ | local swaps | **Partly fixed** by `GraphCutField` (user judged it an improvement). Sub-block striping remains where both minima are equally deep. Option if swaps remain: a post-fit check per object (T2* or FF far from the other objects). |
 | Q16 | B0 in fat | **Open.** Echoes {2, 4} not exactly in phase for fat: start ≈ 70 Hz off. |
 | Q17 | input shapes | **Open.** `DixonReconstruct` needs 2D/3D images (mask uses `Closing`); `DixonPhase` hangs on one 2D image. Guards: all-zero data → `::empty` + zero maps; < 3 echoes → `DixonPhase::echo`, `$Failed`; non-ascending echoes skip the graph cut (`::order`); `DixonSignalMask` quantile over numeric values only. |
@@ -296,7 +318,8 @@ Signal `msk Exp[-40 t + 2πi(φ0 + B0 t + (−1)^e θ0)] ((1 − FF) + FF fatBas
 | Q21 | `DixonPrecessions` | **Checked, not auto-set.** `DixonPrecessionCheck`: current vs opposite sense on 20000 random voxels above the 0.9 FF quantile; ratio < 0.9 ok, > 1.1 warning, else undecided. High-FF voxels separate best (water voxels carry nothing). Conjugated data = wrong sense, a free test case. |
 | Q22 ◐ | left-right FF gradient | **Option added** (`DixonPhaseCorrection` + `DixonFixBonds`, §5b), off by default. Cause: unmodelled bipolar eddy-current echo phase absorbed by free db. The thigh is still to be checked against EPG on the author's data. |
 | Q30 | odd/even echo amplitude | **Open, maybe later.** The signal model has no term for an odd/even amplitude difference of the bipolar readout (A_n ~ 1 + ε (−1)ⁿ; leg-mirrored, ~1–2 % right − left on a Philips 3T). In the complex fit little reaches FF: about −0.03 pp per 1 % at 3–5 % fat (removing a measured smooth ε map in vivo changed thigh R−L by −0.03 pp), but it grows with FF (+0.37 pp at 50 % fat for 2 %) and is large in a magnitude fit. Candidate fix: a (−1)ⁿ log-amplitude term fitted next to the field in `DixonPhaseMap`, on the same low-fat voxels and spatial basis, with an FF regressor for the fat's own alternation; one coefficient per basis function, not per echo, so it cannot take up decay. Needs the single-voxel and synthetic-slab checks before use. |
-| Q31 | output filter with `DixonFatShift` | **Intentional.** In nearly pure fat only B0 + Δ is determined. The median filter smooths B0 but not Δ, so the residual there rises (~10–25% at FF > 0.85); FF there hardly changes. Filtering B0 + FF·Δ and subtracting it again was tested and **rejected**: it repaired pure fat, but at FF 0.05–0.4 the residual rose and FF moved further from the unfiltered fit, and B0 got rougher. |
+| Q31 | output filter with `DixonFatShift` | **Intentional** (only with `DixonFilterOutput`). In nearly pure fat only B0 + Δ is determined. The median filter smooths B0 but not Δ, so the residual there rises (~10–25% at FF > 0.85); FF there hardly changes. Filtering B0 + FF·Δ and subtracting it again was tested and **rejected**: it repaired pure fat, but at FF 0.05–0.4 the residual rose and FF moved further from the unfiltered fit, and B0 got rougher. Median filtering Δ before the full fit was also **rejected**: fat was repaired, but FF at 20–40% moved 0.3–0.4 pp and the residual at 10–70% FF rose. Smoothing Δ through the slices hardly helps. The filter itself: see Q37. |
+| Q37 | `DixonFilterOutput` off by default | **Intentional**, decided by the user on simulations; do not turn it on again. Phantom with known FF, 10 echoes: with smooth field maps the median lowers the FF error (RMS 0.8–0.9 → 0.6–0.7 pp). With field maps as rough as in vivo it raises it at 10–55% FF (0.8–0.9 → 2.0–3.1 pp per voxel, mean per muscle up to 0.4 pp off) and in fat (0.6 → 1.0–1.2), and lowers it only in lean muscle (0.9 → 0.8); without the median, only the R2' clip, the error does not depend on the map structure. Same with 6 echoes ("Fixed" fat) and with noise 2.5% of the signal; not tested with fewer. No map can be filtered for free: R2' least harmful, θ0 worst. Smooth or low-order θ maps were rejected earlier. The phantom takes all in vivo roughness as real and has no outlier voxels. |
 
 ## 11. Log: fixed quirks and validation
 

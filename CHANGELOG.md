@@ -16,6 +16,13 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.8.3** (December 2026): `DixonReconstruct` with both `DixonFatShift` and `DixonPhaseCorrection` now estimates the echo
+  phase and the fat frequency shift in turns, three times. Before, each was estimated once and took up part of the other,
+  which gave an error in the fat fraction and the water signal. Results with both options on differ from 5.8.2 and the
+  fit takes longer. The shift is smoothed with a weighted fit per slice in place of a fixed kernel, which gives a cleaner `fatsh` map.
+  `DixonFilterOutput` is now off by default: in simulations the median filter on the field maps made the fat fraction
+  worse in voxels with 10% fat or more. R2 is still always limited to 1-200 1/s. This changes the fat fraction and the field maps of every
+  Dixon reconstruction, so use one version for a whole study. `DixonFilterOutput -> True` gives the results of before.
 - **5.8.2** (December 2026): `SegmentData` is faster and splits the data in fewer patches on the GPU. The memory estimate of the 3D
   networks is now based on measurements for the CPU and the GPU, and the automatic `MaxMemorySize` for the GPU is 6 GB, before
   it was 8 GB. An existing `MaxMemorySize` setting can give other patch sizes. `Monitor` also shows the time for the network
