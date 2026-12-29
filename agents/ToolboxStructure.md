@@ -63,7 +63,8 @@ with the released `.paclet`, or have to be copied in.
 `Get["QMRITools`"]` (or `<< QMRIToolsDev``, see §5) runs this file:
 
 1. **`$HistoryLength = 0`** for the whole session (saves memory with large arrays). This is a user-visible side
-   effect: `Out[n]` and `%` history stop working after loading.
+   effect: `Out[n]` and `%` history stop working after loading. Then the default `JVMArguments` of `InstallJava` are
+   set to `-Xmx1024m`, needed to export large xls files. This does not start Java, and has no effect when Java already runs.
 2. `BeginPackage["QMRITools`"]`. If `$VersionNumber < 13.3`, a warning dialog appears. Note that PacletInfo requires
    15.0+.
 3. Flags (set them **before** `Get` to take effect):

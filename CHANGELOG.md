@@ -23,6 +23,12 @@ This page summarises what each major version of QMRITools brought, with a short 
   `DixonFilterOutput` is now off by default: in simulations the median filter on the field maps made the fat fraction
   worse in voxels with 10% fat or more. R2 is still always limited to 1-200 1/s. This changes the fat fraction and the field maps of every
   Dixon reconstruction, so use one version for a whole study. `DixonFilterOutput -> True` gives the results of before.
+  `MuscleBidsGUI` opens in its own window and kernel and has a button to browse to the study folder, `MuscleBidsGUI[]` opens
+  it without a study. `BidsNewWindow -> False` shows it in the notebook as before. On Windows the steps now run
+  in an independent process: they continue when the window is closed or crashes, and the window shows the run again when the
+  study is opened. Two runs with different subjects can be active at the same time. The subject list of `SelectSubjects` is also fast for many subjects, shift click selects a range. Java now gets 1 GB of memory, which is needed to export large xls files.
+  The script `MuscleBids.wls` has the new flags `--list`, `--dryrun` and `--nodatecheck`, shows each subject when it starts,
+  and tells when nothing was found or when the result could not be checked. The Muscle-BIDS manual has a chapter about it.
 - **5.8.2** (December 2026): `SegmentData` is faster and splits the data in fewer patches on the GPU. The memory estimate of the 3D
   networks is now based on measurements for the CPU and the GPU, and the automatic `MaxMemorySize` for the GPU is 6 GB, before
   it was 8 GB. An existing `MaxMemorySize` setting can give other patch sizes. `Monitor` also shows the time for the network

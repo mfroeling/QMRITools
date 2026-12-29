@@ -50,7 +50,7 @@ MuscleBidsAnalysis[dir, ..., BidsOutputImages -> "None"]            (* 7 xlsx + 
 ```
 
 Every step is **idempotent** via `*_check.json` files (§8); the user reruns the chain as subjects arrive.
-`MuscleBidsGUI[dir]` wraps it (tabs Subjects / Run / Config / Check, steps in a child kernel, §9). `scripts/MuscleBids.wls` is
+`MuscleBidsGUI[dir]` wraps it (tabs Subjects / Run / Config / Check, own window and kernel, steps in an independent process, §9). `scripts/MuscleBids.wls` is
 the command-line version (§9).
 
 Example configs in [`QMRITools/BIDS Example/`](../QMRITools/BIDS%20Example/):
@@ -618,7 +618,15 @@ the variable list has bare names, the body assigns. Never scan in a `Dynamic` or
 `$Aborted`, "Unresolved Dynamic Content"). Reload is a queued button. Parallel scanning was measured and rejected
 (file-system bound); re-measure only for network drives.
 
-**GUI** (`MuscleBidsGUI[dir]`)
+**GUI** (`MuscleBidsGUI[]`, `MuscleBidsGUI[dir]`)
+
+- Three layers. `BidsGUIWindow` opens a window with its own kernel: evaluator `"MuscleBIDS"`, added to `EvaluatorNames`
+  of `$FrontEndSession` only, so it is not saved in the user's settings. `BidsGUIStudy` is the folder line (Browse,
+  recent studies in ``PersistentSymbol["QMRITools/MuscleBidsStudies"]``) around `BidsGUIView[dir]`, the tabs of one study.
+  `BidsNewWindow -> False` gives `BidsGUIStudy` in the notebook.
+- `BidsGUIView` is made in the `With` of `BidsGUIStudy` or in a queued button, never in a `Dynamic` (5 s limit).
+- **The run must not depend on the GUI kernel.** That kernel has crashed in long runs (access violation inside the Wolfram
+  kernel, on log text) and took the linked step kernel with it.
 
 - Config and Check tabs are built inside `Block[{$BidsLazy = True}, ..]`: no scan at open, "Not scanned yet, press
   Reload". Stand-alone functions scan when called. The Check tab does not refresh itself after a step.
@@ -627,35 +635,49 @@ the variable list has bare names, the body assigns. Never scan in a `Dynamic` or
   names are unique on purpose**: a same-named inner `DynamicModule` variable (`sel` in `BidsCheckFilesView`) captures
   the outer `Dynamic`. Empty selection → "Select subjects or tick All subjects". `steps`, `optVals`, `msgFile` are
   `With` constants.
-- Each step runs in a **child kernel** (`BidsStartStep`: `LinkLaunch[First[$CommandLine] <> " -wstp"]`, loads the
-  context from `PackageLoadContext[]`, shared with `LaunchTrainingKernels`). Child `$Output` empty, `$Messages` to a
-  temp file (name hashes study path + `$ProcessID`, deleted at the end) shown in the Messages pane.
-  `FrontEndObject::notavail` silenced (`ShowLog[]` without front end). **Step and option names go over the link as
-  full-name strings** and are `ToExpression`ed after the load; symbols would arrive as empty `Global`` symbols. The
-  child returns `"Failed"` for `$Failed`/`$Aborted`/unevaluated, else `"Done"`.
+- **Run** (`BidsStartRun`): writes a script and starts one kernel for the whole queue. On Windows through
+  `Win32_Process.Create` (PowerShell): a `StartProcess` child is killed together with its parent kernel. Other systems use
+  `StartProcess` (not tested). Files are in `$TemporaryDirectory`, `MuscleBidsRun_<hash of the study path>_<run>_*`:
+  `run.wl` (script), `lock.txt` (process id, kept open by the run), `status.json`, `messages.txt`. The name has no process
+  id, so every GUI finds the run of its study.
+- **Two runs per study** (`runs = {1, 2}` in `BidsGUIView`): `status`, `tail` and `busy` are lists with one item per run, and
+  `BidsStartRun[dir, run, subs, rows]`, `BidsRunID`, `BidsStopRun` and `BidsRunStatus` take the run number. `qStart` uses the
+  first free run and refuses subjects of an active run (`BidsSubjectOverlap`; `Subjects` in `status.json`): two runs on one
+  subject write the same files. `runView[run]` is the status block of one run.
+- `BidsRunSteps` runs in that kernel: the steps in order, `$Output` empty, `$Messages` to `messages.txt`,
+  `FrontEndObject::notavail` silenced. A step fails on `$Failed`/`$Aborted`/unevaluated. **Step and option names are
+  stored as full-name strings** and are `ToExpression`ed after the load.
+- `BidsWriteStatus` merges keys into `$BidsStatus` and writes `status.json` (via `.part` and rename). It does nothing
+  without a GUI run (`$BidsStatus = None`). `BidsFolderLoop` calls it per subject with the log file and the counts.
+- `BidsRunID`: the run is active when Windows refuses to delete `lock.txt`; elsewhere `kill -0`. `SystemProcesses` takes
+  seconds. No process while the status says `Running` means `Crashed`; `Starting` gets 60 s.
+- The subject list is one picture (`BidsSubjectPicture`) with a click position (`BidsSubjectAt`, `BidsSubjectPick`), not a
+  `CheckboxBar`: with 160 subjects that has 320 dynamic parts, and every click stalled the front end.
+- `BidsStopRun` kills the process tree and writes `Stopped`.
 - **Queue**: tick per step (`qTick`), one queued **Run selected steps** (`qStart`) in pipeline order, `ChoiceDialog`
-  with `BidsQueueText` lines; subjects and options copied to `qSubs`/`qOpt` first. Next row starts on `Done` /
-  `Done with messages`; `Failed`, `Crashed`, Stop or a failed launch empty `qRows`. `qHist` keeps per-step messages.
-  `Initialization` empties the queue. Controls are disabled while a link is open (not the subject selector, which the
-  other tabs share).
-- **Reopen on a fresh kernel**: `Initialization` only sets `loaded` (``"QMRITools`"`` in `$Packages`). The whole GUI is
+  with `BidsQueueText` lines. `Failed` ends the queue. `History` in the status keeps the messages per step. The controls stay
+  active for the next run, the run button is disabled when both runs are active.
+- **Reopen on a fresh kernel**: `Initialization` only sets `loaded` (``"QMRITools`"`` in `$Packages`). The content of `BidsGUIStudy` is
   `Dynamic[If[!loaded, loadButton, gui], TrackedSymbols :> {loaded}]`, so nothing of the package is evaluated before
   the user clicks **Load QMRITools**, which `Get`s the context from `PackageLoadContext` baked in at creation (dev or
   release). No auto-load by choice. The Config and Check tabs are rebuilt on display, so their state is not saved.
-- `BidsStepStatus` polls every 2 s only while a step runs (`Refresh` in a `Dynamic` tracking `link`; idle polling made
-  the bracket flash): drains the link, reads the newest `*_BIDS<Step>.log` newer than the start that belongs to a
-  subject of the run (`runSubs`). Stop (`qStop`) closes the link, which ends the child and its subkernels; unfinished
-  subjects have no check file. One step at a time. Front end "Launch parallel kernels: At startup" makes every child
-  start a pool: use "When needed".
+- `BidsRunStatus` gives `{status, last log lines}` and is read every 5 s only while a run is active. It reads
+  `status.json` and the last 8000 bytes of the log it names (about 1 ms). Never search the study folders here: that took
+  0.6 s for 160 subjects and made the notebook flash. `poll` only sets a variable that changed, so nothing is redrawn
+  for nothing. Front end "Launch parallel kernels: At startup" makes every new kernel start a pool: use "When needed".
 - `BidsFolder[dir, key]` (full path, default without config) / `BidsFolder[config, dir, key]` (join only). Pipeline
   entry points keep relative folders.
 
-**Command line** (`scripts/MuscleBids.wls`, help in `scripts/Readme.md`): steps in the script kernel, each
+**Command line** (`scripts/MuscleBids.wls`, manual chapter "Running from the command line"): steps in the script kernel, each
 `CheckAbort[Check[Quiet[step[dir, opts], FrontEndObject::notavail], msgs = True], $Aborted]` with
 `FilterRules[opts, Options[step]]`. Uses `CheckBidsSubjects[dir, subs]` (input check; a subject only in dicomData is
 valid) and `MuscleBidsSummary[dir, step]` (problem counts, exit code); both share `BidsReportArgsQ`. Exit codes: 0 ok,
 1 invalid input, 2 a step aborted, 3 messages or error/unreadable/missing (outdated with `--versioncheck`) in a check
-step that ran (Convert and config steps never set 3). The script checks the wrappers exist (older release paclet).
+step that ran, or no subject in rawData to check (Convert and config steps never set 3), 4 no step found data (`Files` of the
+summary is 0, no dicom sessions for DcmToNii). `finish` prints the last line `MuscleBids finished, exit code ..`: batches need
+it, because wolframscript runs nothing and returns 0 when the full script path has a space. `BidsFolderLoop` prints the
+progress line per subject outside a notebook (a GUI run has no `$Output`). `--dryrun` uses the same summary and cannot show
+what the date check will redo. The script needs `BidsNewWindow` to exist (5.8.3).
 **Its `steps`, `methods`, `images` lists repeat the GUI's `steps`/`optVals`: update both.**
 
 ## 10. Recipes
@@ -689,7 +711,8 @@ on the current names.
 | `BidsJsonFiles`, `$BidsScan`, `BidsProtocolNames`, `BidsSubjectList`, `BidsTable`, `BidsCheckView`, `BidsCheckRows`, `BidsPresentRows`, `CheckBidsOutput`, `CheckCustomConfigs`, `BidsCustom*`, `BidsConfigFile`, `MuscleBidsConfig`, `MuscleBidsCheck` | check views (§9) |
 | `ManageCheckFiles`, `BidsCheckFilesView`, `BidsScanChecks`, `BidsCheckStatus`, `BidsReadCheck`, `BidsCheckFiles` | check-file manager |
 | `BidsReportData/Layout/Markdown/Pdf`, `BidsCheckClass`, `BidsSessionFolder`, `BidsLogFile`, `MuscleBidsReport`, `BidsReportView/Export`, `BidsReportArgsQ`, `MuscleBidsSummary`, `CheckBidsSubjects` | report, CLI wrappers |
-| `MuscleBidsGUI`, `BidsQueueText`, `BidsStartStep`, `BidsStepStatus` | GUI |
+| `MuscleBidsGUI`, `BidsGUIWindow`, `BidsGUIStudy`, `BidsStudyList`, `BidsGUIView`, `BidsQueueText` | GUI |
+| `BidsStartRun`, `BidsRunSteps`, `BidsWriteStatus`, `BidsRunStatus`, `BidsRunID`, `BidsStopRun`, `BidsRunFile`, `BidsLogTail` | independent run of the GUI |
 | `CheckDataDescription`, `BidsSubjectDatasets`, `BidsFolderLoop` | validation, the driver |
 | `BidsDcmToNii(I)` | step 1 |
 | `MuscleBidsConvert(I)`, `BidsConvertDixon/Dwi/Mese`, `DixonImageRole`, `DixonSourceScale`, `BidsDcmConsistentQ`, `CheckPos`, `DelFiles`, `BidsFileGeometry`, `BidsAffine`, `BidsImportNii`, `BidsImportDiff`, `BidsGeometry` | step 2 + geometry helpers |

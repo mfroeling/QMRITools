@@ -46,7 +46,7 @@ images = {"All", "Quantitative", "Segmentation", "Tractography", "None"};
 
 (*flags with a value, flags without a value and flags with an optional value*)
 valueFlags = {"--dir", "--step", "--subs", "--method", "--images", "--report"};
-switchFlags = {"--versioncheck", "--keepraw", "--check", "--h", "--help"};
+switchFlags = {"--versioncheck", "--nodatecheck", "--keepraw", "--check", "--list", "--dryrun", "--h", "--help"};
 optionalFlags = {"--debug"};
 
 
@@ -55,7 +55,7 @@ help[] := Print[StringRiffle[{
 	"",
 	"Usage:",
 	"  wolframscript -script MuscleBids.wls --dir <study> --step <steps> [options]",
-	"  wolframscript -script MuscleBids.wls --dir <study> --check | --report <file>",
+	"  wolframscript -script MuscleBids.wls --dir <study> --list | --check | --report <file>",
 	"",
 	"Flags:",
 	"  --dir <folder>       Study folder with the config.json (required)",
@@ -65,10 +65,13 @@ help[] := Print[StringRiffle[{
 	"  --subs <names>       Subjects to process, default All. Use the dicom folder name (001_1)",
 	"                       or sub-001_ses-1. A name without session selects session 001",
 	"  --versioncheck       Redo data that was processed with an older QMRITools version",
+	"  --nodatecheck        Do not redo results when their input is newer (Merge to Analysis)",
 	"  --keepraw            Keep the raw nii of dcm2niix after Convert. Convert has no check file,",
 	"                       so with --keepraw every run converts these files again",
 	"  --method <method>    Tractography steps: " <> StringRiffle[methods, ", "] <> " (default Full)",
 	"  --images <images>    Analysis images: " <> StringRiffle[images, ", "] <> " (default All)",
+	"  --list               Only show the names of the subjects, one per line, for use in --subs",
+	"  --dryrun             Show the subjects and what the steps would do, nothing is run",
 	"  --check              Only show the problem summary of all steps, nothing is run",
 	"  --report <file>      Write the problem report of all steps as .md or .pdf, after the steps or alone",
 	"  --debug [tags]       Print debug output, default tag Bids",
@@ -82,7 +85,9 @@ help[] := Print[StringRiffle[{
 	"  0  done without problems",
 	"  1  invalid input, nothing was run",
 	"  2  a step failed, the later steps were not run",
-	"  3  done, but with messages or with problems in the steps that ran"
+	"  3  done, but with messages, with problems in the steps that ran, or the result could not be checked",
+	"  4  nothing found to process",
+	"  The last line is always \"MuscleBids finished, exit code ..\" when the script reached the end"
 }, "\n"]]
 
 (*print an error and stop*)
@@ -97,10 +102,18 @@ match[val_, list_] := SelectFirst[list, ToLowerCase[#] === ToLowerCase[val]&, Mi
 (*split a flag value on spaces and commas*)
 split[val_] := StringSplit[val, {" ", ","}]
 
+(*print the last line and stop with the exit code*)
+finish[code_] := (
+	Print["\nMuscleBids finished, exit code ", code];
+	Quit[code]
+)
+
 (*summary line per report step*)
 summaryLine[sum_, st_] := Block[{counts, text},
 	counts = Lookup[sum["Counts"], st, <||>];
 	text = Which[
+		sum["Subjects"] === 0, "not checked, no subjects in the raw data folder",
+		Lookup[sum["Files"], st, None] === 0, "nothing found to process",
 		!MemberQ[sum["Checked"], st], "not checked",
 		counts === <||>, "ok",
 		True, StringRiffle[KeyValueMap[ToString[#2] <> " " <> #1&, counts], ", "]
@@ -108,9 +121,46 @@ summaryLine[sum_, st_] := Block[{counts, text},
 	Print["  ", StringPadRight[st, 16], text]
 ]
 
+(*number of check files that a step makes again*)
+todo[sum_, st_] := Total[Lookup[Lookup[sum["Counts"], st, <||>], classes, 0]]
+
+(*folder with the raw data of a session*)
+sessionFolder[name_] := GenerateBidsFolderName[
+	FileNameJoin[{dir, Lookup[folders, "rawData", "02_rawdata"]}],
+	PartitionBidsName[name]
+]
+
+(*sessions that DcmToNii converts, their raw folder has no files*)
+emptyRaw[] := Select[dicoms, FileNames[All, FileNameJoin[{sessionFolder[#], "raw"}]] === {}&]
+
+(*what a step would do*)
+planLine[sum_, st_] := Block[{empty, again, files, text},
+	text = Switch[st,
+		"DcmToNii",
+			empty = emptyRaw[];
+			(*sessions with converted files outside the raw folder*)
+			again = Select[empty, FileNames["*.nii*", sessionFolder[#], 2] =!= {}&];
+			ToString[Length[empty]] <> " of " <> ToString[Length[dicoms]] <> " sessions with dicom data are converted" <>
+				If[again === {}, "", ", " <> ToString[Length[again]] <> " of them were converted before: " <> StringRiffle[again, ", "]],
+		"Convert",
+			"converts the files in the raw folders" <> If[KeyExistsQ[args, "--keepraw"], "", " and then deletes them"],
+		_,
+			files = Lookup[sum["Files"], st, 0];
+			If[files === 0,
+				"nothing found, there is no converted data for this step yet",
+				ToString[todo[sum, st]] <> " of " <> ToString[files] <> " results to do"
+			]
+	];
+	Print["  ", StringPadRight[st, 16], text]
+]
+
 
 (*-------------- Arguments --------------*)
 
+(*a folder that ends with a backslash before the closing quote takes the next flags with it*)
+If[AnyTrue[Rest@$ScriptCommandLine, StringContainsQ[#, " --" | "\""]&],
+	fail["The flags can not be read. Do not end a folder with a backslash: use \"D:\\study\", not \"D:\\study\\\"."]
+];
 args = ParseCommandLine[Rest@$ScriptCommandLine];
 
 If[KeyExistsQ[args, "--h"] || KeyExistsQ[args, "--help"],
@@ -118,9 +168,9 @@ If[KeyExistsQ[args, "--h"] || KeyExistsQ[args, "--help"],
 	Quit[0]
 ];
 
-(*the new public functions of the summary must exist*)
-If[Names["QMRITools`*`MuscleBidsSummary"] === {} || Names["QMRITools`*`CheckBidsSubjects"] === {},
-	fail["QMRITools ", pack["Version"], " is too old for this script, use version 5.3.1 or newer."]
+(*the progress and the number of check files need the version with the GUI window*)
+If[Names["QMRITools`*`BidsNewWindow"] === {},
+	fail["QMRITools ", pack["Version"], " is too old for this script, use version 5.8.3 or newer."]
 ];
 
 (*unknown flags and flags with a wrong value*)
@@ -138,9 +188,12 @@ If[bad =!= {},
 ];
 
 (*there must be something to do*)
-If[!KeyExistsQ[args, "--step"] && !KeyExistsQ[args, "--check"] && !KeyExistsQ[args, "--report"],
+If[!AnyTrue[{"--step", "--check", "--report", "--list"}, KeyExistsQ[args, #]&],
 	help[];
 	Quit[1]
+];
+If[KeyExistsQ[args, "--dryrun"] && !KeyExistsQ[args, "--step"],
+	fail["The flag --dryrun needs the steps, use --step."]
 ];
 
 (*study folder with a readable config*)
@@ -151,9 +204,11 @@ dir = ExpandFileName[args["--dir"]];
 If[!DirectoryQ[dir],
 	fail["The study folder ", dir, " does not exist."]
 ];
-If[!AssociationQ[Quiet@GetConfig[dir]],
+config = Quiet@GetConfig[dir];
+If[!AssociationQ[config],
 	fail["No readable config.json in ", dir, "."]
 ];
+folders = Lookup[config, "folders", <||>];
 
 (*steps to run in pipeline order*)
 run = If[KeyExistsQ[args, "--step"],
@@ -199,6 +254,24 @@ If[Union @@ Values[sessions] === {},
 	fail["No sessions found in the dicom or raw data folder of ", dir, "."]
 ];
 
+(*only the names of the sessions*)
+If[KeyExistsQ[args, "--list"],
+	Print[""];
+	Print /@ Sort[Union @@ Values[sessions]];
+	finish[0]
+];
+
+(*sessions with dicom data*)
+dicoms = FileNameJoin[{dir, Lookup[folders, "dicomData", "01_sourcedata"]}];
+dicoms = FileNameTake /@ Select[FileNames[All, dicoms], DirectoryQ];
+dicoms = Intersection[Union @@ Values[sessions], Union @@ Values[CheckBidsSubjects[dir, dicoms]]];
+
+(*problems that make a step run again, outdated only counts with --versioncheck*)
+classes = If[KeyExistsQ[args, "--versioncheck"],
+	{"error", "unreadable", "missing", "outdated"},
+	{"error", "unreadable", "missing"}
+];
+
 (*debug output*)
 If[KeyExistsQ[args, "--debug"],
 	QMRITools`$Debug = If[StringQ[args["--debug"]],
@@ -211,6 +284,7 @@ If[KeyExistsQ[args, "--debug"],
 opts = {
 	ProcessSubjects -> subs,
 	VersionCheck -> KeyExistsQ[args, "--versioncheck"],
+	BidsDateCheck -> !KeyExistsQ[args, "--nodatecheck"],
 	DeleteAfterConversion -> !KeyExistsQ[args, "--keepraw"],
 	BidsTractographyMethod -> method,
 	BidsOutputImages -> imOut
@@ -218,6 +292,19 @@ opts = {
 
 Print["\nStudy folder:\n>> ", dir];
 Print["Sessions:\n>> ", Length[Union @@ Values[sessions]]];
+
+(*show the plan and stop*)
+If[KeyExistsQ[args, "--dryrun"],
+	Print["\nSubjects:"];
+	Print["  ", #]& /@ Sort[Union @@ Values[sessions]];
+	Print["\nDry run, nothing is changed:"];
+	sum = MuscleBidsSummary[dir, "All", ProcessSubjects -> subs, BidsOutputImages -> imOut];
+	planLine[sum, #]& /@ run;
+	If[!KeyExistsQ[args, "--nodatecheck"],
+		Print["Results with a newer input are also done again, this shows only during the run."]
+	];
+	finish[0]
+];
 
 
 (*-------------- Run the steps --------------*)
@@ -258,21 +345,21 @@ If[run =!= {} || KeyExistsQ[args, "--check"],
 		Flatten[Lookup[reportSteps, Keys[status]]]
 	];
 	summaryLine[sum, #]& /@ shown;
-	(*problems in the check files of the steps that ran, outdated only counts with --versioncheck*)
-	classes = If[KeyExistsQ[args, "--versioncheck"],
-		{"error", "unreadable", "missing", "outdated"},
-		{"error", "unreadable", "missing"}
-	];
-	problems = If[run === {},
-		0,
-		Total[Flatten[Lookup[Lookup[sum["Counts"], #, <||>], classes, 0]& /@ Intersection[shown, checkSteps]]]
-	];
+	(*problems in the check files of the steps that ran*)
+	ran = Intersection[Keys[status], checkSteps];
+	problems = Total[todo[sum, #]& /@ ran];
+	(*steps without any data*)
+	nothing = Select[Keys[status], If[# === "DcmToNii",
+		dicoms === {},
+		sum["Subjects"] > 0 && Lookup[sum["Files"], #, None] === 0
+	]&];
 	If[problems > 0,
 		Print["Problems found, details with --report <file.md>"]
 	];
 	code = Which[
 		MemberQ[Values[status], "failed"], 2,
-		MemberQ[Values[status], "done with messages"] || problems > 0, 3,
+		run =!= {} && nothing === Keys[status], 4,
+		MemberQ[Values[status], "done with messages"] || problems > 0 || (ran =!= {} && sum["Subjects"] === 0), 3,
 		True, 0
 	];
 ];
@@ -286,4 +373,4 @@ If[StringQ[report],
 	];
 ];
 
-Quit[code]
+finish[code]

@@ -71,6 +71,13 @@ chapters on the config file explain every setting, and the appendix lists the se
   - [ManageCheckFiles](#managecheckfiles)
   - [MuscleBidsReport](#musclebidsreport)
   - [MuscleBidsGUI](#musclebidsgui)
+- [Running from the command line](#running-from-the-command-line)
+  - [Before the first command](#before-the-first-command)
+  - [Your first run](#your-first-run)
+  - [The flags](#the-flags)
+  - [Did it work?](#did-it-work)
+  - [Several studies in one go](#several-studies-in-one-go)
+  - [After a crash or a stop](#after-a-crash-or-a-stop)
 - [When something goes wrong](#when-something-goes-wrong)
   - [Rerunning a step](#rerunning-a-step)
   - [Log](#log)
@@ -232,7 +239,7 @@ Every step is called the same way, with the study folder and the subjects to run
 `MuscleBidsProcess[dir, ProcessSubjects -> All]`. All seven commands, in order and with the checks in between, are in
 [A complete run, step by step](#a-complete-run-step-by-step). A finished subject is skipped the next time; see
 [Rerunning a step](#rerunning-a-step). You can also run the steps from a window, with `MuscleBidsGUI[dir]` (see
-[MuscleBidsGUI](#musclebidsgui)).
+[MuscleBidsGUI](#musclebidsgui)), or [from the command line](#running-from-the-command-line).
 
 ### 1. BidsDcmToNii
 
@@ -279,107 +286,51 @@ session in `05_analysis`, and to one file for all subjects, `All_<date>.xlsx`.
 
 ## A complete run, step by step
 
-This is the recommended order, from a study folder with dicom data to the analysis sheets. Each step says why it
-exists and what to check before and after it. Paste each numbered step into its own cell of a notebook saved in the study folder and run it with Shift+Enter. Go on to the next cell only when its "After" check is fine. Lines between `(* ... *)` are comments that Mathematica ignores. Do not skip the checks: most problems are a wrong name in the config, and the checks show them
-early.
+This is the recommended order, from a study folder with dicom data to the analysis sheets. Paste each numbered line into
+its own cell of a notebook saved in the study folder and run it with Shift+Enter. The lines with a check do not change
+anything; they show a wrong name in the config early, which is the most common problem.
 
 ```wolfram
-(* Load QMRITools *)
 Needs["QMRITools`"]
+dir = NotebookDirectory[];   (* the folder with this notebook and config.json *)
+subs = All;                  (* or a list, for example {"001_1", "002_1"} *)
 
-(* dir is the study folder: the folder that holds this notebook and config.json *)
-dir = NotebookDirectory[];
-subs = All;   (* All until you pick the subjects in step 2 *)
+(* 1  check: the config file *)       ViewConfig[dir]
+(* 2  pick the subjects *)            SelectSubjects[dir]
 
-(* 1. Check the config file *)
-(* Why: a wrong folder name or Label is ignored without an error, so read the config first. *)
-(* Before: config.json is in dir and is valid JSON (no trailing commas). *)
-(* After: every dataset shows the Label, Type and Method you expect. *)
-ViewConfig[dir]
+(* 3  dicom to nifti *)               BidsDcmToNii[dir, ProcessSubjects -> subs]
+(* 4  check: protocol names *)        ViewProtocolNames[dir, ProcessSubjects -> subs]
+(* 5  check: labels in the config *)  CheckConfigLabels[dir, subs]
+(* 6  nifti to BIDS names *)          MuscleBidsConvert[dir, ProcessSubjects -> subs]
+(* 7  check: converted files *)       CheckBidsOutput[dir, "Convert", ProcessSubjects -> subs]
 
-(* 2. Pick the subjects *)
-(* Why: you process only the subjects you choose, and you can add new ones later. *)
-(* Before: the dicom folders are in 01_sourcedata, named subject_session, for example 001_1. *)
-(* After: click "Copy selected list to clipboard", then paste it in place of All, for example subs = {"001_1"}. *)
-SelectSubjects[dir]
-
-(* 3. Convert the dicom files to nifti *)
-(* Why: dcm2niix makes the .nii files that all later steps read. *)
-(* Before: the raw folder of a subject is empty. A subject with files in raw is skipped. *)
-(* After: 02_rawdata/sub-x/ses-y/raw has .nii and .json files, and the DcmToNii log in 02_rawdata says "Folder was converted". *)
-BidsDcmToNii[dir, ProcessSubjects -> subs]
-
-(* 4. List the protocol names of the scanner *)
-(* Why: the Label values in the config must match these names exactly. *)
-(* Before: step 3 is done. *)
-(* After: no duplicate names in red. Every Label you need is in the list. *)
-ViewProtocolNames[dir, ProcessSubjects -> subs]
-
-(* 5. Check that every Label is present *)
-(* Why: a Label that is not in the scans is never converted, and nothing tells you so. *)
-(* Before: step 4 is done. *)
-(* After: all rows say yes. For a missing row, fix Label in config.json and click Reload. *)
-CheckConfigLabels[dir, subs]
-
-(* 6. Convert to BIDS names *)
-(* Why: this gives the files the names that the rest of the pipeline looks for. *)
-(* Before: step 5 has no missing Labels. *)
-(* After: step 7 has no missing rows. *)
-(* DeleteAfterConversion -> False keeps the raw files while you learn. Remove it to delete them after conversion. *)
-MuscleBidsConvert[dir, ProcessSubjects -> subs, DeleteAfterConversion -> False]
-
-(* 7. Check the converted files *)
-(* Why: finds a failed conversion now, before the slow processing steps. *)
-(* Before: step 6 is done. *)
-(* After: every row says yes. For a missing row, check the Label (step 5) and run step 6 again. *)
-CheckBidsOutput[dir, "Convert", ProcessSubjects -> subs]
-
-(* 8. Fit the quantitative maps *)
-(* Why: makes the fat fraction, T2* and similar maps for each stack. *)
-(* Before: step 7 has no missing rows. *)
-(* After: 03_derivatives has .nii files, and the Process tab of ManageCheckFiles shows done. *)
-(* Add VersionCheck -> True to this and the next steps to redo results made with an older QMRITools version. *)
-MuscleBidsProcess[dir, ProcessSubjects -> subs]
-
-(* 9. Merge the stacks *)
-(* Why: joins the stacks of one dataset into one volume and puts it in the space of the Target. *)
-(* Before: step 8 is done. A dataset is only merged if it has a Merging block. *)
-(* After: 04_merged has the merged .nii files. *)
-MuscleBidsMerge[dir, ProcessSubjects -> subs]
-
-(* 10. Segment the muscles *)
-(* Why: gives the muscle masks that the analysis uses. *)
-(* Before: step 9 is done. A dataset is only segmented if it has a Segment block. *)
-(* After: 04_merged/.../seg has seg_auto .nii files. A check status of error means an input was missing. *)
-MuscleBidsSegment[dir, ProcessSubjects -> subs]
-
-(* 11. Tractography (only for datasets with a Tractography block, for example DTI) *)
-(* Why: follows the fibres of DTI data and splits them per muscle. *)
-(* Before: steps 9 and 10 are done. *)
-(* After: .trk files in 04_merged/.../dwi. Datasets without a Tractography block are skipped. *)
-MuscleBidsTractography[dir, ProcessSubjects -> subs]
-
-(* 12. Analysis: make the Excel sheets *)
-(* Why: writes one table per subject and one table for all subjects. *)
-(* Before: step 10 is done, because the analysis uses the segmentation. Tract based types also need step 11. *)
-(* After: 05_analysis/sub-x/ses-y has .xlsx files, and 05_analysis has All_<date>.xlsx. Open one and check the values. *)
-(* "None" writes only the sheets. Use "All" after you add an Images block to the config. *)
-MuscleBidsAnalysis[dir, ProcessSubjects -> subs, BidsOutputImages -> "None"]
-
-(* 13. Overview of all checks *)
-(* Why: one window with protocol names, Labels, conversion output and check files. *)
-(* After: nothing red or missing. Use the same BidsOutputImages value as in step 12. *)
-MuscleBidsCheck[dir, ProcessSubjects -> subs, BidsOutputImages -> "None"]
-
-(* Rerun after new subjects arrive *)
-(* Why: finished steps are skipped, so you can run the chain again. *)
-(* Set subs to the new names only, then run steps 3 to 12 again. Step 6 with DeleteAfterConversion -> False would convert old subjects again. *)
-
-(* Rerun after you change a setting in config.json *)
-(* Why: a finished step keeps its check file, so a changed setting is not used until you delete that file. *)
-(* Delete the check files of the changed step and of all later steps, then run those steps again. *)
-ManageCheckFiles[dir, ProcessSubjects -> subs, BidsOutputImages -> "None"]
+(* 8  fit the maps *)                 MuscleBidsProcess[dir, ProcessSubjects -> subs]
+(* 9  merge the stacks *)             MuscleBidsMerge[dir, ProcessSubjects -> subs]
+(* 10 segment the muscles *)          MuscleBidsSegment[dir, ProcessSubjects -> subs]
+(* 11 follow the fibres *)            MuscleBidsTractography[dir, ProcessSubjects -> subs]
+(* 12 make the Excel sheets *)        MuscleBidsAnalysis[dir, ProcessSubjects -> subs]
+(* 13 check: all steps *)             MuscleBidsCheck[dir, ProcessSubjects -> subs]
 ```
+
+Go on to the next step only when this is fine:
+
+| Step | What you should see |
+| --- | --- |
+| 1 | Every dataset has the `Label`, `Type` and `Method` you expect. |
+| 2 | Your subjects are in the list. Press **Copy selected list to clipboard** and paste it in place of `All`. |
+| 3 | `02_rawdata/sub-x/ses-y/raw` has `.nii` and `.json` files. |
+| 4 | No duplicate names in red, and every `Label` you need is in the list. |
+| 5 | All rows say yes. For a missing row, correct the `Label` in `config.json` and press **Reload**. |
+| 7 | All rows say yes. For a missing row, correct the `Label` and run step 6 again. |
+| 8 to 11 | The tab of the step in `ManageCheckFiles` shows done. An `error` means that an input was missing. |
+| 12 | `05_analysis` has `All_<date>.xlsx`. Open it and look at some values. |
+| 13 | Nothing is red or missing. |
+
+- **While you are still testing the config**, use `DeleteAfterConversion -> False` in step 6. This keeps the raw files, so
+  you can convert again without repeating step 3.
+- **Without an `Images` block in the config**, use `BidsOutputImages -> "None"` in steps 12 and 13. Only the sheets are
+  then written.
+- **New subjects, or a changed setting:** see [Rerunning a step](#rerunning-a-step).
 
 ### Folder layout after a run
 
@@ -407,7 +358,7 @@ after conversion unless you use `DeleteAfterConversion -> False`.
     All_<date>.xlsx                 all subjects in one table
 ```
 
-Most steps write `*_check.json` files, which is how the next run knows what is done. `ManageCheckFiles` (the last line of the block) lists them.
+Most steps write `*_check.json` files, which is how the next run knows what is done. [ManageCheckFiles](#managecheckfiles) lists them.
 
 ### Starting from an example config
 
@@ -1221,7 +1172,8 @@ subject lists below expect.
 
 **When:** before you run a step on only some subjects.
 
-**What you see:** a list of checkboxes with all subject folders from your `01_sourcedata` folder. Use **Select All** or
+**What you see:** a list with all subject folders from your `01_sourcedata` folder. Click a subject to select or deselect
+it. To select a range, click the first subject and then hold **Shift** and click the last one. Use **Select All** or
 **Deselect All**, or **Copy selected list to clipboard** to paste the list into your code, for example
 `{"001_1", "002_1"}`.
 
@@ -1411,7 +1363,8 @@ one button per step. Each button scans the study again, so the report is current
 
 **When:** when you want to run steps with the settings of your `config.json` and look at the checks in the same place.
 
-**What you see:** four tabs. The **Run**, **Config** and **Check** tabs show the selection in one line at the top.
+**What you see:** a line with the study folder and, below it, four tabs. **Browse** selects the study folder, which is the
+folder with your `config.json`, and **Recent studies** lists the last ten studies you opened. The **Run**, **Config** and **Check** tabs show the selection in one line at the top.
 
 - **Subjects**: tick the subjects in the list, as in `SelectSubjects`. The list is leading: **All subjects** is ticked
   when every subject in the list is ticked, and goes out when you untick one. Ticking **All subjects** ticks the whole
@@ -1421,10 +1374,10 @@ one button per step. Each button scans the study again, so the report is current
   **Date check** (`BidsDateCheck`), and **Other options**: **Delete after conversion** (`DeleteAfterConversion`) for
   Convert, **Method** (`BidsTractographyMethod`) for Tractography and **Images** (`BidsOutputImages`) for Analysis. The
   options start at the default of the step. Tick the steps you want (the checkbox in the header ticks all) and press
-  **Run selected steps**. The subjects and options are fixed when you confirm, and the options are greyed out while a
-  step runs. Below are the status (a line for each step that has finished, then a moving bar, the
-  running step and its time, the steps still waiting, and how many subjects have started), a **Log** with the last lines
-  of the log files, and the **Messages** of all steps of the run.
+  **Run selected steps**. The subjects and options are fixed when you confirm. Below are **Run 1** and **Run 2**, each with
+  its subjects, a **Stop** button, the status (a line for each step that has finished, then a moving bar, the
+  running step and when it started, the steps still waiting, and the subject it is working on), a **Log** with the last
+  lines of the log file, and the **Messages** of all steps of the run. The status is updated every 5 seconds.
 - **Config**: the same as `MuscleBidsConfig[dir]`: the full config, the custom configs, the config labels and the protocol
   names.
 - **Check**: the same as `MuscleBidsCheck[dir]`: the convert output, the check files and the **Report** tab.
@@ -1434,8 +1387,12 @@ once. Open a subtab and press **Reload** to scan it the first time. Until then i
 After a step has run, use **Refresh status** on the **Check files** subtab (see [ManageCheckFiles](#managecheckfiles)).
 
 ```wolfram
+MuscleBidsGUI[]
 MuscleBidsGUI[dir]
 ```
+
+The first form opens the window without a study, so you can browse to it. The second form opens the study in `dir`. The
+GUI opens in its own window. To show it in the notebook instead, use `MuscleBidsGUI[dir, BidsNewWindow -> False]`.
 
 The ticked steps always run in the order of the pipeline, also when you ticked them in a different order, and one after
 the other: the next step starts by itself when the step before it is done. Before anything starts, a dialog shows the
@@ -1444,18 +1401,155 @@ ticked (the later steps then use the output of that step that is already on disk
 files of dcm2niix are deleted) and `VersionCheck` (data of an older QMRITools version is processed again). Press
 **Cancel** if this is not what you want.
 
-Each step runs in a separate Mathematica kernel. The notebook stays free and nothing is printed in it. Only one step runs
-at a time, and the checkboxes and the run button are disabled while steps run. The state of a step is `Running`, then
+**What runs where.** A kernel is the part of Mathematica that does the calculations. A kernel can do one thing at a time,
+so the GUI uses separate ones and your notebook stays free:
+
+| Kernel | What it does | When it stops |
+| --- | --- | --- |
+| Your notebook | your own work, the GUI does not use it | when you quit it |
+| The GUI window | shows the tabs and the status, scans the study when you press **Reload** | when you close Mathematica |
+| The run | does the ticked steps, one after the other | when the steps are done, or when you press **Stop** |
+
+- **You can close the window while steps run (Windows).** The run is a separate program on your computer. It continues
+  when you close the window, and also when you close Mathematica. Open the same study again to see how far it is.
+- **On a Mac or Linux, keep the window open.** There the run can stop when you close Mathematica.
+- **Do not turn off the computer or let it go to sleep.** The run then stops too.
+- **Two runs at the same time.** While run 1 is active you can select other subjects and press **Run selected steps**
+  again: this starts run 2. When one of them crashes, the other continues. The same subject cannot be in both runs. Each
+  run uses its own memory and they share the processor, so two runs are not always faster than one.
+- **The run uses more kernels.** Some steps start extra kernels to use all cores of your computer. They stop
+  together with the run.
+
+The run button is disabled while two runs are active. The state of a step is `Starting` or `Running`, then
 `Done`, `Done with messages` (the step ended, but wrote warnings; read the **Messages**), `Failed` (the step could not
-run, for example because the config could not be read), `Crashed` (the kernel could not be started or stopped), or
+run, for example because the config could not be read), `Crashed` (the run stopped unexpectedly), or
 `Stopped`. After `Done` or `Done with messages` the next step starts; after `Failed`, `Crashed` or `Stopped` the steps
-still waiting are not run. A window that is shown again while a step was running shows `Interrupted` and does not
-continue. **Stop** ends the running step and the steps still waiting, after you confirm. For the steps that use check files, the subjects that were not finished are processed again the next time
-you run the step, because a step only writes its check file when a subject is finished. Keep the notebook with the
-window open while a step runs.
+still waiting are not run. **Stop** ends the running step and the steps still waiting of that run, after you confirm. For the steps
+that use check files, the subjects that were not finished are processed again the next time you run the step, because a
+step only writes its check file when a subject is finished.
 
 The window always runs the steps on the folder you gave it, with the subject choice made in the **Run** tab. To use the
 other options of a step, for example the `ProcessSubjects` of a script, call the step in a notebook instead.
+
+## Running from the command line
+
+**Why:** to process one or more studies without opening Mathematica, for example several studies in one night, or on a
+computer without a screen. It does the same steps as `MuscleBidsGUI`. To pick subjects by hand and follow the progress,
+the GUI is easier.
+
+**When:** your `config.json` is finished and you have tested it on one subject.
+
+### Before the first command
+
+1. Install QMRITools, and WolframScript when the command `wolframscript` is not found (see
+   <https://reference.wolfram.com/language/workflow/InstallWolframScript.html>).
+2. Download `MuscleBids.wls` from the `scripts` folder of <https://github.com/mfroeling/QMRITools> and put it in a folder
+   of your own, for example `D:\scripts`.
+3. Open a terminal (on Windows: PowerShell) and go to that folder with `cd`. Always do this first.
+
+> **Go to the folder of the script, do not type its full path.** When the full path has a space in it, for example
+> `D:\my scripts\MuscleBids.wls`, wolframscript runs nothing and still reports success.
+
+A study folder with a space in its name is fine between quotes. Do not end it with a backslash: `"D:\my study"`, not
+`"D:\my study\"`.
+
+### Your first run
+
+Run these commands one by one. The first two only look and change nothing.
+
+```text
+cd D:\scripts
+wolframscript -script MuscleBids.wls --dir "D:\my study" --list
+wolframscript -script MuscleBids.wls --dir "D:\my study" --step All --subs 001_1 --dryrun
+wolframscript -script MuscleBids.wls --dir "D:\my study" --step All --subs 001_1
+```
+
+1. `--list` shows the names of all subjects. Use these names, or the names of the dicom folders, after `--subs`.
+2. `--dryrun` shows the subjects and how much each step has to do. For a new subject the later steps say `nothing found`,
+   because the data still has to be converted.
+3. Without `--dryrun` the steps run. A line shows each subject when it starts, and a summary follows at the end.
+
+Without `--subs` all subjects are processed. Subjects that are finished are skipped, so you can use the same command again
+when new subjects arrive.
+
+### The flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--dir <folder>` | The study folder, with the `config.json`. Always needed. |
+| `--step <steps>` | One or more of `DcmToNii Convert Process Merge Segment Tractography Analysis`, or `All`. They always run in this order. |
+| `--subs <names>` | The subjects, with spaces in between. Without it: all subjects. A name without a session selects session `001`. |
+| `--dryrun` | With `--step`: show what would be done, and stop. |
+| `--list` | Show the names of the subjects, and stop. |
+| `--check` | Show the number of problems per step. |
+| `--report <file>` | Write the problem report, as `.md` or `.pdf`. Alone, or after the steps. |
+| `--versioncheck` | Also redo results of an older QMRITools version (`VersionCheck -> True`). |
+| `--nodatecheck` | Do not redo results when their input is newer (`BidsDateCheck -> False`). |
+| `--keepraw` | Keep the raw files after Convert (`DeleteAfterConversion -> False`). |
+| `--method <method>` | Tractography: `Full`, `Tractography` or `Segmentation`. |
+| `--images <images>` | Analysis: `All`, `Quantitative`, `Segmentation`, `Tractography` or `None`. |
+| `--help` | Show all flags. |
+
+### Did it work?
+
+Look at the last line. `MuscleBids finished, exit code 0` means that all is well. When this line is missing, the script did
+not reach the end.
+
+| Exit code | Meaning | What to do |
+| --- | --- | --- |
+| 0 | Done without problems | Nothing |
+| 1 | A flag, a folder or a subject name is wrong. Nothing was run | Read the error line and correct the command |
+| 2 | A step failed, and the later steps were not run | Read the messages and the log of that step |
+| 3 | Done, but there were messages or problems, or the result could not be checked | Run `--report` to see which subjects |
+| 4 | Nothing found to process | Check `--dir`, and whether the earlier steps were run |
+
+Exit code 0 says that every file was made. It does not say that the values are right, so always look at the images and the
+sheets. `DcmToNii` and `Convert` have no check files: use `--check` after them and look at the line `Convert`.
+
+### Several studies in one go
+
+Save this in the folder of `MuscleBids.wls` and change the study folders. It writes a `run.log` in each study and shows
+which studies need a look. A problem in one study does not stop the next one.
+
+**Windows**, save as `run.ps1` and start it with `powershell -ExecutionPolicy Bypass -File run.ps1`:
+
+```powershell
+$studies = "D:\studies\legs", "D:\studies\arms"
+Set-Location $PSScriptRoot
+foreach ($study in $studies) {
+    $log = "$study\run.log"
+    $global:LASTEXITCODE = -1
+    wolframscript -script MuscleBids.wls --dir $study --step All *> $log
+    $code = $LASTEXITCODE
+    $finished = Select-String -Path $log -Pattern "MuscleBids finished" -Quiet
+    if ($code -eq 0 -and $finished) { "OK     $study" } else { "CHECK  $study (exit code $code)" }
+}
+```
+
+**Mac or Linux**, save as `run.sh` and start it with `bash run.sh`:
+
+```bash
+cd "$(dirname "$0")"
+for study in "/data/legs" "/data/arms"; do
+    log="$study/run.log"
+    wolframscript -script MuscleBids.wls --dir "$study" --step All > "$log" 2>&1 < /dev/null
+    code=$?
+    if [ $code -eq 0 ] && grep -q "MuscleBids finished" "$log"; then
+        echo "OK     $study"
+    else
+        echo "CHECK  $study (exit code $code)"
+    fi
+done
+```
+
+### After a crash or a stop
+
+Press Ctrl+C to stop a run. Afterwards, or after a crash, run the same command again: Process, Merge, Segment, Tractography
+and Analysis continue with what was not finished. When it stopped during `DcmToNii`, first empty the `raw` folder of the
+last subject in `02_rawdata`, because a `raw` folder with files is skipped.
+
+Do not process the same subject in two runs at the same time, also not once in the GUI and once in a script. Both would
+write the same files.
 
 ## When something goes wrong
 

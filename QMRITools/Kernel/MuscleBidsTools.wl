@@ -38,7 +38,8 @@ MergeJSON::usage =
 
 SelectSubjects::usage = 
 "SelectSubjects[dir] selects the subjects in the given data directory which has a config file.
-SelectSubjects[dir, Dynamic[sel]] does the same but stores the selected subjects in the variable sel."
+SelectSubjects[dir, Dynamic[sel]] does the same but stores the selected subjects in the variable sel.
+A click selects or deselects a subject, shift click selects all subjects from the last clicked one to this one."
 
 ViewConfig::usage =
 "ViewConfig[config] shows a config file for Muscle Bids processing.
@@ -87,7 +88,7 @@ The options are ProcessSubjects to limit the subjects and BidsOutputImages to de
 
 MuscleBidsSummary::usage =
 "MuscleBidsSummary[dir, step] gives the number of problems per class of the config file in dir, for the step or for all steps when step is \"All\", without writing a report.
-The steps and classes are those of MuscleBidsReport. Returns an association with \"ConfigOK\", \"Subjects\", \"Checked\", the steps that could be checked, and \"Counts\", per step the number of problems per class.
+The steps and classes are those of MuscleBidsReport. Returns an association with \"ConfigOK\", \"Subjects\", \"Checked\", the steps that could be checked, \"Files\", per step the number of expected check files, and \"Counts\", per step the number of problems per class.
 The options are ProcessSubjects to limit the subjects and BidsOutputImages to define the expected Analysis images."
 
 CheckBidsSubjects::usage =
@@ -101,9 +102,12 @@ Selected check files can be deleted such that the next run of that step processe
 The options are ProcessSubjects to limit the subjects and BidsOutputImages to define the expected Analysis images."
 
 MuscleBidsGUI::usage =
-"MuscleBidsGUI[dir] shows a GUI to run the Muscle Bids processing steps for the config file in dir, with the options of each step and the subjects to process.
+"MuscleBidsGUI[] opens a window to select a study folder and run the Muscle Bids processing steps for the config file in it, with the options of each step and the subjects to process.
+MuscleBidsGUI[dir] same but opens the study in dir.
+The window has its own kernel, with BidsNewWindow -> False the GUI is shown in the notebook.
 The ticked steps run one after the other in pipeline order, after a confirm dialog. A crash, a failed step or Stop ends the queue.
-Each step runs in a separate kernel, nothing is printed in the notebook and the progress is shown from the log files.
+Two runs with different subjects can be active at the same time, each with its own status and Stop button.
+On Windows a run is an independent process that continues when the window is closed, open the study again to follow or stop it.
 The first tab Subjects selects the subjects, the tabs Config and Check show MuscleBidsConfig and MuscleBidsCheck."
 
 
@@ -206,6 +210,9 @@ and a step is skipped when its input is older than the input's own inputs. If Fa
 
 BidsShowLog::usage =
 "BidsShowLog is an option for all Bids processing functions. If set True the log window pops up during processing."
+
+BidsNewWindow::usage =
+"BidsNewWindow is an option for MuscleBidsGUI. If True (default) the GUI opens in a new window with its own kernel, if False it is shown in the notebook."
 
 ProcessSubjects::usage =
 "ProcessSubjects is an option for Bids functions. Can be a list of bids subject names else it is All."
@@ -1115,6 +1122,7 @@ $BidsScan = <||>;
 
 (*a lazy view has no scan result until Reload, set by the GUI for its tabs*)
 $BidsLazy = False;
+$BidsStatus = None;
 
 (*the label must be a whole name entity, -DIXON4_ so it does not also match -DIXON4b_*)
 BidsJsonFiles[fol_, labels_] := Flatten[FileNames["*-"<>StringStrip[#]<>"_*.json", fol]& /@ Flatten[{labels}]]
@@ -1138,27 +1146,86 @@ SyntaxInformation[SelectSubjects] = {"ArgumentsPattern" -> {_, _.}};
 
 SelectSubjects[dir_?StringQ] := DynamicModule[{sel = {}}, SelectSubjects[dir, Dynamic[sel]]]
 
-SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list, subFrom, subTo},
+SelectSubjects[dir_?StringQ, Dynamic[sel_]] := DynamicModule[{list, pickLast, pickNew},
 	(*subject folders of the dicom folder*)
 	list = BidsDicomSubjects[dir];
-	(*first and last subject of the range*)
-	subFrom = First[list, ""];
-	subTo = Last[list, ""];
-	(*checkbox list with buttons to select all, none, a range or copy*)
+	(*position of the last clicked subject, start of the range for shift click*)
+	pickLast = 1;
+	(*explanation and buttons above the list*)
 	Column[{
-		CheckboxBar[Dynamic[sel], list, Appearance -> "Vertical" -> {Min[{15, Length@list}], Automatic}, Method -> "Active"],
+		Style["Click a subject to select or deselect it. Shift+click selects all subjects from the last clicked one to this one.", Italic],
 		Row[{
 			Button["Select All", sel = list],
 			Button["Deselect All", sel = {}],
 			Button["Copy selected list to clipboard", CopyToClipboard[sel]]
 		}, "  "],
-		Row[{
-			"From ", PopupMenu[Dynamic[subFrom], list],
-			" to ", PopupMenu[Dynamic[subTo], list], "  ",
-			(*select only the subjects between from and to, in either order*)
-			Button["Select range", If[list =!= {}, sel = Take[list, MinMax[Flatten[Position[list, subFrom | subTo]]]]]]
-		}]
+		If[list === {},
+			"No subjects found",
+			(*the list is one picture, a click gives the subject at that position*)
+			EventHandler[
+				Dynamic[BidsSubjectPicture[list, sel], TrackedSymbols :> {sel}],
+				{"MouseDown" :> (
+					pickNew = BidsSubjectAt[list, MousePosition["Graphics"]];
+					If[IntegerQ[pickNew],
+						sel = BidsSubjectPick[list, sel, If[TrueQ[CurrentValue["ShiftKey"]], {pickLast, pickNew}, pickNew]];
+						pickLast = pickNew
+					]
+				)}
+			]
+		]
 	}, Spacings -> 1.5]
+]
+
+
+(*rows, column width and row height of the subject picture*)
+BidsSubjectSize[list_] := {Min[15, Length[list]], 40 + 8 Max[StringLength[list]], 25}
+
+
+BidsSubjectPicture[list_, sel_] := Block[{rows, width, height, cols, left, top, on},
+	{rows, width, height} = BidsSubjectSize[list];
+	cols = Ceiling[Length[list]/rows];
+	Graphics[Table[
+		left = width Quotient[subNr - 1, rows];
+		top = -height Mod[subNr - 1, rows];
+		on = MemberQ[sel, list[[subNr]]];
+		{
+			(*box with a check mark when selected*)
+			EdgeForm[Gray],
+			FaceForm[If[on, GrayLevel[0.65], None]],
+			Rectangle[{left + 3, top - 20}, {left + 19, top - 4}, RoundingRadius -> 3],
+			If[on,
+				{Black, AbsoluteThickness[2], Line[{{left + 7, top - 12}, {left + 10, top - 16}, {left + 16, top - 8}}]},
+				{}
+			],
+			Text[Style[list[[subNr]], 12, FontFamily -> "Source Code Pro", LightDarkSwitched[Black, White]], {left + 24, top - 12}, {-1, 0}]
+		}
+	, {subNr, Length[list]}],
+		PlotRange -> {{0, cols width}, {-rows height, 0}},
+		ImageSize -> {cols width, rows height},
+		AspectRatio -> Full,
+		PlotRangePadding -> None,
+		ImagePadding -> 0
+	]
+]
+
+
+BidsSubjectAt[list_, {posX_?NumericQ, posY_?NumericQ}] := Block[{rows, width, height, col, row, subNr},
+	{rows, width, height} = BidsSubjectSize[list];
+	col = Floor[posX/width];
+	row = Floor[-posY/height];
+	subNr = col rows + row + 1;
+	If[0 <= row < rows && 1 <= subNr <= Length[list], subNr, None]
+]
+
+BidsSubjectAt[_, _] := None
+
+
+(*a range is selected, a single subject is switched*)
+BidsSubjectPick[list_, sel_, range_?ListQ] := Select[list, MemberQ[Join[sel, Take[list, MinMax[range]]], #]&]
+
+BidsSubjectPick[list_, sel_, subNr_] := If[MemberQ[sel, list[[subNr]]],
+	DeleteCases[sel, list[[subNr]]],
+	Select[list, MemberQ[Append[sel, list[[subNr]]], #]&]
 ]
 
 
@@ -1855,6 +1922,7 @@ BidsReportData[dir_, subs_, imOut_, step_] := Block[{
 		"DatasetNames" -> names,
 		"ConfigOK" -> configOK,
 		"Checked" -> checked,
+		"Files" -> Map[Length, checks],
 		"Info" -> <|"Custom configs" -> BidsCustomInfo[custom]|>,
 		"CustomSubjects" -> Length[Select[custom, Length[Last[#]] > 0 &]],
 		"Rows" -> rows
@@ -2468,6 +2536,7 @@ MuscleBidsSummary[dir_?StringQ, step_?StringQ, OptionsPattern[]] := Block[{subs,
 		"ConfigOK" -> data["ConfigOK"],
 		"Subjects" -> data["Subjects"],
 		"Checked" -> data["Checked"],
+		"Files" -> data["Files"],
 		"Counts" -> Map[Length, data["Rows"], {2}]
 	|>
 ]
@@ -2587,20 +2656,114 @@ BidsReportView[dir_, subs_, imOut_] := DynamicModule[{
 (*MuscleBidsGUI*)
 
 
-SyntaxInformation[MuscleBidsGUI] = {"ArgumentsPattern" -> {_}};
+Options[MuscleBidsGUI] = {BidsNewWindow -> True}
 
-MuscleBidsGUI[dir_?StringQ] /; ExpandFileName[dir] =!= dir := MuscleBidsGUI[ExpandFileName[dir]]
+SyntaxInformation[MuscleBidsGUI] = {"ArgumentsPattern" -> {_., OptionsPattern[]}};
 
-MuscleBidsGUI[dir_?StringQ] := With[{
-		(*step, folder of its logs and the options in the GUI*)
+MuscleBidsGUI[opts:OptionsPattern[]] := MuscleBidsGUI["", opts]
+
+MuscleBidsGUI[dir_?StringQ, OptionsPattern[]] := Block[{path},
+	path = If[dir === "", "", ExpandFileName[dir]];
+	If[OptionValue[BidsNewWindow],
+		BidsGUIWindow[path],
+		BidsGUIStudy[path]
+	]
+]
+
+
+BidsGUIWindow[dir_] := Block[{load, names, code, window},
+	(*the window has its own kernel, the name is only known in this front end session*)
+	names = DeleteCases[CurrentValue[$FrontEndSession, EvaluatorNames], "MuscleBIDS" -> _];
+	SetOptions[$FrontEndSession, EvaluatorNames -> Append[names, "MuscleBIDS" -> {"AutoStartOnLaunch" -> False}]];
+
+	(*load the same package in that kernel and show the GUI*)
+	load = QMRITools`GeneralTools`Private`PackageLoadContext[];
+	code = "Get["<>ToString[load, InputForm]<>"]; ToExpression[\"QMRITools`MuscleBidsTools`Private`BidsGUIStudy\"]["<>ToString[dir, InputForm]<>"]";
+	window = CreateDocument[{Cell[BoxData[code], "Input", CellOpen -> False]},
+		Evaluator -> "MuscleBIDS",
+		WindowTitle -> "Muscle-BIDS",
+		WindowSize -> {1250, 850},
+		ShowCellBracket -> False,
+		ShowCellLabel -> False
+	];
+	SelectionMove[window, All, Notebook];
+	SelectionEvaluate[window];
+]
+
+
+BidsGUIStudy[dir_] := With[{
+		view0 = BidsGUIView[dir],
+		list0 = BidsStudyList[dir],
+		(*dev or release paclet, for the load button of a saved notebook opened on a fresh kernel*)
+		load = QMRITools`GeneralTools`Private`PackageLoadContext[]
+	},
+	DynamicModule[{studyDir, studyView, studyList, studyOpen, studyBrowse, loaded},
+		studyDir = dir;
+		studyView = view0;
+		studyList = list0;
+
+		(*show the GUI of another study*)
+		studyOpen = (
+			studyDir = #;
+			studyView = BidsGUIView[#];
+			studyList = BidsStudyList[#]
+		)&;
+		studyBrowse = Block[{new},
+			new = Quiet@FileSelect["Directory", WindowTitle -> "Select the study folder with the config.json"];
+			If[StringQ[new], studyOpen[ExpandFileName[new]]]
+		]&;
+
+		(*a notebook reopened on a fresh kernel shows only the load button until the package is loaded*)
+		Dynamic[If[!loaded,
+			Column[{
+				Style["QMRITools is not loaded", Bold],
+				Button["Load QMRITools"<>If[load === "QMRIToolsDev`", " (development version)", ""],
+					Get[load];
+					loaded = True,
+					ImageSize -> 300, Method -> "Queued"]
+			}, Spacings -> 1],
+			Column[{
+				Row[{
+					Style["Study folder: ", Bold],
+					Dynamic[If[studyDir === "", "none", studyDir]],
+					Button["Browse", studyBrowse[], ImageSize -> 100, Method -> "Queued"],
+					Dynamic[ActionMenu["Recent studies", (# :> studyOpen[#])& /@ studyList, ImageSize -> 150, Method -> "Queued"]]
+				}, "  "],
+				Dynamic[studyView]
+			}, Spacings -> 1.5]
+		], TrackedSymbols :> {loaded}],
+
+		(*a reopened notebook checks for the package*)
+		Initialization :> (loaded = MemberQ[$Packages, "QMRITools`"])
+	]
+]
+
+
+BidsStudyList[dir_] := Block[{list},
+	(*the last ten studies, newest first*)
+	list = Replace[PersistentSymbol["QMRITools/MuscleBidsStudies"], Except[_List] -> {}];
+	If[dir =!= "" && BidsConfigQ[dir],
+		list = Take[DeleteDuplicates[Prepend[list, dir]], UpTo[10]];
+		PersistentSymbol["QMRITools/MuscleBidsStudies"] = list
+	];
+	list
+]
+
+
+BidsGUIView[dir_] := "Browse to the study folder, or select a recent study." /; dir === ""
+
+BidsGUIView[dir_] := "No valid config.json found in this folder." /; !BidsConfigQ[dir]
+
+BidsGUIView[dir_] := With[{
+		(*step and the options in the GUI*)
 		steps = {
-			{BidsDcmToNii, "rawData", {}},
-			{MuscleBidsConvert, "rawData", {DeleteAfterConversion}},
-			{MuscleBidsProcess, "derivedData", {VersionCheck}},
-			{MuscleBidsMerge, "mergeData", {VersionCheck, BidsDateCheck}},
-			{MuscleBidsSegment, "mergeData", {VersionCheck, BidsDateCheck}},
-			{MuscleBidsTractography, "mergeData", {VersionCheck, BidsDateCheck, BidsTractographyMethod}},
-			{MuscleBidsAnalysis, "analysis", {VersionCheck, BidsDateCheck, BidsOutputImages}}
+			{BidsDcmToNii, {}},
+			{MuscleBidsConvert, {DeleteAfterConversion}},
+			{MuscleBidsProcess, {VersionCheck}},
+			{MuscleBidsMerge, {VersionCheck, BidsDateCheck}},
+			{MuscleBidsSegment, {VersionCheck, BidsDateCheck}},
+			{MuscleBidsTractography, {VersionCheck, BidsDateCheck, BidsTractographyMethod}},
+			{MuscleBidsAnalysis, {VersionCheck, BidsDateCheck, BidsOutputImages}}
 		},
 		optVals = <|
 			BidsTractographyMethod -> {"Full", "Tractography", "Segmentation"},
@@ -2613,38 +2776,26 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 			BidsTractographyMethod -> "Method",
 			BidsOutputImages -> "Images"
 		|>,
-		msgFile = FileNameJoin[{$TemporaryDirectory, "MuscleBidsGUI_"<>IntegerString[Hash[dir], 16]<>"_"<>ToString[$ProcessID]<>"_"<>#<>".txt"}]&,
-		(*dev or release paclet, for the load button of a saved notebook opened on a fresh kernel*)
-		load = QMRITools`GeneralTools`Private`PackageLoadContext[]
+		subs0 = BidsDicomSubjects[dir],
+		(*the runs that can be active at the same time*)
+		runs = {1, 2},
+		status0 = BidsRunStatus[dir, #]& /@ {1, 2}
 	},
 	DynamicModule[{
-		link, t0, tick, state, step, root, now, total, touched, tail, msgs, runSubs,
-		subList, allSubs, selSubs, subsNow, subjects, subsLine, opt, ctrl, run, poll,
-		qTick, qRows, qHist, qNext, qStart, qStop, qLine, qMsgs, qSubs, qOpt, loaded
+		status, tail, busy, note, subList, allSubs, selSubs, subsNow, subjects, subsLine,
+		opt, ctrl, poll, qTick, qStart, qStop, qLine, qMsgs, runView
 	},
 
-	(*no step running, no step ticked, empty queue, empty status and all subjects selected*)
+	(*state of the last or active runs, no step ticked and all subjects selected*)
 	qTick = AssociationMap[False&, SymbolName[#[[1]]]& /@ steps];
-	qRows = {};
-	qHist = {};
-	link = None;
-	t0 = 0;
-	tick = 0;
-	state = "Idle";
-	step = "";
-	root = "";
-	now = "";
-	total = 0;
-	touched = 0;
-	tail = {};
-	msgs = {};
+	{status, tail} = Transpose[status0];
+	busy = BidsRunningQ /@ status;
+	note = "";
 	(*the ticked list is leading, all ticked means All*)
-	subList = BidsDicomSubjects[dir];
+	subList = subs0;
 	selSubs = subList;
 	allSubs = (Sort[selSubs] === subList)&;
 	subsNow = If[allSubs[], All, selSubs]&;
-	qSubs = All;
-	qOpt = <||>;
 
 	(*subject selection in its own tab, the other tabs show one summary line*)
 	subjects = Column[{
@@ -2656,96 +2807,63 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 	subsLine = Dynamic[Style["Subjects: "<>If[allSubs[], "all", ToString[Length[selSubs]]<>" selected"], Bold]];
 
 	(*option values per step start at the defaults of the step*)
-	opt = Association[Flatten[Function[row, ({SymbolName[row[[1]]], #} -> (# /. Options[row[[1]]]))& /@ row[[3]]] /@ steps, 1]];
+	opt = Association[Flatten[Function[row, ({SymbolName[row[[1]]], #} -> (# /. Options[row[[1]]]))& /@ row[[2]]] /@ steps, 1]];
 
 	(*checkbox for True/False options, popup for the others*)
 	ctrl = If[KeyExistsQ[optVals, #2],
-		PopupMenu[Dynamic[opt[{#1, #2}]], optVals[#2], Enabled -> Dynamic[link === None]],
-		Checkbox[Dynamic[opt[{#1, #2}]], Enabled -> Dynamic[link === None]]
+		PopupMenu[Dynamic[opt[{#1, #2}]], optVals[#2]],
+		Checkbox[Dynamic[opt[{#1, #2}]]]
 	]&;
 
-	(*start a step in a separate kernel with the subjects and options confirmed for the queue*)
-	run = Function[row,
-		step = SymbolName[row[[1]]];
-		t0 = AbsoluteTime[];
-		tail = {};
-		now = "";
-		touched = 0;
-		msgs = {};
-		root = BidsFolder[dir, row[[2]]];
-		(*subject names of this run, the log pane skips the logs of other GUIs*)
-		runSubs = If[qSubs === All, All, SubNameToBids[qSubs, "Sub"][[All, "sub"]]];
-		total = If[row[[1]] === BidsDcmToNii, 0,
-			Length@FilterBidsSubjects[SelectBids[BidsFolder[dir, "rawData"], "ses"], qSubs]];
-		link = BidsStartStep[dir, row[[1]], Join[{ProcessSubjects -> qSubs}, (# -> qOpt[{step, #}])& /@ row[[3]]], msgFile[step]];
-		(*no link means the kernel did not start, that ends the queue*)
-		If[Head[link] === LinkObject,
-			state = "Running"
-			,
-			link = None;
-			state = "Crashed";
-			now = "Could not start the kernel";
-			AppendTo[qHist, {step, state, 0, {}}];
-			qRows = {}
-		]
-	];
+	(*read the state of the runs, only changes are drawn again*)
+	poll = Block[{newStatus, newTail},
+		{newStatus, newTail} = Transpose[BidsRunStatus[dir, #]& /@ runs];
+		If[newStatus =!= status, status = newStatus];
+		If[newTail =!= tail, tail = newTail];
+		If[(BidsRunningQ /@ newStatus) =!= busy, busy = BidsRunningQ /@ newStatus];
+	]&;
 
 	(*start the ticked steps in pipeline order after the confirm dialog*)
-	qStart = (Which[
-		link =!= None,
-			Null,
-		!MemberQ[Values[qTick], True],
-			now = "Tick the steps to run",
-		!allSubs[] && selSubs === {},
-			now = "Select subjects or tick All subjects",
-		True,
-			qNext = Select[steps, qTick[SymbolName[#[[1]]]]&];
-			qSubs = subsNow[];
-			qOpt = opt;
-			If[ChoiceDialog[Column[Prepend[
-					BidsQueueText[SymbolName[#[[1]]]& /@ steps, Keys@Select[qTick, TrueQ], qOpt, qSubs],
-					Style["Run these steps?", Bold]], Spacings -> 1]],
-				qHist = {};
-				qRows = Rest[qNext];
-				run[First[qNext]]
-			]
-	])&;
-
-	(*stop the running step and the queue after the confirm dialog*)
-	qStop = (If[link =!= None && ChoiceDialog["Stop "<>step<>"?"<>
-			If[qRows === {}, "", " The queued steps "<>StringRiffle[SymbolName[#[[1]]]& /@ qRows, ", "]<>" are not run."]<>
-			" The subjects that are not finished are processed again the next time."],
-		(*the step can finish while the dialog is open, then there is nothing to stop*)
-		If[link =!= None,
-			LinkClose[link];
-			link = None;
-			state = "Stopped";
-			AppendTo[qHist, {step, state, Round[AbsoluteTime[] - t0], msgs}];
-			qRows = {}
+	qStart = Block[{rows, subs, used},
+		(*another window can have started a run of this study*)
+		poll[];
+		rows = Select[steps, qTick[SymbolName[#[[1]]]]&];
+		subs = subsNow[];
+		(*subjects of the active runs*)
+		used = BidsSubjectOverlap[subs, Lookup[Pick[status, busy], "Subjects", {}]];
+		note = Which[
+			AllTrue[busy, TrueQ],
+				"Two runs of this study are already active",
+			rows === {},
+				"Tick the steps to run",
+			subs === {},
+				"Select subjects or tick All subjects",
+			used =!= {},
+				"Already in an active run: "<>BidsSubjectText[used],
+			True,
+				""
+		];
+		If[note === "" && ChoiceDialog[Column[Prepend[
+				BidsQueueText[SymbolName[#[[1]]]& /@ steps, Keys@Select[qTick, TrueQ], opt, subs],
+				Style["Run these steps?", Bold]], Spacings -> 1]],
+			rows = Table[
+				{row[[1]], Join[{ProcessSubjects -> subs}, (# -> opt[{SymbolName[row[[1]]], #}])& /@ row[[2]]]}
+			, {row, rows}];
+			If[BidsStartRun[dir, First[Pick[runs, busy, False]], subs, rows] === $Failed, note = "The run could not be started"];
+			poll[]
 		]
-	])&;
+	]&;
 
-	(*read the state of the running step*)
-	poll = (If[link =!= None,
-		{state, now, touched, tail, msgs} = Lookup[BidsStepStatus[link, root, step, t0, msgFile[step], runSubs],
-			{"State", "Now", "Touched", "Tail", "Messages"}];
-		tick++;
-		If[state =!= "Running",
-			Quiet@LinkClose[link];
-			link = None;
-			Quiet@DeleteFile[msgFile[step]];
-			(*finished step in the history*)
-			AppendTo[qHist, {step, state, Round[AbsoluteTime[] - t0], msgs}];
-			(*next step of the queue, a crash or a failed step ends the queue*)
-			If[MemberQ[{"Done", "Done with messages"}, state] && qRows =!= {},
-				qNext = First[qRows];
-				qRows = Rest[qRows];
-				run[qNext]
-				,
-				qRows = {}
-			]
+	(*stop the running step and the queue of a run after the confirm dialog*)
+	qStop = Block[{runStatus},
+		runStatus = status[[#]];
+		If[ChoiceDialog["Stop run "<>ToString[#]<>", "<>runStatus["Step"]<>"?"<>
+				If[runStatus["Queue"] === {}, "", " The queued steps "<>StringRiffle[runStatus["Queue"], ", "]<>" are not run."]<>
+				" The subjects that are not finished are processed again the next time."],
+			note = If[BidsStopRun[dir, #] === $Failed, "The run could not be stopped, try again", ""];
+			poll[]
 		]
-	])&;
+	]&;
 
 	(*status line of a step, red for a crash or failure and orange for messages*)
 	qLine = Style[#1<>": "<>#2<>If[NumberQ[#3], " ("<>ToString[#3]<>" s)", ""], Bold,
@@ -2753,19 +2871,35 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 
 	(*messages of the finished steps and of the running step*)
 	qMsgs = Flatten[{
-		If[Last[#] === {}, {}, Prepend[Last[#], First[#]<>":"]]& /@ qHist,
-		If[state === "Running", msgs, {}]
+		If[Last[#] === {}, {}, Prepend[Last[#], First[#]<>":"]]& /@ #["History"],
+		#["Messages"]
 	}]&;
 
-	(*a notebook reopened on a fresh kernel shows only the load button until the package is loaded*)
-	Dynamic[If[!loaded,
-		Column[{
-			Style["QMRITools is not loaded", Bold],
-			Button["Load QMRITools"<>If[load === "QMRIToolsDev`", " (development version)", ""],
-				Get[load];
-				loaded = True,
-				ImageSize -> 300, Method -> "Queued"]
-		}, Spacings -> 1],
+	(*status, stop button, log and messages of a run*)
+	runView = Function[run, Column[{
+		Row[{
+			Dynamic[Style["Run "<>ToString[run]<>": "<>If[status[[run]]["State"] === "Idle", "not started", BidsSubjectText[status[[run]]["Subjects"]]], Bold], TrackedSymbols :> {status}],
+			Button["Stop", qStop[run], ImageSize -> 100, Enabled -> Dynamic[busy[[run]]], Method -> "Queued"]
+		}, "  "],
+		Row[{
+			(*moving bar while a step runs*)
+			Dynamic[If[busy[[run]], ProgressIndicator[Appearance -> "Percolate", ImageSize -> {120, 12}], ""], TrackedSymbols :> {busy}],
+			(*finished steps, the running step and the queued steps*)
+			Dynamic[With[{runStatus = status[[run]]}, Column[Join[
+				qLine @@@ runStatus["History"][[All, ;; 3]],
+				If[busy[[run]], {qLine[runStatus["Step"], runStatus["State"]<>" since "<>DateString[runStatus["Start"], {"Day", "-", "Month", " ", "Time"}], None]}, {}],
+				If[runStatus["Queue"] === {}, {}, {"queued: "<>StringRiffle[runStatus["Queue"], ", "]}]
+			]]], TrackedSymbols :> {status, busy}]
+		}, "  "],
+		Dynamic[Column[{
+			If[status[[run]]["Total"] > 0, "subject "<>ToString[status[[run]]["Touched"]]<>" of "<>ToString[status[[run]]["Total"]]<>": "<>status[[run]]["Subject"], Nothing],
+			Style[BidsLogText[tail[[run]]], Italic]
+		}], TrackedSymbols :> {status, tail}],
+		(*both panes scrolled to the end, the newest line stays in view*)
+		OpenerView[{"Log", Dynamic[Pane[Style[StringRiffle[tail[[run]], "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 200}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}], TrackedSymbols :> {tail}]}],
+		OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[status[[run]]], "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}], TrackedSymbols :> {status}]}]
+	}]];
+
 	Column[{
 		TabView[{
 			"Subjects" -> subjects,
@@ -2775,13 +2909,13 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 				(*a row per step, the header checkbox ticks all steps, the ticked steps always run in pipeline order*)
 				Grid[Join[
 					{Join[
-						{Checkbox[Dynamic[AllTrue[Values[qTick], TrueQ], Function[v, qTick = AssociationMap[v&, Keys[qTick]]]], Enabled -> Dynamic[link === None]], "Step"},
+						{Checkbox[Dynamic[AllTrue[Values[qTick], TrueQ], Function[v, qTick = AssociationMap[v&, Keys[qTick]]]]], "Step"},
 						{"Version check", "Date check", "Other options"}
 					]},
 					Table[With[{name = SymbolName[row[[1]]]}, Join[
-						{Checkbox[Dynamic[qTick[name]], Enabled -> Dynamic[link === None]], StringDelete[name, StartOfString ~~ ("MuscleBids" | "Bids")]},
-						If[MemberQ[row[[3]], #], ctrl[name, #], ""]& /@ optCols,
-						{Row[Row[{optLab[#], " ", ctrl[name, #]}]& /@ Complement[row[[3]], optCols], "     "]}
+						{Checkbox[Dynamic[qTick[name]]], StringDelete[name, StartOfString ~~ ("MuscleBids" | "Bids")]},
+						If[MemberQ[row[[2]], #], ctrl[name, #], ""]& /@ optCols,
+						{Row[Row[{optLab[#], " ", ctrl[name, #]}]& /@ Complement[row[[2]], optCols], "     "]}
 					]], {row, steps}]
 				],
 					Alignment -> {{Center, Left, Center, Center, Left}, Center},
@@ -2790,76 +2924,20 @@ MuscleBidsGUI[dir_?StringQ] := With[{
 					ItemStyle -> {Automatic, {1 -> Bold}}
 				],
 				Row[{
-					Button["Run selected steps", qStart[], ImageSize -> 200, Enabled -> Dynamic[link === None], Method -> "Queued"],
-					Button["Stop", qStop[], ImageSize -> 200, Enabled -> Dynamic[link =!= None], Method -> "Queued"]
+					Button["Run selected steps", qStart[], ImageSize -> 200, Enabled -> Dynamic[!AllTrue[busy, TrueQ]], Method -> "Queued"],
+					Dynamic[Style[note, Red]]
 				}, "  "],
 				Style["Status", Bold],
-				Row[{
-					(*moving bar while a step runs*)
-					Dynamic[If[state === "Running", ProgressIndicator[Appearance -> "Percolate", ImageSize -> {120, 12}], ""], TrackedSymbols :> {state}],
-					(*finished steps, the running step and the queued steps*)
-					Dynamic[tick; Column[Join[
-						qLine @@@ qHist[[All, ;; 3]],
-						If[state === "Running", {qLine[step, state, Round[AbsoluteTime[] - t0]]}, {}],
-						If[qRows === {}, {}, {"queued: "<>StringRiffle[SymbolName[#[[1]]]& /@ qRows, ", "]}],
-						If[qHist === {} && state =!= "Running", {Style[state, Bold]}, {}]
-					]]]
-				}, "  "],
-				Dynamic[tick; Column[{
-					If[total > 0, "subjects started "<>ToString[touched]<>" of "<>ToString[total], Nothing],
-					Style[now, Italic]
-				}]],
-				(*both panes scrolled to the end, the newest line stays in view*)
-				OpenerView[{"Log", Dynamic[Pane[Style[StringRiffle[tail, "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 200}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}],
-				OpenerView[{"Messages", Dynamic[Pane[Style[StringRiffle[qMsgs[], "\n"], FontFamily -> "Courier"], ImageSize -> {1000, 100}, Scrollbars -> Automatic, ScrollPosition -> {0, 10^6}]]}]
+				Column[runView /@ runs, Spacings -> 2]
 			}, Spacings -> 1],
 			(*lazy views, Reload scans the subjects selected at that moment*)
 			"Config" -> Column[{subsLine, Block[{$BidsLazy = True}, MuscleBidsConfig[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1],
 			"Check" -> Column[{subsLine, Block[{$BidsLazy = True}, MuscleBidsCheck[dir, ProcessSubjects -> Dynamic[subsNow[]]]]}, Spacings -> 1]
 		}, ControlPlacement -> Top],
-		(*poll the running step, only while a link is open*)
-		Dynamic[If[link =!= None, Refresh[poll[]; "", UpdateInterval -> 2, TrackedSymbols :> {}], ""], TrackedSymbols :> {link}, SynchronousUpdating -> False]
-	}]], TrackedSymbols :> {loaded}],
-
-	(*a reopened notebook checks for the package and never resumes the queue*)
-	Initialization :> (
-		loaded = MemberQ[$Packages, "QMRITools`"];
-		link = None;
-		qRows = {};
-		If[state === "Running",
-			state = "Interrupted";
-			AppendTo[qHist, {step, state, None, {}}]
-		]
-	),
-	UnsavedVariables :> {link},
-	Deinitialization :> If[link =!= None, Quiet@LinkClose[link]]
+		(*read the state every 5 seconds, only while a run is active*)
+		Dynamic[If[AnyTrue[busy, TrueQ], Refresh[poll[]; "", UpdateInterval -> 5, TrackedSymbols :> {}], ""], TrackedSymbols :> {busy}]
+	}]
 ]]
-
-
-BidsStartStep[dir_, st_, opts_, msg_] := Block[{link, load},
-	If[FileExistsQ[msg], DeleteFile[msg]];
-	link = LinkLaunch[First[$CommandLine] <> " -wstp"];
-	(*dev or release paclet*)
-	load = QMRITools`GeneralTools`Private`PackageLoadContext[];
-	(*run the step with the messages in a file*)
-	With[{
-			loadContext = load,
-			stepName = Context[st] <> SymbolName[st],
-			folder = ExpandFileName[dir],
-			stepOptions = Replace[opts, (k_ -> v_) :> {Context[k] <> SymbolName[k], v}, {1}],
-			messageFile = msg
-		},
-		LinkWrite[link, Unevaluated[Get[loadContext]; Block[{stream, $Output, $Messages, res},
-			stream = OpenWrite[messageFile];
-			$Output = {};
-			$Messages = {stream};
-			Quiet[res = ToExpression[stepName][folder,
-				Sequence @@ (ToExpression[First[#]] -> Last[#]& /@ stepOptions)], FrontEndObject::notavail];
-			Close[stream];
-			(*a failed or unevaluated step, e.g. without a config, is a failed step*)
-			If[res === $Failed || res === $Aborted || Head[res] === ToExpression[stepName], "Failed", "Done"]]]]];
-	link
-]
 
 
 BidsQueueText[names_, run_, opt_, subs_] := Block[{pos, gaps, risk},
@@ -2887,44 +2965,217 @@ BidsQueueText[names_, run_, opt_, subs_] := Block[{pos, gaps, risk},
 ]
 
 
-BidsStepStatus[link_, root_, st_, t0_, msg_, subs_] := Block[{pkt, state, pat, logs, lines, msgs},
-	(*drain the link, a return packet means the step is finished*)
-	state = "Running";
-	While[state === "Running" && Quiet@LinkReadyQ[link],
-		pkt = Quiet@LinkRead[link];
-		state = Which[
-			pkt === $Failed, "Crashed",
-			MatchQ[pkt, (ReturnPacket | ReturnExpressionPacket)["Failed"]], "Failed",
-			MatchQ[pkt, _ReturnPacket | _ReturnExpressionPacket], "Done",
-			True, "Running"
-		]
-	];
-	If[state === "Running" && !Quiet@LinkConnectedQ[link], state = "Crashed"];
-
-	(*the logs of this run, newest last*)
-	pat = If[st === "BidsDcmToNii", "DcmToNii_*.log", "*_BIDS"<>StringReplace[st, "MuscleBids" -> ""]<>".log"];
-	logs = Quiet@FileNames[pat, root, 3];
-	(*only the subjects of this run, the DcmToNii log has no subject name*)
-	logs = If[subs === All || st === "BidsDcmToNii", logs,
-		Select[logs, MemberQ[subs, SubNameToBids[FileBaseName[#], "Sub"]["sub"]]&]];
-	logs = {#, AbsoluteTime[FileDate[#]]}& /@ logs;
-	logs = First /@ SortBy[Select[logs, Last[#] > t0 - 2&], Last];
-	lines = If[logs === {}, {}, Quiet@Import[Last[logs], "Lines"]];
-	lines = If[ListQ[lines], Select[lines, StringTrim[#] =!= ""&], {}];
-
-	(*messages of the step*)
-	msgs = If[FileExistsQ[msg], Quiet@Import[msg, "Lines"], {}];
-	msgs = If[ListQ[msgs], msgs, {}];
-
-	<|
-		"State" -> If[state === "Done" && msgs =!= {}, "Done with messages", state],
-		(*last line without the time stamp, the slash and the dash*)
-		"Now" -> If[lines === {}, "", StringTrim@StringReplace[Last[lines], RegularExpression["^\\s*(\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)?\\s*/\\s*(- )?"] -> ""]],
-		"Touched" -> Length[logs],
-		"Tail" -> Take[lines, -Min[30, Length[lines]]],
-		"Messages" -> msgs
-	|>
+BidsSubjectText[subs_] := Which[
+	!ListQ[subs],
+		"all subjects",
+	Length[subs] > 4,
+		ToString[Length[subs]]<>" subjects, "<>StringRiffle[subs[[;; 2]], ", "]<>", ..., "<>Last[subs],
+	True,
+		StringRiffle[subs, ", "]
 ]
+
+
+BidsSubjectOverlap[subs_, active_] := Which[
+	active === {},
+		{},
+	(*all subjects always overlap with an active run*)
+	!ListQ[subs],
+		First[active],
+	MemberQ[active, _?(!ListQ[#]&)],
+		subs,
+	True,
+		Intersection[subs, Flatten[active]]
+]
+
+
+BidsRunFile[dir_, run_, name_] := FileNameJoin[{$TemporaryDirectory,
+	"MuscleBidsRun_"<>IntegerString[Hash[ToLowerCase[ExpandFileName[dir]]], 16]<>"_"<>ToString[run]<>"_"<>name}]
+
+
+BidsRunningQ[status_] := MemberQ[{"Starting", "Running"}, status["State"]]
+
+
+BidsStartRun[dir_, run_, subs_, rows_] := Block[{exe, script, status, command},
+	{script, status} = BidsRunFile[dir, run, #]& /@ {"run.wl", "status.json"};
+
+	(*script that keeps a file open as long as it runs, symbols as full names since the package is not loaded yet*)
+	With[{
+			lockFile = BidsRunFile[dir, run, "lock.txt"],
+			loadContext = QMRITools`GeneralTools`Private`PackageLoadContext[],
+			folder = ExpandFileName[dir],
+			statusFile = status,
+			queue = Replace[rows, {step_, opts_} :> {Context[step]<>SymbolName[step],
+				Replace[opts, (name_ -> val_) :> {Context[name]<>SymbolName[name], val}, {1}]}, {1}]
+		},
+		Put[Unevaluated[
+			Global`lock = OpenWrite[lockFile];
+			WriteLine[Global`lock, ToString[$ProcessID]];
+			Get[loadContext];
+			ToExpression["QMRITools`MuscleBidsTools`Private`BidsRunSteps"][folder, statusFile, queue]
+		], script]
+	];
+	Block[{$BidsStatus},
+		$BidsStatus = <|"File" -> status|>;
+		BidsWriteStatus[{"State" -> "Starting", "Step" -> SymbolName[rows[[1, 1]]], "Start" -> AbsoluteTime[],
+			"Subjects" -> If[ListQ[subs], subs, "All"], "Queue" -> (SymbolName[#[[1]]]& /@ Rest[rows])}]
+	];
+
+	If[$OperatingSystem === "Windows",
+		(*started by Windows, so the run does not stop with this kernel*)
+		exe = FileNameJoin[{$InstallationDirectory, "WolframKernel.exe"}];
+		command = "\""<>exe<>"\" -noprompt -noicon -script \""<>script<>"\"";
+		command = "$run = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='"<>
+			StringReplace[command, "'" -> "''"]<>"'}; exit $run.ReturnValue";
+		(*powershell takes a command with quotes only as base64 of the UTF-16 bytes*)
+		command = BaseEncode[ByteArray[Flatten[{Mod[#, 256], Quotient[#, 256]}& /@ ToCharacterCode[command]]]];
+		If[RunProcess[{"powershell", "-NoProfile", "-EncodedCommand", command}, "ExitCode"] =!= 0,
+			Quiet@DeleteFile[status];
+			$Failed
+		]
+		,
+		If[Head[StartProcess[{First[$CommandLine], "-noprompt", "-script", script}]] =!= ProcessObject,
+			Quiet@DeleteFile[status];
+			$Failed
+		]
+	]
+]
+
+
+BidsRunSteps[dir_, file_, queue_] := Block[{
+		names, hist, msgFile, stream, start, res, msgs, state, $BidsStatus, $Output, $Messages
+	},
+	names = Last[StringSplit[First[#], "`"]]& /@ queue;
+	msgFile = StringReplace[file, "status.json" -> "messages.txt"];
+	hist = {};
+	$Output = {};
+	(*continue with the status written at the start, it has the subjects*)
+	$BidsStatus = Import[file, "RawJSON"];
+
+	Do[
+		start = AbsoluteTime[];
+		(*messages of the step go to a file*)
+		stream = OpenWrite[msgFile];
+		$Messages = {stream};
+		BidsWriteStatus[{"State" -> "Running", "Step" -> names[[stepNr]], "Start" -> start, "Log" -> "", "Subject" -> "",
+			"Touched" -> 0, "Total" -> 0, "Queue" -> names[[stepNr + 1 ;;]], "History" -> hist}];
+
+		(*run the step*)
+		res = CheckAbort[
+			Quiet[ToExpression[queue[[stepNr, 1]]][dir, Sequence @@ (ToExpression[First[#]] -> Last[#]& /@ queue[[stepNr, 2]])],
+				FrontEndObject::notavail],
+			$Aborted
+		];
+		Close[stream];
+		$Messages = {};
+
+		(*a failed or unevaluated step, e.g. without a config, ends the queue*)
+		msgs = BidsReadLines[msgFile];
+		state = Which[
+			res === $Failed || res === $Aborted || Head[res] === ToExpression[queue[[stepNr, 1]]], "Failed",
+			msgs =!= {}, "Done with messages",
+			True, "Done"
+		];
+		AppendTo[hist, {names[[stepNr]], state, Round[AbsoluteTime[] - start], msgs}];
+		If[state === "Failed", Break[]]
+	, {stepNr, Length[queue]}];
+
+	BidsWriteStatus[{"State" -> state, "Queue" -> {}, "History" -> hist}]
+]
+
+
+BidsWriteStatus[new_] := Block[{part},
+	(*only a run of the GUI has a status file*)
+	If[AssociationQ[$BidsStatus],
+		$BidsStatus = Join[$BidsStatus, Association[new]];
+		part = $BidsStatus["File"]<>".part";
+		Export[part, $BidsStatus, "RawJSON"];
+		(*try again when the GUI just reads the file*)
+		Do[
+			If[Quiet[RenameFile[part, $BidsStatus["File"], OverwriteTarget -> True]] =!= $Failed, Break[]];
+			Pause[0.1]
+		, {10}]
+	]
+]
+
+
+BidsRunID[dir_, run_] := Block[{file, id},
+	(*process id of the run, None when it is not active*)
+	file = BidsRunFile[dir, run, "lock.txt"];
+	id = If[FileExistsQ[file], First[BidsReadLines[file], None], None];
+	Which[
+		id === None,
+			None,
+		(*Windows does not delete a file that the run has open*)
+		$OperatingSystem === "Windows",
+			If[Quiet[DeleteFile[file]] === $Failed, id, None],
+		RunProcess[{"kill", "-0", id}, "ExitCode"] === 0,
+			id,
+		True,
+			None
+	]
+]
+
+
+BidsStopRun[dir_, run_] := Block[{id, status},
+	id = BidsRunID[dir, run];
+	If[id === None, Return[$Failed, Block]];
+	status = First@BidsRunStatus[dir, run];
+	(*the subkernels stop with the run*)
+	If[$OperatingSystem === "Windows",
+		RunProcess[{"taskkill", "/PID", id, "/T", "/F"}],
+		RunProcess[{"pkill", "-P", id}];
+		RunProcess[{"kill", id}]
+	];
+	Block[{$BidsStatus},
+		$BidsStatus = Join[KeyDrop[status, "Messages"], <|"File" -> BidsRunFile[dir, run, "status.json"]|>];
+		BidsWriteStatus[{"State" -> "Stopped", "Queue" -> {}, "History" -> Append[status["History"],
+			{status["Step"], "Stopped", Round[AbsoluteTime[] - status["Start"]], status["Messages"]}]}]
+	]
+]
+
+
+BidsRunStatus[dir_, run_] := Block[{active, status},
+	(*look for the process first, a run that ends in between has written its last status*)
+	active = BidsRunID[dir, run] =!= None;
+	status = Quiet@Import[BidsRunFile[dir, run, "status.json"], "RawJSON"];
+	status = Join[
+		<|"State" -> "Idle", "Step" -> "", "Start" -> 0, "Log" -> "", "Subject" -> "", "Subjects" -> {}, "Touched" -> 0, "Total" -> 0, "Queue" -> {}, "History" -> {}|>,
+		If[AssociationQ[status], status, <||>]
+	];
+	status["Messages"] = If[status["State"] === "Running", BidsReadLines[BidsRunFile[dir, run, "messages.txt"]], {}];
+
+	(*a run without a process has crashed, a new run gets time to start*)
+	If[BidsRunningQ[status] && !active && (status["State"] === "Running" || AbsoluteTime[] - status["Start"] > 60),
+		status = Join[status, <|"State" -> "Crashed", "Queue" -> {}, "Messages" -> {},
+			"History" -> Append[status["History"], {status["Step"], "Crashed", None, status["Messages"]}]|>]
+	];
+	{status, BidsLogTail[status["Log"]]}
+]
+
+
+BidsReadLines[file_] := Block[{lines},
+	lines = If[FileExistsQ[file], Quiet@Import[file, "Lines"], {}];
+	If[ListQ[lines], lines, {}]
+]
+
+
+BidsLogTail[file_] := Block[{stream, bytes, lines},
+	If[file === "" || !FileExistsQ[file], Return[{}, Block]];
+	(*read only the end of the log*)
+	stream = OpenRead[file, BinaryFormat -> True];
+	SetStreamPosition[stream, Max[0, FileByteCount[file] - 8000]];
+	bytes = ReadByteArray[stream];
+	Close[stream];
+	lines = If[ByteArrayQ[bytes], StringSplit[ByteArrayToString[bytes, "ISO8859-1"], "\r\n" | "\n"], {}];
+	lines = Select[lines, StringTrim[#] =!= ""&];
+	Take[lines, -Min[30, Length[lines]]]
+]
+
+
+BidsLogText[{}] := ""
+
+(*last line without the time stamp, the slash and the dash*)
+BidsLogText[lines_] := StringTrim@StringReplace[Last[lines], RegularExpression["^\\s*(\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)?\\s*/\\s*(- )?"] -> ""]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -3133,7 +3384,7 @@ BidsFolderLoop[inFol_?StringQ, datDis_?AssociationQ, opts:OptionsPattern[]] := B
 
 BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsPattern[]] := Block[{
 		met, folders, subs, ass, nam, versCheck, delete, tractMet,
-		inputFolders, customConfig, out, datDis, imOut, showLog, bidsDateCheck, datDisCustom, drop
+		inputFolders, customConfig, out, datDis, imOut, showLog, bidsDateCheck, datDisCustom, drop, subNr
 	},
 
 	{met, subs, versCheck, delete, tractMet, imOut, showLog, bidsDateCheck} = OptionValue[{
@@ -3151,6 +3402,7 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 	subs = FilterBidsSubjects[folders, subs, met];
 
 	debugBids[Column@subs];
+	If[subs === {} && !$Notebooks, Print[">> No subjects found in ", inFol]];
 
 	(*loop over the subjects*)
 	Table[
@@ -3193,6 +3445,10 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 		];
 		If[met=!= "BidsDcmToNii", ImportLog[]]; 
 		If[showLog, ShowLog[]];
+		(*progress for the GUI and for a script*)
+		subNr = First@FirstPosition[subs, fol];
+		BidsWriteStatus[{"Log" -> ExpandFileName[QMRITools`$LogFile], "Subject" -> nam, "Touched" -> subNr, "Total" -> Length[subs]}];
+		If[!$Notebooks, Print[">> ", DateString["Time"], " subject ", subNr, " of ", Length[subs], ": ", nam]];
 
 		(*-----*)AddToLog[{"Starting "<>met<>" for directory: ", fol}, True, 0];
 		(*-----*)If[customConfig, AddToLog["********** ----- Using custom config ----- **********", 0]];

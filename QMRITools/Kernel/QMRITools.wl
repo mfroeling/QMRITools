@@ -12,6 +12,10 @@
 (*set HistoryLength to 0 to prevent excessive memory used when working with large data*)
 $HistoryLength = 0;
 
+(*memory for the export of large xls files, used when java starts*)
+Block[{$ContextPath}, Needs["JLink`"]];
+SetOptions[JLink`InstallJava, JLink`JVMArguments -> "-Xmx1024m"];
+
 
 (* ::Section:: *)
 (*Package Definitions*)

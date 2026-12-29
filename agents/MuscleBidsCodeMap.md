@@ -19,7 +19,7 @@ the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 | a config key or default | `defaultConfig`, the manual BIDS-config.md, `ViewConfig` shows it automatically | `ConfigLookup` is the only reader |
 | the json glob of Process (`BidsJsonFiles`) | `CheckBidsOutput` Convert rows | both use `BidsJsonFiles`, Convert has its own glob |
 | the classes of a problem (error, missing, ...) | `BidsCheckClass` | the Check tab and the report share it |
-| an option of a step | `BidsFolderLoop` options, `MuscleBidsGUI` controls, `BidsStartStep` | options pass through the loop and over the link |
+| an option of a step | `BidsFolderLoop` options, `MuscleBidsGUI` controls (`steps` in `BidsGUIView`) | options pass through the loop and the run script |
 | a fit option list (`denOpts`, `dixOpts`, ...) | nothing | the same list is used for the call and the json |
 | the check-file `Date` or `Inputs` key | `BidsCheckDateString`, `BidsCheckDate`, `BidsCheckInputs`, `BidsCheckOutdatedQ`, `BidsDoneQ`, `BidsInputsUsable` | the date checks of Merge, Segment, Tractography and Analysis read them |
 | how Convert or Process writes the header position (`NiiOffset`) | `BidsAffine`, `BidsStackOrder`, the merge header and json | Merge orders and cuts the stacks by that position |
@@ -27,7 +27,7 @@ the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 | `SegmentationInfo`, `FindMuscleMapEnv` (SegmentationTools, private) | the calls through their full context in Segment | a rename breaks Segment silently |
 | `fatLipT2` (RelaxometryTools, private) | `BidsProcessMese` through its full context | default fat T2 per `EPGFatModel` |
 | `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
-| `PackageLoadContext` (GeneralTools, private) | `BidsStartStep` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI child kernel and the training links |
+| `PackageLoadContext` (GeneralTools, private) | `BidsStartRun`, `BidsGUIWindow`, `BidsGUIStudy` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI window, its runs and the training links |
 | the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |
 
 ## 2. The five layers
@@ -294,8 +294,8 @@ These read the config and the output folders and change nothing (except `ManageC
 ```mermaid
 flowchart TD
     GUI[MuscleBidsGUI] --> BQT["BidsQueueText<br/>confirm text of the queue"]
-    GUI --> BSS["BidsStartStep<br/>runs a step in a child kernel"]
-    GUI --> BST["BidsStepStatus<br/>polls the newest log"]
+    GUI --> BSS["BidsStartRun → BidsRunSteps<br/>steps in an independent process"]
+    GUI --> BST["BidsRunStatus<br/>reads status.json and the log end"]
     GUI --> MCF[MuscleBidsConfig]
     GUI --> MCK[MuscleBidsCheck]
 
@@ -342,5 +342,6 @@ Why it is built this way:
   and the md and pdf renderers only draw. A new format is a new renderer.
 - **Scan first, then draw.** The views scan in a `With` before the `DynamicModule`. Scanning inside a `Dynamic` hits
   the 5 s front-end limit. In the GUI the tabs start lazy (`$BidsLazy`) and scan on Reload.
-- **Child kernel for steps.** `BidsStartStep` runs a step over a link, so the GUI stays usable and a crash does not
-  take down the notebook kernel. Step names go over the link as strings because the child loads the package later.
+- **Independent process for the steps.** `BidsStartRun` starts one kernel for all ticked steps that does not depend on the
+  GUI kernel, so a crash of the GUI does not stop the run. Two runs of one study are possible when they share no subject. Step names are strings because that kernel loads the package
+  later.
