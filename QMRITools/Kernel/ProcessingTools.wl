@@ -1376,7 +1376,7 @@ CorrectJoinSetMotion[input_, vox_, over_, OptionsPattern[]] := Module[
 			(*perform the registration*)
 			sets[[n + 1]] = Last@regFunc[{d1, maskd1, vox}, {d2, maskd2, vox}, {sets[[n + 1]], vox},
 					MethodReg -> "translation", Iterations -> 300, NumberSamples -> samp, 
-					PrintTempDirectory -> False, InterpolationOrderReg -> 1];
+					PrintTempDirectory -> False, InterpolationOrderReg -> 1, Parallelize -> True];
 			sets[[n+1]] = MaskData[sets[[n+1]], Dilation[Mask[NormalizeMeanData[sets[[n+1]]], .5], 2]];
 		];
 	, {n, 1, nmax - 1}];

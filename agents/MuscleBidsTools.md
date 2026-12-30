@@ -349,6 +349,14 @@ Input is dcm2niix output: one 3D file per echo and image type. **Stored output i
   These write the same per-echo layout for every Philips release, so the R12 switch is not needed. Consistent mese
   takes the plain `Transpose` path; the sanity check (file count = `EchoTrainLength`, equal dimensions, increasing TE)
   skips with a log line and keeps the source files. Older data keeps the old paths exactly.
+- **Parallel import, registration and export** (`BidsParallelMap[func, list]`): a plain `ParallelMap` for complete toolbox
+  functions. `PackageLoadParallel` (GeneralTools, private) loads the toolbox once per kernel and sets the working directory
+  of the kernels to that of the main kernel at every call. Keep that: the pipeline uses relative paths, and kernels that were
+  started elsewhere write to the wrong folder without a message. One item, or code already on a parallel kernel, runs in
+  place. `BidsExportNii` takes one map or a list of `{file, data, vox, aff, json}`; maps above 2^28 bytes in memory are
+  exported by the main kernel, to not copy them. Export several maps with one `BidsExportNii@Table[{...}, ...]`.
+  A stack that can not be read, or a merged type without valid data, stops the merge of that data type with an `error` check.
+  Temporary folders of parallel code get their name from `CreateUUID`: kernels with the same seed give the same `RandomString`.
 - Non-Windows: files written uncompressed, `CompressNiiFiles` at the end (`compress` flag), every stage.
 - **Scanner geometry.** Convert is the only step that can read the scanner position (`DelFiles` may delete the
   dcm2niix files). `BidsAffine[affs]` gives the common affine of a list of affines, or `None` when a file has none or
@@ -426,7 +434,7 @@ the call. `JSONSafe` turns non-json values (`Automatic`, `Missing`, symbols) int
    into the moving stacks. An inexact split gives the remainder to the last stack (WARNING); an impossible split
    (`$Failed`) logs SKIPPING + `Check -> "error"`.
 4. Moving: import all process types per stack; multi-dim types flattened to 3D (`lengthMD`).
-5. Register per stack **unless `!motion && sameData`** (`sameData`: `tarStack` names equal `movStack` names apart from
+5. Register per stack, in parallel (`BidsAlignStack`), **unless `!motion && sameData`** (`sameData`: `tarStack` names equal `movStack` names apart from
    the contrast). `Moving` contrast → target stack; scalar types into target space, `native` types (`tens`, `fasc`) into
    the target rescaled to native voxel size. With sameData the first stack (last with `Reverse`) is not registered.
    `binary` types (`fasc`) are transformed with nearest neighbour (`TransformMethod -> "Segmentation"`), so they stay 0
@@ -527,12 +535,14 @@ datasets on separate grids.
 - **Controlled failures** (level-3 log, `Check -> "error"`, subject skipped, image part too): invalid
   `Segmentation.Labels`, or `SelectSegmentations` finds no label (Legs range on a Body seg or vice versa; the log names
   the labels present). Not caught yet: a missing `dens` file for TractBased types.
-- **Failed import** (`BidsAnalysisImport`): every nii read of the worker retries a failed `ImportNii` once after
-  `Pause[1]`, then throws; the xls part
-  and the image part each `Catch` it, log it and write an `error` check (xls: nothing exported; images: the jpgs made
-  so far stay). Without it `{data, vox} = $Failed` kept the previous type's array and wrote it under the next name.
-  Windows: the built-in GZIP import right after a jpg export often fails once ("Cannot expand"), also
-  with 5.6.0 code and pigz-written files; a direct retry works.
+- **Failed import** (`BidsAnalysisImport`): `ImportNii` reads a gz file again when unpacking fails (DataConventions.md §4)
+  and gives `$Failed` with a message when that does not help. `BidsAnalysisImport` then throws; the xls part and the image
+  part each `Catch` it, log it and write an `error` check (xls: nothing exported; images: the jpgs made so far stay).
+  Without the throw `{data, vox} = $Failed` keeps the previous type's array and writes it under the next name.
+- **Parallel analysis**: the maps of the xlsx part are imported in one `BidsAnalysisImport[files]` and released after the
+  table. The quantitative images are divided over `bidsImageKernels` groups; each kernel imports its own maps and makes
+  the images (`BidsQuantImage`, which gives the file name when an import failed). The 3D, grid and tract images
+  are made by the main kernel.
 - **image part** (check `…_img`): `BidsOutputImages` = `All | Quantitative | Segmentation | Tractography | None`.
 - After all subjects: `All_<DateName>.xlsx/.wxf` joins every per-subject `.wxf` not starting with `All`.
 
@@ -703,7 +713,7 @@ on the current names.
 
 | Functions | Role |
 | --- | --- |
-| `debugBids`, `dataToLog`, `compress`, `WipStrip`, `StringStrip` | debug/log helpers, compression flag, strip `WIP` / `-_. ` |
+| `debugBids`, `dataToLog`, `compress`, `BidsExportNii`, `BidsParallelMap`, `WipStrip`, `StringStrip` | debug/log helpers, compression flag, export of one or more maps, parallel map, strip `WIP` / `-_. ` |
 | `BidsType`, `BidsValue`, `BidsString`, `GetClassName`, `BidsKeyName`, `BidsStackLabel`, `BidsStackIndex`, `BidsStackNames`, `BidsSeriesFiles` | entity helpers; last three map repeated Labels to stacks and series |
 | `SubNameToBids`, `PartitionBidsName`, `PartitionBidsFolderName`, `GenerateBidsName/FolderName/FileName` | names ↔ parts |
 | `SelectBids`, `SelectBidsFolders/Subjects/Sessions`, `FilterBidsSubjects` | find `sub-*/ses-*/<folder>`; the `ProcessSubjects` filter (loop, `GetProtocolNames`, `BidsSubjectList`) |
@@ -721,10 +731,10 @@ on the current names.
 | `MuscleBidsConvert(I)`, `BidsConvertDixon/Dwi/Mese`, `DixonImageRole`, `DixonSourceScale`, `BidsDcmConsistentQ`, `CheckPos`, `DelFiles`, `BidsFileGeometry`, `BidsAffine`, `BidsImportNii`, `BidsImportDiff`, `BidsGeometry` | step 2 + geometry helpers |
 | `BidsStackOrder`, `BidsCommonVox`, `BidsRescaleStacks`, `BidsTargetPieces`, `BidsJoinPieces` | merge geometry |
 | `MuscleBidsProcess(I)`, `BidsProcessDixon`, `BidsProcessDwiPrep`, `BidsProcessDti`, `BidsProcessMese` | step 3 |
-| `MuscleBidsMerge(I)` | step 4 |
+| `MuscleBidsMerge(I)`, `BidsAlignStack` | step 4, registration of one stack |
 | `MuscleBidsSegment(I)`, `BidsSegMethods`, `BidsSegTag`, `BidsSegmentRun` | step 5 |
 | `MuscleBidsTractography(I)` | step 6 |
-| `MuscleBidsAnalysis(I)`, `BidsAnalysisLabels`, `BidsImportSeg`, `BidsMaskSeg`, `BidsLabelIndex`, `BidsLabelSize`, `BidsMaskStats` | step 7 |
+| `MuscleBidsAnalysis(I)`, `BidsAnalysisLabels`, `BidsImportSeg`, `BidsMaskSeg`, `BidsLabelIndex`, `BidsLabelSize`, `BidsMaskStats`, `BidsAnalysisImport`, `BidsQuantImage`, `BidsSliceData`, `Bids2DImage` | step 7 |
 | `BidsCheckInputs`, `BidsCheckDate(String)`, `BidsDoneQ`, `BidsInputsUsable`, `BidsCheckOutdatedQ`, `BidsStackChecks`, `BidsCheckBase` | outdated-input checks (§8) |
 
 External: `AddToLog`, `SetLogFile`, `ImportLog`, `ShowLog`, `ResetLog`, `MakeCheckFile`, `CheckFile` (LoggingTools);

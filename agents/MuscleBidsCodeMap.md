@@ -28,6 +28,7 @@ the manual [BIDS-config.md](../QMRITools/BIDS%20Example/BIDS-config.md).
 | `fatLipT2` (RelaxometryTools, private) | `BidsProcessMese` through its full context | default fat T2 per `EPGFatModel` |
 | `bidsClass` / `bidsClassKey` | `CheckDataDescription` (class and label check), `GetClassName`, `BidsKeyName`, `BidsStackLabel` | a new class needs an entity in `bidsClassKey` (`Mixed` has none yet) and a label rule |
 | `PackageLoadContext` (GeneralTools, private) | `BidsStartRun`, `BidsGUIWindow`, `BidsGUIStudy` and `LaunchTrainingKernels` (SegmentationTools) through its full context | a rename breaks the GUI window, its runs and the training links |
+| `PackageLoadParallel` (GeneralTools, private) | `BidsParallelMap` and `RegisterDataTransformSplit` (ElastixTools) through its full context | loads the same toolbox on the parallel kernels and sets their working directory |
 | the ImageType roles of Dixon-A (`DixonImageRole`) | Convert Dixon-A, quirk Q15 | the roles pick the magnitude, phase, real and imaginary files |
 
 ## 2. The five layers
@@ -228,7 +229,7 @@ flowchart TD
 flowchart LR
     M[MuscleBidsMergeI] --> BBN["BuildBidsNameFromConfig<br/>target, moving, own stacks"]
     M --> TG["target: ImportNii →<br/>JoinSets → SplitSets, or the<br/>merged target of another dataset"]
-    M --> RG["per stack: RegisterData(Split)<br/>RegisterDataTransform(Split)<br/>ElastixTools"]
+    M --> RG["BidsAlignStack, per stack in parallel:<br/>RegisterData(Split)<br/>RegisterDataTransform(Split)<br/>ElastixTools"]
     M --> MK["Mask, DilateMask, NormalizeData<br/>registration masks"]
     M --> JS["JoinSets per output type<br/>ProcessingTools"]
     M --> RS["RescaleData<br/>native-resolution types (tens, fasc)"]
@@ -281,7 +282,8 @@ flowchart TD
     MS --> ST["BidsMaskStats<br/>median+IQR or mean+SD per label"]
     MS --> VOL["BidsLabelSize<br/>volume, cross-section"]
     X --> NM["MuscleLabelToName / MuscleNameToLabel<br/>label names for the columns"]
-    I --> IMG["MakeSliceImages, LegendImage,<br/>PlotSegmentations,<br/>MakeChannelClassGrid,<br/>GetSlicePositions"]
+    I --> QI["BidsQuantImage (parallel)<br/>BidsSliceData, MakeSliceImages,<br/>Bids2DImage, LegendImage"]
+    I --> IMG["PlotSegmentations,<br/>MakeChannelClassGrid,<br/>GetSlicePositions"]
 ```
 
 - The default segmentation and every `TypeSegmentation` go through the same `BidsImportSeg` → `BidsMaskSeg` path, so

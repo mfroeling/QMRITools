@@ -67,6 +67,7 @@ Output is {registered moving, deformed moving2nd}."
 RegisterDataTransformSplit::usage = 
 "RegisterDataTransformSplit[target, moving, {moving2nd, vox}] is identical to RegisterDataTransform with the same functionality as RegisterDataSplit.
 This means the data is split in two using the function CutData and merged wit Stich data.
+With Parallelize -> True left and right are registered at the same time.
 
 Output is {registered moving, deformed moving2nd}."
 
@@ -325,7 +326,7 @@ ParString[
 
 (DefaultPixelValue 0)
 (WriteTransformParametersEachIteration \"false\")
-(ResultImageFormat \"nii.gz\")
+(ResultImageFormat \"nii\")
 (ResultImagePixelType \"float\")
 
 (ErodeMask \"false\")
@@ -472,7 +473,7 @@ DerivativePar[par_, dTar_, add_: ""] := ListToString[Reverse[par[[-dTar ;;]]], a
 ElastixCommand[elastixExe_, tempdir_, parFile_, folders_, files_, mask_]:=ElastixCommand[elastixExe, tempdir, parFile, folders, files, mask, 1]
 
 ElastixCommand[elastixExe_, tempdir_, parFile_, {inputFolderI_, moveFolderI_, outFolderI_}, {fixedI_, movingI_, out_}, {maskFI_, maskMI_}, n_]:=Block[{
-		quote, cp, num, maskF, maskM, command, resultOut, fileInOut, output, elastix, outFile,
+		quote, cp, num, command, resultOut, fileInOut, output, elastix, outFile,
 		inputFolder, outFolder, moveFolder, parFiles, copy, maskFFile, maskMFile, elastixFol, fixedFile, moveFile
 	},
 
@@ -503,10 +504,8 @@ ElastixCommand[elastixExe_, tempdir_, parFile_, {inputFolderI_, moveFolderI_, ou
 	moveFile = MakeElastixFiles["-m", movingI, moveFolder, quote, n];
 
 	(*mask files*)	
-	maskF = If[FileExtension[maskFI] == "nii", maskFI<>".gz", maskFI];
-	maskM = If[FileExtension[maskMI] == "nii", maskMI<>".gz", maskMI];
-	maskFFile = If[maskF==="", "", " -fMask "<>quote<>FileNameJoin[{tempdir,maskF}]<>quote];
-	maskMFile = If[maskM==="", "", " -mMask "<>quote<>FileNameJoin[{tempdir,maskM}]<>quote];
+	maskFFile = If[maskFI==="", "", " -fMask "<>quote<>FileNameJoin[{tempdir,maskFI}]<>quote];
+	maskMFile = If[maskMI==="", "", " -mMask "<>quote<>FileNameJoin[{tempdir,maskMI}]<>quote];
 
 	(*par file string*)
 	parFiles = StringJoin[" -p "<>quote<>FileNameJoin[{tempdir,#}]<>quote &/@parFile];
@@ -520,7 +519,7 @@ ElastixCommand[elastixExe_, tempdir_, parFile_, {inputFolderI_, moveFolderI_, ou
 		"", 
 		(*how many par files*)
 		num=ToString[Length[parFile]-1];
-		resultOut = quote<>FileNameJoin[{tempdir, outFolderI, "result."<>num<>".nii.gz"}]<>quote;
+		resultOut = quote<>FileNameJoin[{tempdir, outFolderI, "result."<>num<>".nii"}]<>quote;
 		fileInOut = quote<>FileNameJoin[{tempdir, outFolderI, out}]<>quote;
 		cp<>resultOut<>" "<>fileInOut
 	];
@@ -531,12 +530,11 @@ ElastixCommand[elastixExe_, tempdir_, parFile_, {inputFolderI_, moveFolderI_, ou
 ]
 
 
-MakeElastixFiles[pre_, fileI_, fol_, q_, n_]:=Block[{fixed, index, file},
+MakeElastixFiles[pre_, fileI_, fol_, q_, n_]:=Block[{index, file},
 	StringJoin[(
 		index = StringPadInteger["-",#];
 		file = If[n===1, fileI, fileI[index]];
-		fixed = If[FileExtension[file] == "nii", file<>".gz", file];
-		" "<>pre<>If[n===1, "", ToString[#-1]]<>" "<>q<>FileNameJoin[{fol, fixed}]<>q
+		" "<>pre<>If[n===1, "", ToString[#-1]]<>" "<>q<>FileNameJoin[{fol, file}]<>q
 	)&/@Range[n]]
 ]
 
@@ -545,8 +543,8 @@ MakeElastixFiles[pre_, fileI_, fol_, q_, n_]:=Block[{fixed, index, file},
 (*TransformixCommand*)
 
 
-TransformixCommand[tempDir_, ind_] := Block[{
-	trans, quote, cp, transformix, transFol, transFile, movFile, output, outFolder, volDirs, copy
+TransformixCommand[tempDir_, ind_, def_] := Block[{
+	trans, quote, defOut, cp, transformix, transFol, transFile, movFile, output, outFolder, volDirs, copy
 	},
 
 	trans = GetAssetLocation["Transformix"];
@@ -567,6 +565,9 @@ TransformixCommand[tempDir_, ind_] := Block[{
 		"export PATH="<>transFol<>"bin:$PATH\nexport LD_LIBRARY_PATH="<>transFol<>"lib:$LD_LIBRARY_PATH\n"<>transformix
 	];
 
+	(*only write the deformation field when it is imported*)
+	defOut = If[def, " -def all", ""];
+
 	(*make trans file*)
 	If[ind,
 		(*individual trans file*)
@@ -575,7 +576,7 @@ TransformixCommand[tempDir_, ind_] := Block[{
 		movFile = " -in " <>quote<>MovFileT[tempDir]<>quote;
 
 		(*outputs*)
-		outFolder = " -def all -out "<>quote<>tempDir<>quote;
+		outFolder = defOut<>" -out "<>quote<>tempDir<>quote;
 		output = " > "<>quote<>FileNameJoin[{tempDir, "output.txt"}]<>quote;
 
 		(*command*)
@@ -589,11 +590,11 @@ TransformixCommand[tempDir_, ind_] := Block[{
 			movFile = " -in " <>quote<>MovFileF[#]<>quote;
 
 			(*outputs*)
-			outFolder = " -def all -out "<>quote<>#<>quote;
+			outFolder = defOut<>" -out "<>quote<>#<>quote;
 			output = " > "<>quote<>FileNameJoin[{#, "output.txt"}]<>quote;
 
 			(*copy*)
-			copy = cp<>quote<>FileNameJoin[{#, "result.nii.gz"}]<>quote<>" "<>quote<>FileNameJoin[{#, "resultA-3D.nii.gz"}]<>quote;
+			copy = cp<>quote<>FileNameJoin[{#, "result.nii"}]<>quote<>" "<>quote<>FileNameJoin[{#, "resultA-3D.nii"}]<>quote;
 
 			(*command*)
 			transformix <> movFile <> outFolder <> transFile <> output<>" \n"<>copy<>" \n"
@@ -647,7 +648,7 @@ RunCommands[cmds_, f_] := Block[{list, code},
 		StringRiffle[list, "\n"], "Text"
 	];
 	
-	code = If[Length[list] > 4, ParallelMap, Map][RunProcess[$SystemShell, "ExitCode", #] &, list];
+	code = If[Length[list] > 4 && $KernelID === 0, ParallelMap, Map][RunProcess[$SystemShell, "ExitCode", #] &, list];
 	If[AnyTrue[code, # =!= 0 &], Message[RegisterData::run, Count[code, Except[0]], Length[list], $lastElastixTemp]];
 ]
 
@@ -679,7 +680,7 @@ CreateTempDirectory[tempDirI_, print_] := CreateTempDirectory[tempDirI, print, F
 CreateTempDirectory[tempDirI_, print_, make_] := Block[{tempDir, add, str},
 	(*define temp directory folder name*)
 	{tempDir, add} = If[ListQ[tempDirI], tempDirI, {tempDirI, ""}];
-	str = RandomString[6];
+	str = StringTake[CreateUUID[], 8];
 
 	tempDir = (If[StringQ[tempDir], tempDir, "Default"] /. {"Default" -> $TemporaryDirectory});
 	tempDir = If[StringContainsQ[Last[FileNameSplit[tempDir]], "QMRIToolsReg"] || Last[FileNameSplit[tempDir]] === "anat",
@@ -997,15 +998,18 @@ RegisterDataI[
 
 	debugElastix[dTar];
 
+	(*only the last method writes the result image*)
+	outputImg = Append[ConstantArray["false", lenMeth - 1], outputImg];
+
 	(*create parameter files*)
 	parF = MapThread[(
-		parString = ParString[#1, {#2, outputImg}, 
+		parString = ParString[#1, {#2, #3}, 
 			{dTar, bsplineSpacing, derivativeScaleB, derivativeScaleA, pca}, 
 			{openCL, gpu}];
 		parF = "parameters-"<>#2<>".txt";
 		Export[tempdir<>parF, parString];
 		parF
-	)&, {regPars, method}];
+	)&, {regPars, method, outputImg}];
 
 	debugElastix["parFiles: \n  - "<>StringRiffle[parF, "\n  - "]];
 
@@ -1022,14 +1026,14 @@ RegisterDataI[
 		(*Check if masks are needed*)
 		{fMaskF, mMaskF} = {"", ""};
 		If[dimTarM == dimTar && maskT!={1}, fMaskF="targetMask.nii"; 
-			ExportNii[maskT,voxT,tempdir<>fMaskF]];
+			ExportNii[maskT,voxT,tempdir<>fMaskF, CompressNii->False]];
 		If[dimMovM == dimMov && maskM!={1}, mMaskF="moveMask.nii"; 
-			ExportNii[maskM,voxM,tempdir<>mMaskF]];
+			ExportNii[maskM,voxM,tempdir<>mMaskF, CompressNii->False]];
 
 		(*Export target and moving data*)
-		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii.gz"};
-		ExportNii[target, voxT, tempdir<>fixedF];
-		ExportNii[moving, voxM, tempdir<>movingF];
+		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii"};
+		ExportNii[target, voxT, tempdir<>fixedF, CompressNii->False];
+		ExportNii[moving, voxM, tempdir<>movingF, CompressNii->False];
 
 		(*Create command and run elastix*)
 		command = ElastixCommand[elastix, tempdir, parF, {inputFolderI, moveFolderI, outFolderI}, {fixedF, movingF, outF}, {fMaskF, mMaskF}][[1]];
@@ -1048,11 +1052,11 @@ RegisterDataI[
 		(*Check if masks are needed*)
 		{fMaskF, mMaskF} = {"", ""};
 		If[dimTarM == dimTar && maskT!={1},	fMaskF="targetMask.nii"; 
-			ExportNii[maskT, voxT, tempdir<>fMaskF]];
+			ExportNii[maskT, voxT, tempdir<>fMaskF, CompressNii->False]];
 
 		(*Export target Data*)
-		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii.gz"};
-		ExportNii[target, voxT, tempdir<>fixedF];
+		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii"};
+		ExportNii[target, voxT, tempdir<>fixedF, CompressNii->False];
 
 		(*export moving data, loop over series*)
 		{command, outFile}=Transpose@(
@@ -1063,10 +1067,10 @@ RegisterDataI[
 			(*Check if masks are needed*)
 			If[(dimMovM == dimMov || dimMovM == Drop[dimMov,1]) && maskM!={1}, 
 				mMaskF = moveFolderI<>$PathnameSeparator<>"moveMask.nii"; 
-				ExportNii[If[dimMovM == dimMov, maskM[[#]], maskM], voxM, tempdir<>mMaskF]
+				ExportNii[If[dimMovM == dimMov, maskM[[#]], maskM], voxM, tempdir<>mMaskF, CompressNii->False]
 			];
 			(*export moving*)
-			ExportNii[moving[[#]], voxM, tempdir<>moveFolderI<>$PathnameSeparator<>movingF];
+			ExportNii[moving[[#]], voxM, tempdir<>moveFolderI<>$PathnameSeparator<>movingF, CompressNii->False];
 
 			(*create command*)
 			ElastixCommand[elastix, tempdir, parF, {inputFolderI, moveFolderI, outFolderI}, {fixedF, movingF, outF}, {fMaskF, mMaskF}]
@@ -1086,7 +1090,7 @@ RegisterDataI[
 		(*define folders*)
 		{inputFolderI, moveFolderI, outFolderI} = {"", "", ""};		
 		{fMaskF, mMaskF} = {"", ""};
-		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii.gz"};
+		{fixedF, movingF, outF} = {"target-"<>depth<>".nii", "moving-"<>depth<>".nii", "result-"<>depth<>".nii"};
 
 		(*export target data, loop over series*)
 		{command, outFile}=Transpose@(
@@ -1098,16 +1102,16 @@ RegisterDataI[
 			(*Check if masks are needed*)
 			If[(dimMovM == dimMov || dimMovM == Drop[dimMov,1]) && maskM!={1}, 
 				mMaskF = moveFolderI<>$PathnameSeparator<>"moveMask.nii"; 
-				ExportNii[If[dimMovM == dimMov, maskM[[#]], maskM], voxM, tempdir<>mMaskF]
+				ExportNii[If[dimMovM == dimMov, maskM[[#]], maskM], voxM, tempdir<>mMaskF, CompressNii->False]
 			];
 			If[(dimTarM == dimTar || dimTarM == Drop[dimTar,1]) && maskT!={1}, 
 				fMaskF = inputFolderI<>$PathnameSeparator<>"targetMask.nii"; 
-				ExportNii[If[dimTarM == dimTar, maskT[[#]], maskT], voxT, tempdir<>fMaskF]
+				ExportNii[If[dimTarM == dimTar, maskT[[#]], maskT], voxT, tempdir<>fMaskF, CompressNii->False]
 			];
 			(*Export moving data*)
-			ExportNii[moving, voxM, tempdir<>moveFolderI<>$PathnameSeparator<>movingF];
+			ExportNii[moving, voxM, tempdir<>moveFolderI<>$PathnameSeparator<>movingF, CompressNii->False];
 			(*export target data*)
-			ExportNii[target[[#]], voxT, tempdir<>inputFolderI<>$PathnameSeparator<>fixedF];
+			ExportNii[target[[#]], voxT, tempdir<>inputFolderI<>$PathnameSeparator<>fixedF, CompressNii->False];
 
 			(*create command*)
 			ElastixCommand[elastix, tempdir, parF, {inputFolderI, moveFolderI, outFolderI}, {fixedF, movingF, outF}, {fMaskF, mMaskF}]
@@ -1129,15 +1133,15 @@ RegisterDataI[
 
 		(*Check if masks are needed*)
 		{fMaskF, mMaskF} = {"", ""};
-		If[Drop[dimTar, 1] == dimTarM && maskT!={1}, fMaskF="targetMask.nii"; ExportNii[maskT,voxT,tempdir<>fMaskF]];
-		If[Drop[dimMov, 1] == dimMovM && maskM!={1}, mMaskF="moveMask.nii"; ExportNii[maskM,voxM,tempdir<>mMaskF]];
+		If[Drop[dimTar, 1] == dimTarM && maskT!={1}, fMaskF="targetMask.nii"; ExportNii[maskT,voxT,tempdir<>fMaskF, CompressNii->False]];
+		If[Drop[dimMov, 1] == dimMovM && maskM!={1}, mMaskF="moveMask.nii"; ExportNii[maskM,voxM,tempdir<>mMaskF, CompressNii->False]];
 
 		(*Export target and moving data*)
-		{fixedF, movingF, outF} = {"target-"<>depth<>#<>".nii"&, "moving-"<>depth<>#<>".nii"&, "result-"<>depth<>".nii.gz"};
+		{fixedF, movingF, outF} = {"target-"<>depth<>#<>".nii"&, "moving-"<>depth<>#<>".nii"&, "result-"<>depth<>".nii"};
 		(
 			index = StringPadInteger["-",#];
-			ExportNii[target[[#]], voxT, tempdir<>fixedF[index]];
-			ExportNii[moving[[#]], voxM, tempdir<>movingF[index]];
+			ExportNii[target[[#]], voxT, tempdir<>fixedF[index], CompressNii->False];
+			ExportNii[moving[[#]], voxM, tempdir<>movingF[index], CompressNii->False];
 		)&/@Range[lengthM];
 
 		(*Create command and run elastix*)
@@ -1287,8 +1291,8 @@ TransformData[{data_, vox_}, ops:OptionsPattern[]] := Block[{
 				FileNameJoin[{tempDir, "trans"<>index}]];
 			If[#===1 || #== Length[dat], debugElastix[tempDirI]];
 
-			ExportNii[dat[[#]], vox, FileNameJoin[{tempDirI, "trans.nii"}]];
-			command = TransformixCommand[tempDirI, True];
+			ExportNii[dat[[#]], vox, FileNameJoin[{tempDirI, "trans.nii"}], CompressNii->False];
+			command = TransformixCommand[tempDirI, True, def];
 			outFile = FileNameJoin[{tempDirI, "result.nii"}];
 			defFile = FileNameJoin[{tempDirI, "deformationField.nii"}];
 
@@ -1314,8 +1318,8 @@ TransformData[{data_, vox_}, ops:OptionsPattern[]] := Block[{
 		tempDir = FileNameJoin[{tempDir, "transform"}];
 
 		(*Export and transform*)
-		ExportNii[dat, vox, FileNameJoin[{tempDir, "trans.nii"}]];
-		command = TransformixCommand[tempDir, True];
+		ExportNii[dat, vox, FileNameJoin[{tempDir, "trans.nii"}], CompressNii->False];
+		command = TransformixCommand[tempDir, True, def];
 		outFile = FileNameJoin[{tempDir, "result.nii"}];
 		defFile = FileNameJoin[{tempDir, "deformationField.nii"}];
 
@@ -1416,14 +1420,14 @@ ReplaceIntOrder[dir_, int_] := Block[{files, text, text2},
 (*RegisterDataTransformSplit*)
 
 
-Options[RegisterDataTransformSplit] = Join[Options[RegisterData],{SplitMethod->"Mean", TransformMethod->"Data"}];
+Options[RegisterDataTransformSplit] = Join[Options[RegisterData],{SplitMethod->"Mean", TransformMethod->"Data", Parallelize->False}];
 
 SyntaxInformation[RegisterDataTransformSplit] = {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
 
 RegisterDataTransformSplit[targetI_, movingI_, {moving2_, vox_}, opts : OptionsPattern[]] := Block[{
 	target ,maskT, voxT, moving, maskM, voxM,
 	targetLeft, targetRight, maskTl, maskTr, cut1, movingLeft, movingRight, maskMl, maskMr, cut2,
-	moving2l, moving2r, regLeft, regRight
+	moving2l, moving2r, regLeft, regRight, regOpts, sides
 	},
 
 	(*prepare the input*)
@@ -1452,9 +1456,17 @@ RegisterDataTransformSplit[targetI_, movingI_, {moving2_, vox_}, opts : OptionsP
 	(*split the moving2 data*)
 	{moving2l, moving2r, cut2} = CutData[moving2, cut2];
 
-	{regLeft, movingLeft} = RegisterDataTransform[{targetLeft, maskTl, voxT}, {movingLeft, maskMl, voxM}, {moving2l, vox}, Sequence@@FilterRules[{opts}, Options[RegisterDataTransform]]];
-
-	{regRight, movingRight} = RegisterDataTransform[{targetRight, maskTr, voxT}, {movingRight, maskMr, voxM}, {moving2r, vox}, Sequence@@FilterRules[{opts}, Options[RegisterDataTransform]]];
+	(*register the left and right part*)
+	regOpts = FilterRules[{opts}, Options[RegisterDataTransform]];
+	sides = {
+		{{targetLeft, maskTl, voxT}, {movingLeft, maskMl, voxM}, {moving2l, vox}, regOpts},
+		{{targetRight, maskTr, voxT}, {movingRight, maskMr, voxM}, {moving2r, vox}, regOpts}
+	};
+	{{regLeft, movingLeft}, {regRight, movingRight}} = If[OptionValue[Parallelize] && $KernelID === 0,
+		QMRITools`GeneralTools`Private`PackageLoadParallel[];
+		ParallelMap[Apply[RegisterDataTransform], sides, DistributedContexts -> None, ProgressReporting -> False],
+		RegisterDataTransform @@@ sides
+	];
 
 	{StichData[regLeft, regRight], StichData[movingLeft, movingRight]}
 ]
@@ -1568,7 +1580,7 @@ RegisterDiffusionData[
 	(*export diffusion reg target*)
 	volDir = FileNameJoin[{tempDir,"vol"<>StringPadInteger[0]}];
 	CreateDirectory[volDir];
-	ExportNii[dtiDataReg[[All,1]],vox,FileNameJoin[{volDir,"moving-3D.nii"}]];
+	ExportNii[dtiDataReg[[All,1]],vox,FileNameJoin[{volDir,"moving-3D.nii"}], CompressNii->False];
 
 	(*get vol folders and anat transform files*)
 	volDirs = FileNames["vol*", tempDir, 1];
@@ -1581,7 +1593,7 @@ RegisterDiffusionData[
 	) & /@ volDirs;
 
 	(*call transformix*)
-	cmd = TransformixCommand[tempDir, False];
+	cmd = TransformixCommand[tempDir, False, False];
 	PrintTemporary["Combining transformations"];
 	RunCommands[cmd, "T"];
 

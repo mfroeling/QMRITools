@@ -1561,8 +1561,10 @@ MakeSliceImages[selData_, {selMask_, vals_?ListQ}, vox:{_,_,_}, OptionsPattern[]
 	colo = OptionValue[ColorFunction];
 	{colo, cols} = If[StringQ[colo], {colo, "DarkRainbow"}, colo];
 	colF = If[MemberQ[colorFunctions[[All,1]], colo], colo, "GrayTones"]/.colorFunctions;
-	SeedRandom[1234];
-	rule = N@Thread[vals -> RandomSample@Rescale[Range[0,Length@vals]][[2;;]]];
+	rule = BlockRandom[
+		SeedRandom[1234];
+		N@Thread[vals -> RandomSample@Rescale[Range[0,Length@vals]][[2;;]]]
+	];
 
 	clip = OptionValue[ClippingStyle];
 	clip = If[clip===Automatic, colF/@{0, 1}, If[ColorQ[clip], {clip, colF[1]}, clip]];

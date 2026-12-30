@@ -303,7 +303,9 @@ F[x_] := ...
   Wrong values after vectorizing: look there first. After a change there, check that
   `First@DataToVector[SparseArray[d], m]` equals `First@DataToVector[d, m]` for 3D and 4D data with zeros and negative
   values inside the mask.
-- The standard parallel idiom is `fun = If[par, DistributeDefinitions[...]; ParallelMap, Map]`. The link-based
+- The standard parallel idiom is `fun = If[par, DistributeDefinitions[...]; ParallelMap, Map]`. For complete toolbox
+  functions that read, write or register files, load the toolbox on the kernels with `PackageLoadParallel` (GeneralTools,
+  private) and use `ParallelMap` with `DistributedContexts -> None`: the nii format is registered when the package loads. The link-based
   producer/consumer pool in `TrainSegmentationNetwork` is a bespoke exception, not a template.
 
 ## 11. Intentional designs, not bugs (do not "fix")

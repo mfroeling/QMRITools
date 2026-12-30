@@ -472,6 +472,20 @@ PackageLoadContext[] := Block[{pac},
 ]
 
 
+(* ::Subsubsection::Closed:: *)
+(*PackageLoadParallel*)
+
+
+PackageLoadParallel[] := With[{folder = DirectoryName[FindFile["QMRITools`"], 2], work = Directory[]},
+	(*load the toolbox of this kernel on the parallel kernels and use the same working directory*)
+	ParallelEvaluate[
+		PacletDirectoryLoad[folder];
+		SetDirectory[work];
+	, ProgressReporting -> False];
+	ParallelNeeds["QMRITools`"];
+]
+
+
 (* ::Subsection::Closed:: *)
 (*ParseCommandLine*)
 

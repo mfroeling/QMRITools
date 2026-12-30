@@ -207,6 +207,8 @@ ImportNii::wht = "should be \"data\", \"dataTR\", \"header\", \"scaling\", \"hea
 
 ImportNii::notFound = "the file `1` does not exist."
 
+ImportNii::read = "The data of `1` could not be read, tried `2` time(s)."
+
 ImportNii::qform = "The file has only a q-form, the x orientation of the array follows the unused s-form values. Convert with dcm2niix or export with QMRITools to be sure."
 
 Import::niiHdr = "The file `1` has an invalid header.";
@@ -785,7 +787,7 @@ SyntaxInformation[ImportNii] = {"ArgumentsPattern" -> {_., OptionsPattern[]}};
 
 ImportNii [opts : OptionsPattern[]] := ImportNii["", opts];
 
-ImportNii[fil_String: "", OptionsPattern[]] := Block[{file,what, out,output,opt},
+ImportNii[fil_String: "", OptionsPattern[]] := Block[{file, what, out, output, opt, tries, try},
 
 	what = OptionValue[NiiMethod];
 
@@ -809,17 +811,31 @@ ImportNii[fil_String: "", OptionsPattern[]] := Block[{file,what, out,output,opt}
 
 	opt = NiiScaling->OptionValue[NiiScaling];
 
-	output = Switch[what,
-		"data", Import[file, {"nii", "Data"}, opt],
-		"header", Import[file, {"nii", {"Data", "VoxelSize", "Header"}}, opt],
-		"headerMat", Import[file, {"nii", {"Data", "VoxelSize", "Header", "RotationMatrix"}}, opt],
-		"dataTR", Import[file, {"nii", {"Data", "VoxelSize", "tr"}}, opt], 
-		"rotation", Import[file, {"nii", {"Data", "VoxelSize", "RotationMatrix"}}, opt],
-		"geometry", Import[file, {"nii", {"Data", "VoxelSize", "Affine"}}, opt],
-		"scaling", Import[file, {"nii", {"Data", "VoxelSize", "Scaling"}}, opt],
-		"all", out = Import[file, {"nii", {"Data", "VoxelSize", "Header", "tr", "Scaling", "RotationMatrix", "Units"}}, opt];
-		{out[[1]], out[[2]], out[[3 ;;]]},
-		_, Import[file, "nii", opt]
+	(*import, a gz file is read again after a short pause when unpacking failed*)
+	tries = If[StringEndsQ[file, ".gz"], 10, 1];
+	output = $Failed;
+	try = 0;
+	While[output === $Failed && try < tries,
+		If[try > 0, Pause[0.2]];
+		output = Quiet[Switch[what,
+			"data", Import[file, {"nii", "Data"}, opt],
+			"header", Import[file, {"nii", {"Data", "VoxelSize", "Header"}}, opt],
+			"headerMat", Import[file, {"nii", {"Data", "VoxelSize", "Header", "RotationMatrix"}}, opt],
+			"dataTR", Import[file, {"nii", {"Data", "VoxelSize", "tr"}}, opt], 
+			"rotation", Import[file, {"nii", {"Data", "VoxelSize", "RotationMatrix"}}, opt],
+			"geometry", Import[file, {"nii", {"Data", "VoxelSize", "Affine"}}, opt],
+			"scaling", Import[file, {"nii", {"Data", "VoxelSize", "Scaling"}}, opt],
+			"all", out = Import[file, {"nii", {"Data", "VoxelSize", "Header", "tr", "Scaling", "RotationMatrix", "Units"}}, opt];
+			If[out === $Failed, out, {out[[1]], out[[2]], out[[3 ;;]]}],
+			_, Import[file, "nii", opt]
+		], Import::expanderr];
+		try++
+	];
+
+	(*report a file without data*)
+	If[!(ArrayQ[output, _?(# > 1 &)] || MatchQ[output, {_?ArrayQ, ___}]),
+		Message[ImportNii::read, file, try];
+		Return[$Failed, Block]
 	];
 
 	(*remove temp files for gz format*)

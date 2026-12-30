@@ -277,6 +277,7 @@ dataToLog[data_] := If[KeyExistsQ[data, $Failed],
 
 
 compress = ($OperatingSystem === "Windows");
+bidsImageKernels = 6;
 
 
 (* ::Subsubsection::Closed:: *)
@@ -384,6 +385,27 @@ BidsExportNii[file_, data_, vox_, aff_, json_] := (
 	ExportNii[data, vox, ConvertExtension[file, ".nii"], CompressNii -> compress, NiiOffset -> aff];
 	Export[ConvertExtension[file, ".json"], json]
 )
+
+BidsExportNii[maps:{_List...}] := Block[{large},
+	(*make the output folder before the kernels write to it*)
+	Quiet[CreateDirectory /@ DeleteDuplicates[DirectoryName /@ maps[[All, 1]]]];
+	(*maps that are too large to copy to another kernel are exported by this kernel*)
+	large = ByteCount[#[[2]]] > 2^28& /@ maps;
+	BidsExportNii @@@ Pick[maps, large];
+	BidsParallelMap[Apply[BidsExportNii], Pick[maps, large, False]];
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsParallelMap*)
+
+
+BidsParallelMap[func_, list_] := If[Length[list] < 2 || $KernelID =!= 0,
+	func /@ list,
+	(*full toolbox functions need the toolbox on the parallel kernels*)
+	QMRITools`GeneralTools`Private`PackageLoadParallel[];
+	ParallelMap[func, list, Method -> "FinestGrained", DistributedContexts -> None, ProgressReporting -> False]
+]
 
 
 (* ::Subsubsection::Closed:: *)
@@ -3405,7 +3427,7 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 	subs = FilterBidsSubjects[folders, subs, met];
 
 	debugBids[Column@subs];
-	If[subs === {} && !$Notebooks, Print[">> No subjects found in ", inFol]];
+	If[subs === {} && !$Notebooks, MonitorFunction[inFol, "No subjects found in"]];
 
 	(*loop over the subjects*)
 	Table[
@@ -3451,7 +3473,7 @@ BidsFolderLoop[inFol_?StringQ, outFol_?StringQ, datDisIn_?AssociationQ, OptionsP
 		(*progress for the GUI and for a script*)
 		subNr = First@FirstPosition[subs, fol];
 		BidsWriteStatus[{"Log" -> ExpandFileName[QMRITools`$LogFile], "Subject" -> nam, "Touched" -> subNr, "Total" -> Length[subs]}];
-		If[!$Notebooks, Print[">> ", DateString["Time"], " subject ", subNr, " of ", Length[subs], ": ", nam]];
+		If[!$Notebooks, MonitorFunction[nam, StringJoin[DateString["Time"], " subject ", ToString[subNr], " of ", ToString[Length[subs]], ":"]]];
 
 		(*-----*)AddToLog[{"Starting "<>met<>" for directory: ", fol}, True, 0];
 		(*-----*)If[customConfig, AddToLog["********** ----- Using custom config ----- **********", 0]];
@@ -4325,7 +4347,7 @@ BidsImportNii[file_?StringQ] := Block[{data, vox, aff},
 
 BidsImportNii[files:{__?StringQ}] := Block[{data, vox, aff},
 	(*data, voxel size and scanner geometry of each file in one read*)
-	{data, vox, aff} = Transpose[ImportNii[#, NiiMethod -> "geometry"]& /@ files];
+	{data, vox, aff} = Transpose[BidsParallelMap[ImportNii[#, NiiMethod -> "geometry"]&, files]];
 	{data, First@vox, BidsAffine[aff]}
 ]
 
@@ -4908,13 +4930,13 @@ BidsProcessDixon[set_, {fol_, folOut_}, datType_, verCheck_, {_, procInfo_, mcom
 				(*data was found and processing done export what is needed *)
 				(*-----*)AddToLog["Exporting the calculated data to:", 4];
 				(*-----*)AddToLog[outFile,5];
-				Table[
-					BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], dixVox, dixAff, MergeJSON[{json, procInfo, settingPro}]]
+				BidsExportNii@Table[
+					{outFile<>"_"<>outName, ToExpression[con<>outName], dixVox, dixAff, MergeJSON[{json, procInfo, settingPro}]}
 				, {outName, outTypes}];
 
 				(*scanner maps next to the fit*)
-				Table[
-					BidsExportNii[outFile<>"_"<>First[scanMap]<>"scan", Last[scanMap], recVox, recAff, MergeJSON[{recJson, procInfo, recSet}]]
+				BidsExportNii@Table[
+					{outFile<>"_"<>First[scanMap]<>"scan", Last[scanMap], recVox, recAff, MergeJSON[{recJson, procInfo, recSet}]}
 				, {scanMap, scanOut}];
 
 				MakeCheckFile[outFile, Sort@Join[
@@ -5041,8 +5063,10 @@ BidsProcessDwiPrep[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_
 				(*-----*)AddToLog[outFile, 5];
 				outTypes = {"raw", "den", "reg", "filt", "sig", "snr0", "snr"};
 
+				BidsExportNii@Table[
+					{outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPre}]}
+				, {outName, outTypes}];
 				Table[
-					BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPre}]];
 					If[MemberQ[{"reg", "filt"}, outName], ExportBvalvec[{val, grad}, outFile<>"_"<>outName]]
 				, {outName, outTypes}];
 
@@ -5199,8 +5223,10 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 					outTypes = Join[{"data", "tens", "res", "out", "s0", 
 						"l1", "l2", "l3", "md", "fa", "rd"}, outTypes];
 
+					BidsExportNii@Table[
+						{outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPro}]}
+					, {outName, outTypes}];
 					Table[
-						BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], diffVox, diffAff, MergeJSON[{json, procInfo, settingPro}]];
 						If[outName === "data", ExportBvalvec[{val, grad}, outFile<>"_"<>outName]]
 					, {outName, outTypes}];
 
@@ -5395,8 +5421,8 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 						(*-----*)AddToLog["Exporting the calculated data to:", 4];
 						(*-----*)AddToLog[outFile, 5];		
 
-						Table[
-							BidsExportNii[outFile<>"_"<>outName, ToExpression[con<>outName], t2vox, t2Aff, MergeJSON[{json, procInfo, settingPro}]]
+						BidsExportNii@Table[
+							{outFile<>"_"<>outName, ToExpression[con<>outName], t2vox, t2Aff, MergeJSON[{json, procInfo, settingPro}]}
 						, {outName, outTypes}];
 
 						(*export the scanner T2 map next to the fit*)
@@ -5473,7 +5499,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		overT, overM, pad, motion, reverse, split, metReg, settings, sup,
 		target, cover, vox, voxTar, moving, movingMD, length, lengthMD, voxMov, names,
 		posAll, posNat, posBin, posLin, posScale, overDrop, voxTarR, voxF, json,
-		im, targetR, mskm, mskt, msktR, func, reg, movp, regTar, regMov,
+		im, stacks, align, regTar, regMov, failed,
 		geoT, geoM, geo, cfg, same, noPos, odd, voxC, affTar, affT, affN, affF, world, tarR, nzT, nzN, pcT, pcN, pc, nz, nWhole, whole, top
 	},
 
@@ -5685,6 +5711,7 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 
 	(*------------------ Importing off all data after checks ------------------*)
 
+
 	(*import the Target data, import merged target if it exists else merge it*)
 	(*-----*)AddToLog[{"Importing and processing the target data"}, 4];
 
@@ -5694,7 +5721,14 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		(*-----*)AddToLog[{"Splitting the primary datatype that already existed"}, 4];
 		,
 		(*remake target*)
-		{target, vox} = Transpose[ImportNii /@ tarStack];
+		target = BidsParallelMap[ImportNii, tarStack];
+		(*stop when a stack could not be read*)
+		If[MemberQ[target, $Failed],
+			(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - import failed for:", Pick[tarStack, target, $Failed], "!!!!!!!!!!!!!!!!!!!"}, 4];
+			MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
+			Return[]
+		];
+		{target, vox} = Transpose[target];
 		voxTar = BidsCommonVox[vox];
 		odd = Max[Abs[# - voxTar]] >= 0.001 & /@ vox;
 		(*stacks with another voxel size and the target position are rescaled to the voxel size of most stacks*)
@@ -5739,7 +5773,14 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	(*-----*)AddToLog[{"Importing and processing the moving data"}, 4];
 
 	(*import the 3D moving data *)
-	{moving, vox} = Transpose[(files=#; Transpose[ImportNii /@ files]) &/@ processStacks];
+	moving = BidsParallelMap[ImportNii, Flatten[processStacks]];
+	(*stop when a stack could not be read*)
+	If[MemberQ[moving, $Failed],
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - import failed for:", Pick[Flatten[processStacks], moving, $Failed], "!!!!!!!!!!!!!!!!!!!"}, 4];
+		MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
+		Return[]
+	];
+	{moving, vox} = Transpose[Transpose /@ Partition[moving, nStack]];
 
 	voxMov = First@vox; (*voxel size per stack*)
 
@@ -5841,63 +5882,20 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		sup = If[geo && geoM["Affine"][[3, 1]] < 0, 1, top];
 		nWhole = Which[split === False, nStack, IntegerQ[split], split, True, 1];
 
-		moving = Table[
-			(*-----*)AddToLog[{"Stack: ", i}, 5];
-			debugBids["start registration: ", i];
+		(*the data of each stack, the top stack of the same dataset is the reference and is not registered*)
+		stacks = Table[
+			whole = Abs[i - sup] < nWhole;
+			{i, moving[[All, i]], target[[i]], If[world, tarR[[i]], None], voxMov[[i]], whole}
+		, {i, DeleteCases[Range[nStack], If[sameData, top, None]]}];
 
-			(*make target in native space*)
-			targetR = If[world, tarR[[i]], RescaleData[target[[i]], {voxTar, voxTarR}]];
-			debugBids[Dimensions/@{moving[[im, i]], target[[i]], targetR}];
+		(*-----*)AddToLog[{"Stacks: ", stacks[[All, 1]]}, 5];
+		With[{voxs = {voxTar, voxTarR}, sets = {im, posScale, posLin, posBin}, padding = pad, regs = {regTar, regMov}},
+			align = #[[1]] -> BidsAlignStack[Rest[#], voxs, sets, padding, regs]&
+		];
 
-			(*make masks*)
-			mskm = DilateMask[Mask[NormalizeData[moving[[im, i]]], 5], 5];
-			mskt = DilateMask[Mask[NormalizeData[target[[i]]], 5], 5];
-			msktR = DilateMask[Mask[NormalizeData[targetR], 5], 5];
-
-			(*the top stack of the same dataset is the reference of the motion correction*)
-			debugBids["check for registration: ", {i === top, sameData, i === top && sameData}];
-			
-			If[i === top && sameData,
-				(*just select data and do nothing*)
-				debugBids["no registration: ", i];
-				moving[[All, i]]
-				,
-				(*the top stacks are registered whole, the rest left and right separately*)
-				whole = Abs[i - sup] < nWhole;
-
-				(*move the target from anatomical to native space*)
-				func = If[whole, RegisterData, RegisterDataSplit];
-				reg = ToPackedArray@N@Chop@func[
-					{moving[[im, i]], mskm, voxMov[[i]]}, {target[[i]], voxTar},
-					PrintTempDirectory -> False, Sequence @@ regTar];
-
-				(*if padding enlarge the moving files*)
-				If[pad > 0,					
-					reg = ArrayPad[reg, Ceiling@{{pad, pad}/2, 0, 0}];
-					movp = Transpose[ArrayPad[#, Ceiling@{{pad, pad}/2, 0, 0}]&/@moving[[All, i]]],
-					movp = Transpose[moving[[All, i]]]
-				];
-				debugBids["Dimension before registration: ", Dimensions@movp, Dimensions/@Transpose[movp]];
-
-				(*register back the target from native space to anatomy and transform the rest*)
-				func = If[whole, RegisterDataTransform, RegisterDataTransformSplit];
-				movp = Flatten[(
-					debugBids["registering: ", #[[1]]];
-					If[#[[1]]==={}, {},
-						Transpose@ToPackedArray@N@Chop@Last@func[
-							#[[2]], {reg, voxMov[[i]]}, {movp[[All, #[[1]]]], voxMov[[i]]},
-							PrintTempDirectory -> False, DeleteTempDirectory -> True, TransformMethod -> #[[3]], Sequence @@ regMov
-						]
-					])& /@ {
-						{posScale, {target[[i]], mskt, voxTar}, "Data"},
-						{posLin, {targetR, msktR, voxTarR}, "Data"},
-						{posBin, {targetR, msktR, voxTarR}, "Segmentation"}
-					}
-				, 1][[Ordering[Join[posScale, posLin, posBin]]]];
-				debugBids["Dimensions after registration: ", Dimensions@movp, Dimensions/@movp];
-				movp
-			]
-		, {i, 1, nStack}];
+		(*register the stacks in parallel*)
+		stacks = BidsParallelMap[align, stacks];
+		moving = Table[Lookup[stacks, i, moving[[All, i]]], {i, 1, nStack}];
 
 		(*extract all parameters after registration*)
 		debugBids["after dimensions before transpose: ", Dimensions/@moving];
@@ -5953,15 +5951,23 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 		moving = Join[moving[[1;;length]], movingMD];
 	];
 
+	(*stop when a merged type has no valid data*)
+	failed = Pick[processAll, ArrayQ[#, _, NumberQ]& /@ moving, False];
+	If[failed =!= {},
+		(*-----*)AddToLog[{"!!!!!!!!!!!!!!! SKIPPING - merging failed for:", failed, "!!!!!!!!!!!!!!!!!!!"}, 4];
+		MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
+		Return[]
+	];
+
 	(*------------------ exporting the data ------------------*)
 
 	(*export the joined data with the merged json*)
 	(*-----*)AddToLog["Exporting the calculated data to:", 4];
 	(*-----*)AddToLog[outFile, 5];
-	Table[
+	BidsExportNii@Table[
 		debugBids["Exporting: ", {processAll[[setNr]], voxF[setNr]}];
-		BidsExportNii[outFile<>"_"<>processAll[[setNr]], moving[[setNr]], voxF[setNr], affF[setNr],
-		MergeJSON[{KeyDrop[json[[setNr]], "Geometry"], JSONSafe@settings, BidsGeometry[affF[setNr], moving[[setNr]]]}]]
+		{outFile<>"_"<>processAll[[setNr]], moving[[setNr]], voxF[setNr], affF[setNr],
+		MergeJSON[{KeyDrop[json[[setNr]], "Geometry"], JSONSafe@settings, BidsGeometry[affF[setNr], moving[[setNr]]]}]}
 	, {setNr, nSet}];
 
 	(*make the check file*)
@@ -5971,6 +5977,55 @@ MuscleBidsMergeI[{folIn_, folOut_}, {datType_, allType_}, verCheck_] := Block[{
 	If[!compress, CompressNiiFiles[DirectoryName[outFile]]];
 
 	(*-----*)AddToLog["Finished merging", 3, True];
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsAlignStack*)
+
+
+BidsAlignStack[{mov_, tar_, tarN_, voxM_, whole_}, {voxT_, voxN_}, {im_, posScale_, posLin_, posBin_}, pad_, {regTar_, regMov_}] := Block[{
+		mskm, mskt, native, targetR, msktR, func, reg, movp
+	},
+	(*make masks*)
+	mskm = DilateMask[Mask[NormalizeData[mov[[im]]], 5], 5];
+	mskt = DilateMask[Mask[NormalizeData[tar], 5], 5];
+
+	(*make target in native space, only for the native types*)
+	native = Join[posLin, posBin] =!= {};
+	If[native,
+		targetR = If[tarN === None, RescaleData[tar, {voxT, voxN}], tarN];
+		msktR = DilateMask[Mask[NormalizeData[targetR], 5], 5]
+	];
+
+	(*move the target from anatomical to native space, whole or left and right separately*)
+	func = If[whole, RegisterData, RegisterDataSplit];
+	reg = ToPackedArray@N@func[
+		{mov[[im]], mskm, voxM}, {tar, voxT},
+		PrintTempDirectory -> False, Sequence @@ regTar];
+
+	(*if padding enlarge the moving files*)
+	movp = mov;
+	If[pad > 0,
+		reg = ArrayPad[reg, Ceiling@{{pad, pad}/2, 0, 0}];
+		movp = ArrayPad[#, Ceiling@{{pad, pad}/2, 0, 0}]& /@ mov
+	];
+	movp = Transpose[movp];
+
+	(*register back the target from native space to anatomy and transform the rest*)
+	func = If[whole, RegisterDataTransform, RegisterDataTransformSplit];
+	Flatten[(
+		If[#[[1]]==={}, {},
+			Transpose@ToPackedArray@N@Last@func[
+				#[[2]], {reg, voxM}, {movp[[All, #[[1]]]], voxM},
+				PrintTempDirectory -> False, DeleteTempDirectory -> True, TransformMethod -> #[[3]], Sequence @@ regMov
+			]
+		])& /@ {
+			{posScale, {tar, mskt, voxT}, "Data"},
+			{posLin, {targetR, msktR, voxN}, "Data"},
+			{posBin, {targetR, msktR, voxN}, "Segmentation"}
+		}
+	, 1][[Ordering[Join[posScale, posLin, posBin]]]]
 ]
 
 
@@ -6394,8 +6449,8 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 				(*-----*)AddToLog[{"Exporting the whole volume tractography"}, 4];
 				context = Context[context];
 				tensH = Transpose@tensH;
-				Table[
-					BidsExportNii[outFile<>"_"<>outName, ToExpression[context<>outName], vox, tensAff, MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]]
+				BidsExportNii@Table[
+					{outFile<>"_"<>outName, ToExpression[context<>outName], vox, tensAff, MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]}
 				, {outName, {"con", "amp", "tensH"}}];
 				ExportTracts[outFile<>"_har.trk", tracts, vox, dim, seeds];
 				Export[outFile<>"_har.json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]];
@@ -6465,8 +6520,8 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 			(*-----*)AddToLog[{"Exporting the results and maps"}, 4];
 			(*export stuff*)
 			context = Context[context];
-			Table[
-				BidsExportNii[outFile<>"_"<>outName, ToExpression[context<>outName], voxSeg, segAff, MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]]
+			BidsExportNii@Table[
+				{outFile<>"_"<>outName, ToExpression[context<>outName], voxSeg, segAff, MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]}
 			, {outName, {"dens", "leng", "ang", "seed", "curv"}}];
 			ExportTracts[outFile<>"_seg.trk", tracts, voxSeg, dims, seeds];
 			Export[outFile<>"_seg.json", MergeJSON[{SourceJSON[segFile], procInfo, tsegInfo}]];
@@ -6624,14 +6679,14 @@ BidsMaskStats[data_, ind_, wt_, mean_] := Block[{dat, w, val, wl, sel},
 
 
 (*a failed import throws, the analysis step then stops instead of using the data of the previous file*)
-BidsAnalysisImport[file_] := Block[{dat},
-	dat = Quiet@ImportNii[file];
-	(*the built-in gz import can fail once right after an export, try once more after a short pause*)
-	If[!MatchQ[dat, {_?ArrayQ, __}],
-		Pause[1];
-		dat = ImportNii[file]
-	];
-	Replace[dat, Except[{_?ArrayQ, __}] :> Throw[file, "BidsImport"]]
+BidsAnalysisImport[file_?StringQ] := First@BidsAnalysisImport[{file}]
+
+BidsAnalysisImport[files:{___?StringQ}] := Block[{maps, failed},
+	maps = BidsParallelMap[ImportNii, files];
+	(*stop at the first file that could not be read*)
+	failed = Pick[files, maps, $Failed];
+	If[failed =!= {}, Throw[First[failed], "BidsImport"]];
+	maps
 ]
 
 BidsImportFailed[check_, datDis_, file_] := (
@@ -6657,9 +6712,9 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		maskErosion, tractWeighting, anaSeg, fol, parts, segFile, fileName, partsO, fileNameO, checkFileX, checkFileI,
 		n, what, seg, vox, vol, musNr, musName, sideName, sideNr, dataLabs, anaType, densLab, str,
 		densFile, trType, trMask, ind, datfile, data, scale, tract, outFile, meanType, hasKey, keyIn,
-		quantIm, segIm, tractIm, imRef, ref, crp, refC, size, pos, sliceData, make3DImage, make2DImage,
-		cols, cFun, ran, clip, type, imFile, imDat, voxi, segPl, imTrk, trkfile, reffile,
-		addLabel, img, lab, label, filt, filtMask, cross, volF, crossF, typeSuf,
+		quantIm, segIm, tractIm, imRef, ref, crp, refC, size, pos, slices, make3DImage,
+		quantJobs, failed, type, imFile, voxi, segPl, imTrk, trkfile, reffile,
+		maps, lab, label, filt, filtMask, cross, volF, crossF, typeSuf,
 		whatName, whatNr, labAll, labCfg, nMax, typeSeg, segFileO, segMiss, segO, segDim, segKey, sg, sgT, sgF,
 		filtInfo, trInfo, anaFiles, anaMiss, src, trW, sgTF, wt, inputs
 	},
@@ -6905,14 +6960,13 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 
 		(*loop over all datatypes and perform the mask analysis, the used files go in the analysis json*)
 		anaFiles = anaMiss = {};
+		(*import all data that exists*)
+		maps = Select[fileName[#]<>".nii"& /@ anaType, NiiFileExistQ];
+		maps = AssociationThread[maps, First /@ BidsAnalysisImport[maps]];
 		data = Flatten[Table[
 			datfile = fileName[datType]<>".nii";
 			debugBids["data file: ",datfile];
-			(*import the data if it exists*)
-			data = If[NiiFileExistQ[datfile],
-				First@BidsAnalysisImport[datfile],
-				None
-			];
+			data = Lookup[maps, datfile, None];
 			Which[
 				(*data does not exist so skip*)
 				data === None,
@@ -6961,6 +7015,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 
 			]
 		, {datType, anaType}], 1];
+		Clear[maps];
 
 		(*merge the data and export*)
 		partsO["suf"] = {};
@@ -7036,12 +7091,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			pos[[1]] = Reverse[Range[0., 1., 1/(Ceiling[Divide @@ size[[;; 2]]] + 1)][[2 ;; -2]] size[[1]]];
 			If[Length[pos[[3]]]===1, pos[[3]] = {1./3, 2/3} size[[3]]];
 			debugBids[pos];
-
-			(*Function to extract slice data for 2D images*)
-			sliceData = Block[{slDat},
-				slDat = GetSliceData[ApplyCrop[#, crp, {vox, voxi}], pos, voxi];
-				{slDat[[1]], {slDat[[3, 1]], slDat[[2, 1]], Reverse[slDat[[3, 2]], 2]}, {}}
-			] &;
+			slices = {crp, vox, pos};
 		];
 
 		(*3D image function needed for segmentation and tractography*)
@@ -7057,23 +7107,6 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			{{60, 60}, {60, 60}}, Lighter@Gray], {Automatic, 2000}]
 		]&;
 
-		(*2D image function*)
-		make2DImage = Block[{ims, di},
-			(*rasterize the slice plots once*)
-			ims = Map[Image, #[[;; 2]], {2}];
-			di = Max[ImageDimensions[#][[2]] & /@ ims[[2]]]/4;
-			ImagePad[ImageAssemble[ImageResize[#, {Automatic, di}] & /@ Join[
-				{ImageAssemble[Transpose@{ImagePad[#, -5] & /@ ims[[1]]}, Spacings -> 20, Background -> White]},
-				ImagePad[#, -5] & /@ ims[[2]]], Spacings -> 20, Background -> White,
-				ImageResolution -> 300], 20, White
-			]
-		]&;
-
-		addLabel = ImageAssemble[{
-			{ImageCrop[#2, ImageDimensions[#2] - {0, 20}, {Left, Bottom}]}, 
-			{LegendImage[#1, First[ImageDimensions@#2], #3]}}
-		]&;
-
 		(*------------ quantiatavite images ------------*)
 
 		If[!quantIm,
@@ -7081,34 +7114,25 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			(*-----*)AddToLog[{"Start making Quant images:"}, 4]; 
 
 			debugBids["Making quantitative map images:"];
-			Table[
-				(*get the color and styling function for the image*)
-				cols = Rest@im;
-				{cFun, ran, lab} = Switch[Length@cols,
-					0, {"BlackToWhite", Automatic, None},
-					1, {cols[[1]], Automatic, None},
-					2, {cols[[1]], cols[[2]], None},
-					3, cols];
-				clip = If[cFun === "BlackToWhite", Automatic, Black];
-
-				(*get the filenames for import and export*)
-				type = First@im;				
+			(*collect the images that can be made*)
+			quantJobs = Table[
+				type = First@im;
 				imFile = fileName[type]<>".nii";
 				partsO["suf"] = If[keyIn, type[[2;;]], type];
-
-				(*check if the data file exist*)				
 				If[!NiiFileExistQ[imFile],
-					(*-----*)AddToLog[{"Cant make image for because data does not exist: ", StringRiffle[StringStrip/@type, "_"]}, 5],
+					(*-----*)AddToLog[{"Cant make image for because data does not exist: ", StringRiffle[StringStrip/@type, "_"]}, 5];
+					Nothing,
 					(*-----*)AddToLog[{"Making image for: ", StringRiffle[type, "_"]}, 5];
-
-					(*import data and make image and export*)
-					{imDat, voxi} = BidsAnalysisImport[imFile];
-					img = make2DImage@MakeSliceImages[sliceData@imDat, voxi, 
-							ColorFunction -> cFun, PlotRange -> ran, ClippingStyle -> clip, ImageSize -> 2400];
-					img = If[lab =!= None, addLabel[cFun, img, lab], img];
-					Export[fileNameO[partsO]<>".jpg", img, ImageResolution -> 300];
+					{imFile, fileNameO[partsO]<>".jpg", Rest@im, slices}
 				]
 			, {im, Lookup[datDis["Images"], "QuantImages", {}]}];
+
+			(*divide the images over the kernels and make them*)
+			quantJobs = Table[
+				quantJobs[[start ;; ;; bidsImageKernels]]
+			, {start, Min[bidsImageKernels, Length[quantJobs]]}];
+			failed = Select[Flatten@BidsParallelMap[Map[BidsQuantImage], quantJobs], StringQ];
+			If[failed =!= {}, Throw[First[failed], "BidsImport"]];
 		];
 
 		(*------------ segmentation images ------------*)
@@ -7132,7 +7156,7 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			(*-----*)AddToLog[{"Making 2D Segment image"}, 5]; 
 			partsO["suf"] = If[keyIn, anaSeg[[2;;4]], anaSeg[[;;3]] ];
 			Export[fileNameO[partsO]<>".jpg", 
-				make2DImage@MakeSliceImages[sliceData@ref, {sliceData@seg, GetSegmentationLabels[seg]}, vox,
+				Bids2DImage@MakeSliceImages[BidsSliceData[ref, voxi, slices], {BidsSliceData[seg, voxi, slices], GetSegmentationLabels[seg]}, vox,
 					ColorFunction -> {"BlackToWhite","RomaO"}, PlotRange -> Automatic, ClippingStyle -> Automatic, ImageSize -> 2400]
 			, ImageResolution -> 300];
 
@@ -7149,8 +7173,11 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 			partsO["suf"] = Join[partsO["suf"], {"grid"}];
 			{ref, crp} = AutoCropData[ref];
 			{segPl, lab} = SplitSegmentations[ApplyCrop[seg, crp]];
-			SeedRandom[12345];
-			segPl = MergeSegmentations[segPl, Join[RandomSample[Select[lab, # <= n &]], Select[lab, # > n &]]];
+			lab = BlockRandom[
+				SeedRandom[12345];
+				Join[RandomSample[Select[lab, # <= n &]], Select[lab, # > n &]]
+			];
+			segPl = MergeSegmentations[segPl, lab];
 			Export[fileNameO[partsO]<>".jpg", 
 				MakeChannelClassGrid[{ref}, segPl,
 					Which[Length[ref] > 32, {4, 8}, Length[ref] > 18, {3, 6}, Length[ref] > 8, {2, 4}, True, {1, 3}]
@@ -7186,6 +7213,56 @@ MuscleBidsAnalysisI[{folIn_, folOut_}, datDis_, verCheck_, imOut_] := Block[{
 		, "BidsImport", BidsImportFailed[checkFileI, datDis, #1]&]
 	]
 ];
+
+
+(* ::Subsubsection::Closed:: *)
+(*BidsQuantImage*)
+
+
+BidsSliceData[data_, voxD_, {crp_, vox_, pos_}] := Block[{slDat},
+	(*slices of the three directions at the given positions*)
+	slDat = GetSliceData[ApplyCrop[data, crp, {vox, voxD}], pos, voxD];
+	{slDat[[1]], {slDat[[3, 1]], slDat[[2, 1]], Reverse[slDat[[3, 2]], 2]}, {}}
+]
+
+
+Bids2DImage[plots_] := Block[{ims, di},
+	(*rasterize the slice plots once*)
+	ims = Map[Image, plots[[;; 2]], {2}];
+	di = Max[ImageDimensions[#][[2]] & /@ ims[[2]]]/4;
+	ImagePad[ImageAssemble[ImageResize[#, {Automatic, di}] & /@ Join[
+		{ImageAssemble[Transpose@{ImagePad[#, -5] & /@ ims[[1]]}, Spacings -> 20, Background -> White]},
+		ImagePad[#, -5] & /@ ims[[2]]], Spacings -> 20, Background -> White,
+		ImageResolution -> 300], 20, White
+	]
+]
+
+
+BidsQuantImage[{imFile_, outName_, cols_, slices_}] := Block[{cFun, ran, lab, clip, imDat, voxi, img},
+	(*get the color and styling function for the image*)
+	{cFun, ran, lab} = Switch[Length@cols,
+		0, {"BlackToWhite", Automatic, None},
+		1, {cols[[1]], Automatic, None},
+		2, {cols[[1]], cols[[2]], None},
+		3, cols];
+	clip = If[cFun === "BlackToWhite", Automatic, Black];
+
+	(*import data, make the image and export, gives the file name when the import failed*)
+	Catch[
+		{imDat, voxi} = BidsAnalysisImport[imFile];
+		img = Bids2DImage@MakeSliceImages[BidsSliceData[imDat, voxi, slices], voxi, 
+			ColorFunction -> cFun, PlotRange -> ran, ClippingStyle -> clip, ImageSize -> 2400];
+		(*add the legend*)
+		If[lab =!= None,
+			img = ImageAssemble[{
+				{ImageCrop[img, ImageDimensions[img] - {0, 20}, {Left, Bottom}]}, 
+				{LegendImage[cFun, First[ImageDimensions@img], lab]}}
+			]
+		];
+		Export[outName, img, ImageResolution -> 300];
+		None
+	, "BidsImport", #1&]
+]
 
 
 (* ::Section:: *)

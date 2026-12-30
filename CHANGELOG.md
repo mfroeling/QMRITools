@@ -25,6 +25,13 @@ This page summarises what each major version of QMRITools brought, with a short 
   T2 too long in small areas with a low B1. The fat calibration uses B1 from 0.3, before from 0.5, and follows the B1
   range of the fit. The new Muscle-BIDS key `EPGB1Range` sets this range, for protocols with a B1 above 1. These changes also apply with both new options off, so water T2 and
   B1 can differ from 5.8.3. Use one version and the same options for a whole study.
+  `MuscleBidsMerge` is more than twice as fast with the same results: the stacks are registered in parallel, and so are left and
+  right when the target stacks are joined. All steps of the pipeline that write several maps export them in parallel. The
+  registration functions no longer compress their temporary files and only make the deformation field when it is imported.
+  `MuscleBidsAnalysis` reads the maps and makes the images of the maps in parallel, which is about 1.5 times faster.
+  `MakeSliceImages` no longer resets the random numbers of the kernel. After it the import of a nii.gz file could fail, which
+  could stop the images of the analysis. `ImportNii` now also tries again when unpacking fails and gives a message when a file
+  has no data. A merge without valid data is logged and gets an `error` check instead of `done`.
 - **5.8.3** (December 2026): `DixonReconstruct` with both `DixonFatShift` and `DixonPhaseCorrection` now estimates the echo
   phase and the fat frequency shift in turns, three times. Before, each was estimated once and took up part of the other,
   which gave an error in the fat fraction and the water signal. Results with both options on differ from 5.8.2 and the
