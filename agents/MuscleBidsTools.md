@@ -228,6 +228,7 @@ silently.** `MergeConfig` is a recursive deep merge (patch wins).
 | `EPGFatModel` | `"EPG"` | EPGT2 | `"Jcoupling"` = J-coupled fat ([EPGT2.md](EPGT2.md) §4); needs pulses in `Settings` and `Shift` true, else log, check `error` and skip. Passed on with the json field strength |
 | `EPGCalibrate` | True | EPGT2 | False → fat T2 = `EPGFatT2`, B1 per voxel, json `"None, fixed fat T2"` |
 | `EPGFatT2` | Automatic | EPGT2 | ms, only with `EPGCalibrate` false. Not a number → `fatLipT2` of the fat model (160 or 220) |
+| `EPGB1Range` | `{0.3, 1.0}` | EPGT2 | `[min, max]` of B1 in the fit and the fat calibration, step 0.02. Not two numbers between 0 and 2, or outside 0.3–1 with `"Jcoupling"` → log, check `error` and skip ([EPGT2.md](EPGT2.md) §3) |
 | `EPGExchange` | False | EPGT2 | `true` → exchange of muscle water with bound protons, or `[fraction, rate]` ([EPGT2.md](EPGT2.md) §3) |
 | `EPGPulseRelaxation` | False | EPGT2 | `true` → relaxation during the pulses, with the pulses of the protocol ([EPGT2.md](EPGT2.md) §3); ignored with fixed flip angles |
 | `Settings` | – | EPGT2 | `[[exName, exAngle, {..}], [refName, refAngle, {..}]]` → `GetPulseProfile`, or numbers `[ex, ref]` |

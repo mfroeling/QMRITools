@@ -22,7 +22,8 @@ This page summarises what each major version of QMRITools brought, with a short 
   water T2 differs less between left and right. Both are options of `EPGT2Fit` and keys of the Muscle-BIDS `Process` block, off by default.
   The dictionary search now also finds values between the T2 and B1 steps and is about 6 times faster, so a T2 step of
   0.5 ms is enough in Muscle-BIDS. `EPGSmoothB1 -> True` now uses 3 x 3 x 3 voxels, before it was 5 x 5 x 5, which made the
-  T2 too long in small areas with a low B1. The fat calibration uses B1 from 0.3, before from 0.5. These changes also apply with both new options off, so water T2 and
+  T2 too long in small areas with a low B1. The fat calibration uses B1 from 0.3, before from 0.5, and follows the B1
+  range of the fit. The new Muscle-BIDS key `EPGB1Range` sets this range, for protocols with a B1 above 1. These changes also apply with both new options off, so water T2 and
   B1 can differ from 5.8.3. Use one version and the same options for a whole study.
 - **5.8.3** (December 2026): `DixonReconstruct` with both `DixonFatShift` and `DixonPhaseCorrection` now estimates the echo
   phase and the fat frequency shift in turns, three times. Before, each was estimated once and took up part of the other,

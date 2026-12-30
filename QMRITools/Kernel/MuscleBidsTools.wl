@@ -675,6 +675,7 @@ defaultConfig = <|
 		"EPGFatModel" -> "EPG",
 		"EPGCalibrate" -> True,
 		"EPGFatT2" -> Automatic,
+		"EPGB1Range" -> {0.3, 1.0},
 		"EPGExchange" -> False,
 		"EPGPulseRelaxation" -> False
 	|>,
@@ -5235,7 +5236,7 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
 		con, diffFile, nfile, jsonFile, outFile, json, echos, fatfr, wat, fat, res, outTypes, data, mask, sig, snr, s0,
 		t2vox, t2w, t2f, b1, angle, ex, ref, thk, field, settingPro, shift, t2, pulse, cal, denOpts, epgOpts, calib,
-		epgOut, t2Aff, fatMod, fatT2, realPulse, mapFile
+		epgOut, t2Aff, fatMod, fatT2, b1Range, problem, realPulse, mapFile
 	},
 
 	(*get the context for exporting*)
@@ -5271,12 +5272,25 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 				If[!NiiFileExistQ[nfile],
 					(*-----*)AddToLog[{"Could not find the data of", diffFile}, 4],
 
-					(*check the fat model and what it needs*)
+					(*check the fat model and the b1 range and what they need*)
 					fatMod = ConfigLookup[datType, "Process", "EPGFatModel"];
-					If[datType["Process", "Method"] === "EPGT2" && fatMod =!= "EPG" &&
-						!(fatMod === "Jcoupling" && ConfigLookup[datType, "Process", "Shift"] === True && 
-							!VectorQ[ConfigLookup[datType, "Process", "Settings"], NumberQ]),
-						(*-----*)AddToLog["Skipping, EPGFatModel has to be \"EPG\" or \"Jcoupling\", and \"Jcoupling\" needs the pulses in Settings and Shift true", 4];
+					b1Range = ConfigLookup[datType, "Process", "EPGB1Range"];
+					problem = Which[
+						datType["Process", "Method"] =!= "EPGT2",
+						"",
+						fatMod =!= "EPG" &&
+							!(fatMod === "Jcoupling" && ConfigLookup[datType, "Process", "Shift"] === True && 
+								!VectorQ[ConfigLookup[datType, "Process", "Settings"], NumberQ]),
+						"EPGFatModel has to be \"EPG\" or \"Jcoupling\", and \"Jcoupling\" needs the pulses in Settings and Shift true",
+						!(VectorQ[b1Range, NumberQ] && Length[b1Range] === 2 && 0 < First[b1Range] < Last[b1Range] <= 2),
+						"EPGB1Range has to be [min, max] between 0 and 2",
+						fatMod === "Jcoupling" && !(0.3 <= First[b1Range] && Last[b1Range] <= 1),
+						"EPGFatModel \"Jcoupling\" needs an EPGB1Range between 0.3 and 1",
+						True,
+						""
+					];
+					If[problem =!= "",
+						(*-----*)AddToLog["Skipping, " <> problem, 4];
 						MakeCheckFile[outFile, Sort@Join[{"Check" -> "error"}, Normal@datType]];
 						Return[Null, Block]
 					];
@@ -5353,7 +5367,7 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 								DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> calib,
 								EPGFitPoints -> 100, EPGFatShift -> shift,
 								DictT2fValue -> fatT2, DictT2fRange -> {150, 250, 5},
-								DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.5},
+								DictB1Range -> Append[b1Range, 0.02], DictT2Range -> {10, 60, 0.5},
 								EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.],
 								EPGFatModel -> fatMod, FatFieldStrength -> Lookup[json, "MagneticFieldStrength", 3.],
 								EPGExchange -> ConfigLookup[datType, "Process", "EPGExchange"],

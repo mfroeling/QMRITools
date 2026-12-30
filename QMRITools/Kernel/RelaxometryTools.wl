@@ -159,7 +159,7 @@ DictT2Range::usage =
 "DictT2Range is an option for CreateT2Dictionary and EPGT2Fit. is specifies the range and step of the t2 values in the dictionary {min, max, step} in ms."
 
 DictB1Range::usage = 
-"DictB1Range is an option for CreateT2Dictionary and EPGT2Fit. It specifies the range and step of the b1 values in the dictionary {min, max, step}.
+"DictB1Range is an option for CreateT2Dictionary, EPGT2Fit and CalibrateEPGT2Fit. It specifies the range and step of the b1 values in the dictionary {min, max, step}.
 A b1 above 1 gives nearly the same signal as one below 1. With EPGFatModel \"Jcoupling\" the maximum is 1."
 
 DictT2fRange::usage = 
@@ -1144,7 +1144,7 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 		If[mon, MonitorFunction[OptionValue[EPGMethodCal], "Callibrating EPG fat t2 using:"]];
 		calOpts = {
 			EPGFitPoints, EPGFatShift, EPGMethodCal, EPGRepetitionTime,
-			EPGFatModel, FatFieldStrength, EPGExchange, EPGPulseRelaxation
+			EPGFatModel, FatFieldStrength, DictB1Range, EPGExchange, EPGPulseRelaxation
 		};
 		cal = CalibrateEPGT2Fit[datan, echo, angle,
 			EPGRelaxPars -> {clip, clipf, {T1m, T1f}},
@@ -1305,6 +1305,7 @@ Options[CalibrateEPGT2Fit] = {
 	EPGRepetitionTime -> 0.,
 	EPGFatModel -> "EPG",
 	FatFieldStrength -> 3.,
+	DictB1Range -> {0.3, 1., 0.02},
 	EPGExchange -> False,
 	EPGPulseRelaxation -> False
 };
@@ -1365,7 +1366,7 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 
 	(*grids of the calibration dictionary, 1comp: pure lipid, 2comp: also fit the water t2, 2compF: fixed water t2*)
 	met = OptionValue[EPGMethodCal];
-	b1vals = N@Range[0.3, 1., 0.02];
+	b1vals = N[Range @@ OptionValue[DictB1Range]];
 	t2fvals = N@Range[If[met === "1comp", 20., 100.], 300., 1.];
 	t2wvals = N@If[met === "2comp", Range[10., 50., 1.], {fatWatT2}];
 	g = FatWaterSignalFraction[{T1m, T1f}, OptionValue[EPGRepetitionTime] - Times @@ echo, fatWatFr[OptionValue[EPGFatModel]]];

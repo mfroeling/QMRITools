@@ -47,7 +47,7 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   → GetPulseProfile[ex, ref, SliceRange -> 3 thk, SliceRangeSamples -> 6 thk, FatFieldStrength -> B0]
         half slice profiles of excitation and refocusing angles per B1 (0.25 mm steps) + fat shift of both pulses in samples   (§3, §4)
   → EPGT2Fit[data, 1000 echos, angle, DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> True, EPGFitPoints -> 100,
-             EPGFatShift -> shift, DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.5}, ...]
+             EPGFatShift -> shift, DictB1Range -> EPGB1Range with step 0.02, DictT2Range -> {10, 60, 0.5}, ...]
         CalibrateEPGT2Fit ("2compF" = Keene method C) on subcutaneous fat → T2fat (dictionary search) (§7)
         CreateT2Dictionaryi (cached) → B1 cost per voxel → pooled over neighbours → B1, then T2 and amplitudes at that B1 (§5, §6)
   → t2w, t2f, b1, wat, fat, fatfr (lipid fraction), res, sig, snr; json gets EPGSettings and EPGCalibration {T2fat, B1}
@@ -114,10 +114,12 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   pooled B1 (§6).
 - **B1 below 0.5 is real at 3 T** in the centre of the thighs (dielectric shading): echo2/echo1 of 1.7–1.8, above the
   model maximum at 0.5. The BIDS range starts at 0.3.
-- **Every B1 range ends at 1.0** (BIDS, function defaults, calibration, J-coupled library): B1 above and below 1 look
+- **Every B1 range ends at 1.0 by default** (BIDS key `EPGB1Range`, function defaults, J-coupled library): B1 above and below 1 look
   alike, and a higher limit gives jumps in the map (Q27). A real B1 above 1 reads as a value below 1, the same for water
   and fat although their slices are shifted: 1.1 reads as 0.85–0.9, 1.2 as 0.75–0.78, 1.3 as 0.68. Noise-free, water T2 then reads
   1–2 ms too long up to 50% fat, 3 ms at B1 1.3; at 80% fat 2 ms at B1 1.1, 4–5 ms at 1.2 and 8 ms at 1.3.
+  Seen on two Siemens scans with a B1 near 1.17: with the default range B1 reads 0.71–0.73, water T2 is 2.5–3 ms too long and the residual is twice
+  as high. Use a range like `[1.0, 1.6]` there. With `[0.3, 1.6]` the calibration still picks the low side for fat.
 - **Output order.** `EPGT2Fit` returns `{{T2map, T2fatMap, B1Map}, {wat, fat, fatMap}, residual}`, plus the calibration
   when `OutputCalibration -> True` and `EPGCalibrate -> True`. `residual` is the RMS over echoes in signal units.
 
@@ -249,7 +251,7 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   protocol, T2fat 100–300 ms or 20–300 for `"1comp"`, 1 ms step), mixed with the water-in-fat signal at the water signal
   fraction, one free amplitude per entry, best entry per fat voxel, median over voxels. Global, so no start-value
   dependence; under a second once cached.
-- **B1 limited to 0.3–1.0 in the calibration**, as in the fit. Fat over a dark thigh centre has a B1 near 0.5; with a lower limit of 0.5 its
+- **The calibration uses the B1 range of the fit** (`DictB1Range`), 0.3–1.0 by default. Fat over a dark thigh centre has a B1 near 0.5; with a lower limit of 0.5 its
   T2fat read 20–35 ms too long. The upper limit: In subcutaneous fat the summed cost has a second, lower minimum at the
   upper B1 bound (residual about 20% lower at B1 ≈ 1.45 on one stack). Most likely the model mimics something it lacks,
   such as fat J-coupling, with an unrealistic B1; the neighbouring muscle shows B1 ≈ 1. T2fat barely depends on it (142
