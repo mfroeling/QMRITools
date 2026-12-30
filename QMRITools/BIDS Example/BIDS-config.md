@@ -1670,7 +1670,9 @@ Every key you leave out of `config.json` gets the value below. The blocks `Proce
     "DixonFatShift": false,
     "EPGFatModel": "EPG",
     "EPGCalibrate": true,
-    "EPGFatT2": "Automatic"
+    "EPGFatT2": "Automatic",
+    "EPGExchange": false,
+    "EPGPulseRelaxation": false
   },
   "Merging": {
     "Overlap": 0,
@@ -1753,6 +1755,8 @@ Change these only when the defaults do not fit your data.
 | `EPGFatModel` | For `EPGT2`. How the fat signal is described. `"EPG"` uses one fat signal. `"Jcoupling"` uses all fat signals and how they influence each other (J-coupling), which gives a better water T2 in muscle with much fat. It needs the pulses in `Settings` and `Shift` set to `true`, and takes a few minutes extra once per protocol. The fat T2 (`t2f`) reads higher with `"Jcoupling"`, so use the same model for a whole study. Data that is already processed is not redone after a change. | `"EPG"`; `"EPG"` or `"Jcoupling"` |
 | `EPGCalibrate` | For `EPGT2`. Measures the fat T2 in the subcutaneous fat of each scan. Set to `false` to use a fixed fat T2 (`EPGFatT2`) instead, for example when there is too little subcutaneous fat. | `true` |
 | `EPGFatT2` | For `EPGT2` with `EPGCalibrate` set to `false`. The fixed fat T2 in ms. `"Automatic"` uses 160 for the `EPGFatModel` `"EPG"` and 220 for `"Jcoupling"`. | `"Automatic"` |
+| `EPGExchange` | For `EPGT2`. With `true` the fit includes that muscle water exchanges signal with the protons of proteins (magnetization transfer). The fit then follows the measured signal better. The water T2 changes little on average, but can change by up to 1 or 2 ms in single muscles, so use the same setting for a whole study. Data that is already processed is not redone after a change. | `false` |
+| `EPGPulseRelaxation` | For `EPGT2`. With `true` the fit includes that the signal also decays while the radiofrequency pulses are on. Without it the pulses are treated as infinitely short, which gives a too long water T2 where the B1 is low. It needs the pulse shapes of the protocol (`Settings`), not fixed flip angles, and only works on the water and the single peak fat. Use the same setting for a whole study. Data that is already processed is not redone after a change. | `false` |
 
 ### Merging options
 

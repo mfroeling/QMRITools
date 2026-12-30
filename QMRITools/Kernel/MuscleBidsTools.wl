@@ -674,7 +674,9 @@ defaultConfig = <|
 		(*EPG T2*)
 		"EPGFatModel" -> "EPG",
 		"EPGCalibrate" -> True,
-		"EPGFatT2" -> Automatic
+		"EPGFatT2" -> Automatic,
+		"EPGExchange" -> False,
+		"EPGPulseRelaxation" -> False
 	|>,
 	"Merging" -> <|
 		"Overlap" -> 0,
@@ -5233,7 +5235,7 @@ BidsProcessDti[set_, {_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp
 BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, mcomp_}] := Block[{
 		con, diffFile, nfile, jsonFile, outFile, json, echos, fatfr, wat, fat, res, outTypes, data, mask, sig, snr, s0,
 		t2vox, t2w, t2f, b1, angle, ex, ref, thk, field, settingPro, shift, t2, pulse, cal, denOpts, epgOpts, calib,
-		epgOut, t2Aff, fatMod, fatT2, mapFile
+		epgOut, t2Aff, fatMod, fatT2, realPulse, mapFile
 	},
 
 	(*get the context for exporting*)
@@ -5342,13 +5344,20 @@ BidsProcessMese[set_, {fol_, folOut_}, datType_, verCheck_, {keys_, procInfo_, m
 							calib = ConfigLookup[datType, "Process", "EPGCalibrate"];
 							fatT2 = ConfigLookup[datType, "Process", "EPGFatT2"];
 							If[!NumberQ[fatT2], fatT2 = QMRITools`RelaxometryTools`Private`fatLipT2[fatMod]];
+							(*real pulses need the pulse definitions and the positions of the slice profile, 0.25 mm steps*)
+							realPulse = If[ConfigLookup[datType, "Process", "EPGPulseRelaxation"] === True && ListQ[ex] && ListQ[ref],
+								{ex, ref, {3 thk, 0.25}},
+								False
+							];
 							epgOpts = {
 								DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> calib,
 								EPGFitPoints -> 100, EPGFatShift -> shift,
 								DictT2fValue -> fatT2, DictT2fRange -> {150, 250, 5},
-								DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.2},
+								DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.5},
 								EPGRepetitionTime -> 1000 Lookup[json, "RepetitionTime", 0.],
-								EPGFatModel -> fatMod, FatFieldStrength -> Lookup[json, "MagneticFieldStrength", 3.]
+								EPGFatModel -> fatMod, FatFieldStrength -> Lookup[json, "MagneticFieldStrength", 3.],
+								EPGExchange -> ConfigLookup[datType, "Process", "EPGExchange"],
+								EPGPulseRelaxation -> realPulse
 							};
 							(*without calibration the fit uses the fixed fat T2 and gives no calibration output*)
 							epgOut = EPGT2Fit[data, 1000 echos, angle, MonitorCalc -> False, OutputCalibration -> True, Sequence @@ epgOpts];

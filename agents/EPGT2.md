@@ -17,6 +17,8 @@ This is a map of the extended phase graph (EPG) T2 code: the EPG section of
   - Lebel & Wilman, MRM 2010, 10.1002/mrm.22487 and Prasloski et al., MRM 2012, 10.1002/mrm.23157 (stimulated
     echo compensation with slice profiles, from brain relaxometry).
   - Azzabou et al., JMRI 2014, 10.1002/jmri.24613 (tri-exponential fit, `TriExponentialT2Fit`).
+  - Malik et al., MRM 2018, 10.1002/mrm.27040 (EPG with exchange, `EPGExchange`), with the muscle values of Li et al.,
+    MRI 2015, 10.1016/j.mri.2015.03.003.
 
 ---
 
@@ -32,6 +34,7 @@ This is a map of the extended phase graph (EPG) T2 code: the EPG section of
 - Coupled fat spins need their own excitation and refocusing slice shift, not only the difference (§4).
 - Do not round the calibrated T2fat: in the phantom a 5 ms error moved muscle T2 at 78% lipid from 31.8 to 37 ms (§7).
 - Keep B1 pooled (§6); voxelwise B1 above 1 is noise (§3).
+- The exchange with bound protons is only for the water signals, with fixed published values (§3). Do not fit or tune them.
 - Fit EPG on its own data (user decision). Dixon is for comparison only, never a constraint or calibration.
 - Check a change of the signal model against an independent EPG first (§8).
 
@@ -44,27 +47,40 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   → GetPulseProfile[ex, ref, SliceRange -> 3 thk, SliceRangeSamples -> 6 thk, FatFieldStrength -> B0]
         half slice profiles of excitation and refocusing angles per B1 (0.25 mm steps) + fat shift of both pulses in samples   (§3, §4)
   → EPGT2Fit[data, 1000 echos, angle, DictT2IncludeWater -> True, EPGFitFat -> False, EPGCalibrate -> True, EPGFitPoints -> 100,
-             EPGFatShift -> shift, DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.2}, ...]
+             EPGFatShift -> shift, DictB1Range -> {0.3, 1.0, 0.02}, DictT2Range -> {10, 60, 0.5}, ...]
         CalibrateEPGT2Fit ("2compF" = Keene method C) on subcutaneous fat → T2fat (dictionary search) (§7)
-        CreateT2Dictionaryi (water part cached) → brute force dictionary fit → B1 median smoothing → refit (§5, §6)
+        CreateT2Dictionaryi (cached) → B1 cost per voxel → pooled over neighbours → B1, then T2 and amplitudes at that B1 (§5, §6)
   → t2w, t2f, b1, wat, fat, fatfr (lipid fraction), res, sig, snr; json gets EPGSettings and EPGCalibration {T2fat, B1}
 ```
 
 `Settings` may also be two plain numbers (`[90, 180]`). Then no profile and no shift are used, and B1 is ill-posed
 (§3, Q14). The other BIDS settings are hard-coded in the `EPGT2` branch; `Settings`, `Shift`,
-`EPGFatModel`, `EPGCalibrate` and `EPGFatT2` come from the config.
+`EPGFatModel`, `EPGCalibrate`, `EPGFatT2`, `EPGExchange` and `EPGPulseRelaxation` come from the config.
 
 ## 3. Signal model and conventions
 
 - **Units.** T1, T2 and echo spacing in ms, angles in degrees, B1 as a factor (1 = nominal). B1 scales the
   RF amplitude of both pulses. `EPGT2Fit` takes `{nEcho, echoSpacing}` or the list of echo times; it then
   assumes the first TE equals the spacing (true for CPMG MESE).
-- **State vector.** `{F+0, F-0, Z0, F+1, F-1, Z1, ...}`, real. `MixMatrix` shifts the states, `RotMatrixT` is the RF
-  rotation, `MakeDiagMat` repeats a 3×3 block per state. One echo is relax(τ) → shift → RF → relax(τ) → shift
-  (`MoveStates`), τ = spacing/2, with T1 recovery to 1 of Z0.
-- **CPMG.** The real path is exact CPMG: it matches an independent complex Weigel EPG (excitation phase 90°,
-  refocusing 0°) to ~1e-9 for refocusing angles 120–180° and B1 0.7–1. `EPGRefocussingPhase -> 90` gives CP. A
-  non-zero phase or off-resonance switches to the complex path (`RotMatrixTI`, `MoveStatesI`).
+- **States.** `{F+, F-, Zwater, Zbound}` for each dephasing level, complex. Relaxation, off-resonance and exchange are one
+  4×4 rate matrix `rates` with equilibrium `equi`; any interval is `equi + MatrixExp[time rates].(state - equi)`.
+  `EPGTrainC` does one matrix product per echo (relaxation, pulse and relaxation merged) and two shifts, compiled and
+  parallel over the slice positions. The relaxation can be merged because it commutes with the shift; only the level
+  without dephasing recovers.
+- **Exchange with bound protons** (`EPGExchange`, default False): `dZw = -(1/T1 + F k) Zw + k Zb`,
+  `dZb = F k Zw - (1/T1 + k) Zb`. `True` uses F 0.08 (bound relative to water), k 48 1/s (bound to water); `{F, k}` sets
+  others, `False` is `{0, 0}`. The pulses do not act on the bound protons. RF saturation is left out: the dephased bound
+  states start at zero, and the fit does not change with it. It removes most of the odd-even misfit of muscle water (Q29).
+  Water only: muscle water and the water in fat; subcutaneous fat fits best with its normal T1.
+- **Relaxation during the pulses** (`EPGPulseRelaxation`, default False). By default the pulses are instant (`RotMatrixT`)
+  and take no time. `{ex, ref, {range, step}}` uses the real pulses: `ShapedPulse` plays the pulse, slice gradient, off-resonance,
+  relaxation and exchange per time step at every slice position (both sides, total `range` and `step` in mm, the same as the profile) and gives one matrix and one
+  recovery for the whole pulse. The excitation is moved back to the centre of the pulse, with the slice gradient
+  rewound. This uses the full rotation, not only the flip angle. B1 comes from the simulation; the angle
+  profiles are not used. Do not take the range from the profile length: `ShiftPulseProfile` returns both sides, which gave
+  twice the range and half the water signal. An optional 4th value shifts the refocusing slice, in steps (fat, set by
+  `FatDictionary`). J-coupled fat keeps instant pulses.
+- **CPMG.** Excitation phase 90°, refocusing phase 0°. `EPGRefocussingPhase -> 90` gives CP.
 - **Off-resonance** (`fp` frequency) has no effect on the magnitude. That is correct for a crushed CPMG with equal
   echo spacing.
 - **Assumptions of the model.** None is checked in the code; the protocol must meet them.
@@ -73,8 +89,9 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   - Slice rewinder: the excitation leaves a linear phase across the slice (about −50°/mm for the BIDS example pulses),
     which the profile ignores. With a rewinder the remaining phase is below 10°; without one the slice sum would drop
     about 10×.
-  - Refocusing: each profile sample uses only the flip angle of the Bloch rotation, not its full axis. This is within
-    0.14% of full rotations for B1 0.7–1, untested above 1.
+  - Instant pulses: each profile sample uses only the flip angle of the Bloch rotation, not its full axis. This is within
+    0.14% of full rotations for B1 0.7–1, untested above 1. They also ignore the relaxation during the pulse, which gives a
+    zigzag over the echoes and a 2 ms too long T2 at B1 0.4–0.5 (`EPGPulseRelaxation`).
 - **One peak per EPG.** Each EPG component is a single resonance with one T2 and one profile shift. J-coupled fat comes
   from `EPGFatModel -> "Jcoupling"` (§4); water is always EPG.
 - **B1 and the slice profile.** Scaling the angle profile with B1 is only right in the slice centre. Off centre the
@@ -82,10 +99,9 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   and not 82°. So `GetPulseProfile` simulates the profile for B1 0 to 2 in steps of 0.05 (output `{b1, position}`), and
   `ProfileAtB1` interpolates it at the B1 of the signal. Angles above 180° come out folded. A plain vector or number is
   still scaled with B1.
-- **State truncation.** `states = nEcho` below 20 echoes, else `Max[nEcho/2, 20]`. The error is <1e-4 for muscle T2 and
-  0.008 for T2 = 200 ms with 50 echoes.
-- **Slice profile.** `EPGSignali` with angle lists simulates each profile sample and averages
-  `Join[sig, sig[[2;;]]]`, so it expects a **half** profile (centre first), as `GetPulseProfile` returns.
+- **No state truncation.** `nEcho + 1` levels: a higher level can not return to an echo.
+- **Slice profile.** `EPGSignali` with angle lists simulates each profile sample, averages the complex signals
+  `Join[sig, Rest[sig]]` and then takes the magnitude, so it expects a **half** profile (centre first), as `GetPulseProfile` returns.
   `ShiftPulseProfile` returns **full** (mirrored) profiles; these are then re-mirrored, which gives the edge sample
   half weight (Q16, negligible).
 - **B1 symmetry.** With scalar angles, B1 = b and B1 = 2 − b give identical signals (refocusing 180·b and 360 − 180·b
@@ -166,10 +182,14 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 
 ## 5. Dictionary (`CreateT2Dictionaryi`, `EPGDictionary`)
 
-- Water signals: `T2Range` × `B1Range` (BIDS 251 × 36, T2 10–60 ms as in Keene, B1 down to 0.3 because thigh centres
-  at 3 T reach B1 ≈ 0.35–0.5), each with the full profile. This is the expensive part, cached by `EPGDictionary` (EPG
+- Water signals: `T2Range` × `B1Range` (BIDS 101 × 36, T2 10–60 ms as in Keene, B1 down to 0.3 because thigh centres
+  at 3 T reach B1 ≈ 0.35–0.5), each with the full profile. Cached by `EPGDictionary` (EPG
   signals for any T1 and profile, also the calibration lipid signals) on `{echo, T1, profile, t2 values, b1 values,
-  phase}`, so it is built once per kernel session.
+  phase, exchange, pulses}`, so it is built once per kernel session.
+- `EPGDictionary` simulates only 12 values of T2, the Chebyshev nodes over the range of 1/T2, and gets all
+  other T2 values with one matrix product (polynomial through the nodes, on the complex signals). The error is below
+  1.4e-6 of the signal for T2 10–70 ms. A longer range needs more points.
+- The fit works between the grid values (§6), so BIDS uses 101 × 36 values.
 - Fat signals come from `FatDictionary` (EPG or J-coupled), cached per T2fat. A new calibrated T2fat per subject takes
   about 1 s.
 - Dimensions: fixed T2fat → `dict {t2m, b1, echo, 2}`, `vals {t2m, b1, {t2m, b1}}`; T2fat range →
@@ -178,25 +198,31 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 ## 6. `EPGT2Fit`
 
 1. Optional calibration (§7) sets the fixed T2fat (`t2fval`, the calibration median, not rounded).
-2. `EPGFitFat -> False` (BIDS): 2D dictionary with the fixed T2fat. `EPGFitFat -> True` (default): 3D dictionary; the
-   first pass uses the T2fat slice nearest to `DictT2fValue`.
-3. Fit per voxel, `EPGMethod`:
-   - `"dictionary"` (default): brute force over all entries, linear least squares for the water and fat amplitudes
-     (`DictionaryMinSearchi` with the precomputed pseudo-inverses).
-   - `"dictionaryM"`: integer `NMinimize` over the dictionary. Broken (Q10).
-   - `"NLLS"`: `FindMinimum` on T2 and B1 (`NonLinearEPGFiti`), fixed T2fat only (Q9).
-4. `EPGSmoothB1` (default True = radius 2, or a radius; volumes and dictionary methods only): instead of the voxelwise
-   fit, `DictionaryB1Cost` gives each voxel's cost per B1 (minimum over T2), `BoxSum` (separable 1D sums, 40× faster than `MeanFilter`, same minimum) pools it over the 3D
-   neighbourhood (B1 is smooth in-plane and through-slice), and the B1 with the lowest pooled cost is used. Then a refit
-   at that fixed B1: water T2 only (fixed T2fat) or water T2 and T2fat (`EPGFitFat -> True`). Background voxels have zero
-   cost and do not affect the minimum. Equal noise in all voxels makes the summed cost the joint likelihood.
-   - Two grids: the B1 cost uses a coarse T2 grid (same range, step `Max[1, step]` ms), the refit the fine
-     `DictT2Range` grid at the chosen B1 only. The minimum over T2 barely depends on the T2 step, so the expensive pass
-     shrinks about 5× and a finer B1 or T2 grid stays affordable. Both water dictionaries are cached.
+2. One dictionary. `EPGFitFat -> False` (BIDS): fixed T2fat. `EPGFitFat -> True` (default): also a range of T2fat; B1 is
+   then fitted with the T2fat nearest to `DictT2fValue`, and T2fat stays on its grid. Always uses the dictionary method.
+3. `EPGMethod -> "dictionary"` (default), all voxels with signal in one list (`DataToVector`; a slice or voxel
+   is a stack of one), no parallel kernels:
+   - **B1 cost** (`DictionaryB1Cost`): with a unit fat signal and unit water signals orthogonal to it, the squared
+     residual is `|y|² − (y·fat)² − (y·water)²`. One matrix product per B1 for all voxels, the same minimum as fitting
+     the amplitudes of every entry.
+   - **B1** (`CurveMinimumC`): lowest cost, placed between the grid values with a parabola.
+   - **T2 and amplitudes** (`DictionaryRefineC`, compiled, parallel over voxels): dictionary at the B1 of the voxel
+     (linear between two B1 values), lowest cost over T2 with a parabola, water signal at that T2 (linear), then the
+     amplitudes and residual. Needs at least 2 values of T2 (`EPGT2Fit::grid`), one value of B1 fixes the B1. Cubic interpolation is only
+     better below B1 0.55 (T2 error at the true B1 0.05 ms on average, at most 0.24 ms).
+   - The grid steps no longer set the precision: T2 error about 0.1 ms or less above B1 0.55 with steps of 0.5 ms and 0.02 (no noise), where
+     the grid search gave up to 4 ms at B1 0.45. A finer grid only costs time.
+   - The other method is `"NLLS"`: `FindMinimum` on T2 and B1 per voxel, fixed T2fat only.
+4. `EPGSmoothB1` (default True = radius 1, 3×3×3 voxels, or a radius; volumes only, not with NLLS): the B1 cost curves are pooled before
+   the minimum is taken. `BoxSum` (separable 1D sums) pools over the 3D neighbourhood (B1 is smooth in-plane and
+   through-slice). Background voxels have zero cost and do not affect the minimum. Equal noise in all voxels makes the
+   summed cost the joint likelihood.
    - Fit quality weighting: each voxel's cost curve is divided by 1 + (r/r_median)², r its own best residual, so voxels
      the model fits badly (vessels, marrow edges, partial volume) count less in the pooling.
    - Why not a median of voxelwise B1 (the old method): voxelwise B1 > 1 is mostly noise (§3), and a median of noise
-     does not help. Pooling cut neighbour |ΔB1| about 5× and voxels at a bound from 6% to 0.4% on real data (Q15).
+     does not help (Q15).
+   - Pooling evens out a B1 dip: in the middle of a narrow dip B1 comes out too high and water T2 too long (Q33). Radius 2 doubled
+     the left-right T2 difference of the rectus femoris compared with radius 1; no pooling doubles the B1 noise.
 5. Lipid split (§4), then with `EPGRepetitionTime -> TR` (ms, BIDS passes the json TR) the water and fat amplitudes
    are divided by 1 − exp(−(TR − nEcho·ΔTE)/T1) with T1 from `EPGRelaxPars` (assumes Mz ≈ 0 after the echo train).
    Without it the fat fraction is biased up: at TR 2.5 s muscle recovers to about 0.82, fat fully. Then the fat fraction
@@ -223,7 +249,8 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   protocol, T2fat 100–300 ms or 20–300 for `"1comp"`, 1 ms step), mixed with the water-in-fat signal at the water signal
   fraction, one free amplitude per entry, best entry per fat voxel, median over voxels. Global, so no start-value
   dependence; under a second once cached.
-- **B1 limited to 0.5–1.0 in the calibration.** In subcutaneous fat the summed cost has a second, lower minimum at the
+- **B1 limited to 0.3–1.0 in the calibration**, as in the fit. Fat over a dark thigh centre has a B1 near 0.5; with a lower limit of 0.5 its
+  T2fat read 20–35 ms too long. The upper limit: In subcutaneous fat the summed cost has a second, lower minimum at the
   upper B1 bound (residual about 20% lower at B1 ≈ 1.45 on one stack). Most likely the model mimics something it lacks,
   such as fat J-coupling, with an unrealistic B1; the neighbouring muscle shows B1 ≈ 1. T2fat barely depends on it (142
   vs 143.5 ms; a limit of 1.0 or 1.1 differs at most 1 ms on five stacks, with both fat models), but the limited range
@@ -244,24 +271,23 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
   `0.85 EPGSignal[..., {365, t2f}, angS, b1] + 0.15 EPGSignal[..., {1400, 20}, ang, b1]`. Use a muscle disk with a thin
   adipose ring (for example radius 18 and 21 in a 48 × 48 image) so the fat mask finds the ring. Expected lipid
   fraction for adipose amplitude a: `0.85 a/(0.6 (1 − a) + a)`.
-- **Distribute private functions by full name in test scripts** (`` QMRITools`RelaxometryTools`Private`DictionaryB1Cost ``,
-  plus `ErrorC`, `LeastSquares2C`). Distributing an alias (`f = ToExpression[...]`) does not send the definitions: the
-  subkernels then return the unevaluated call with the whole dictionary inside, and the main kernel runs out of memory
-  (30 GB for one slice) and does the work itself.
 - **Profiling.** `` QMRITools`$Debug = {"EPG"} `` prints a timestamped line (with memory) at each `EPGT2Fit` step, when
-  a water dictionary is built, and in the calibration. A full stack (16 × 160 × 160, 13 echoes, 16 kernels) takes
-  ~110 s for the first stack (dictionaries) and ~70 s after.
-- **Keep tests small.** Each slice-profile fit takes minutes; launch 4 kernels, one case per run. The water dictionary
+  a water dictionary is built, and in the calibration. Most of the time goes to
+  building the J-coupled fat signals once per session; the fit itself is a small part.
+- **Keep tests small.** One case per run. The water dictionary
   cache only lives within one kernel session.
-- **Check a fit model change** against an independent EPG first (complex Weigel implementation, full states): the real
-  path must match it to ~1e-9.
+- **Check a change of the signal model** against separate spins first: per slice position 128 or more spins with evenly
+  spread phases, each crusher adds that phase, with the same position grid and time steps. The signals must match to
+  ~1e-14, also with a refocusing phase and off-resonance together.
 
 ## 9. Function index
 
 | Function | File | Role |
 | --- | --- | --- |
 | `EPGSignal`, `EPGSignali` | Relaxometry | EPG echo train, single angles or profile |
-| `MixMatrix`, `RotMatrixT(I)`, `MoveStates(I)`, `MakeDiagMat` | Relaxometry | EPG building blocks (compiled) |
+| `EPGTrainC` | Relaxometry | echo train of one slice position (compiled, parallel) |
+| `RotMatrixT` | Relaxometry | instant pulse on the four states |
+| `ShapedPulse`, `PulseMatrixC` | Relaxometry | real pulse with relaxation: matrix and recovery per slice position; compiled time steps |
 | `ProfileAtB1` | Relaxometry | angle profile at one B1, also used by `SimulateSliceEPG` with its full context |
 | `FatDictionary` | Relaxometry | fat signals of the chosen `EPGFatModel` |
 | `JcouplingDictionary`, `JcouplingFatLibrary`, `JcouplingSliceState` | Relaxometry | J-coupled fat signals: interpolated, coarse grid, one slice average; uses private functions of JcouplingTools |
@@ -271,23 +297,22 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | `fatWatFr`, `fatWatT2`, `fatLipT2`, `MixFatWater` | Relaxometry | adipose tissue model, water fraction and fallback fat T2 per fat model |
 | `fatSystems`, `fatT2Ratio`, `fatJScale`, `fatChainJ` | Relaxometry | constants of the J-coupled fat |
 | `LeastSquaresC`, `PseudoInverseC`, `LeastSquaresErrorC`, ... | Relaxometry | compiled linear amplitude fits |
-| `DictionaryMinSearch(i)`, `DictionaryB1Cost` | Relaxometry | dictionary search; per-voxel cost per B1 for pooling |
+| `DictionaryB1Cost`, `CurveMinimumC`, `DictionaryRefineC` | Relaxometry | search of `EPGT2Fit`: cost per voxel and B1, minimum between grid values, T2 and amplitudes at that B1 |
+| `CurveMinimum` | Relaxometry | plain function that is compiled into the two above |
+| `DictionaryMinSearch(i)` | Relaxometry | public search of single voxels: brute force or `NMinimize` |
 | `EPGT2Fit`, `CalibrateEPGT2Fit` | Relaxometry | main fit, T2fat calibration |
-| `CreateT2Dictionary(i)`, `EPGDictionary` | Relaxometry | dictionary; cached signal table, distributes its own definitions |
+| `CreateT2Dictionary(i)`, `EPGDictionary` | Relaxometry | dictionary; cached signal table, interpolated over 1/T2 |
 | `GetPulseProfile`, `Pulses`, `SimulateSliceEPG` | Simulation | Bloch slice profiles and fat shift; profile and EPG plot |
 
 ## 10. Quirks: open and intentional
 
 | # | Where | Status |
 | --- | --- | --- |
-| Q9 | `EPGMethod -> "NLLS"` with `EPGFitFat -> True` | **Open.** `met` becomes `"dictionaryM"` but the dictionary is only built when the *option* is not `"NLLS"` (`OptionValue[EPGMethod]` instead of `met`, also in the smoothing check). Crashes. |
-| Q10 | `"dictionaryM"` | **Open.** `NMinimize` over `Integers` returns unevaluated (`Set::shape`), every call. |
-| Q11 | single voxel, `EPGFitFat -> True` | **Open.** The refit step (`dataf = RotateDimensionsLeft[{datal, B1Int}]`) assumes a volume. |
 | Q12 | `CalibrateEPGT2Fit` 3D data | **Open.** `fitData = ... echo - 10^-10` multiplies by the `{nEcho, spacing}` list, and the `GetMaskData` call gets wrong dimensions. Only 4D works. |
 | Q13 | calibration fat mask | **Open.** Absolute threshold 50 after normalisation, protocol dependent (§7). |
 | Q14 | scalar angles | **Intentional.** B1 mirror b ↔ 2 − b is physics; always use slice profiles. Not a bug. |
 | Q16 | shifted profiles | **Open, negligible.** `EPGSignali` re-mirrors the full profiles from `ShiftPulseProfile`: edge sample half weight. |
-| Q17 | dead code, usage text | **Open.** `wMat`/`dictMatW` computed and unused; `WaterFatShift`, `WaterFatShiftDirection` do nothing; usage of `EPGRelaxPars` (says `{1400,365,137}`), `EPGFitPoints` (says 200), `NonLinearEPGFit` (argument order) and `EPGSignal` ("b1 between 0 and 1") are stale. |
+| Q17 | dead code, usage text | **Open.** `WaterFatShift`, `WaterFatShiftDirection` do nothing; usage of `EPGRelaxPars` (says `{1400,365,137}`), `EPGFitPoints` (says 200), `NonLinearEPGFit` (argument order) and `EPGSignal` ("b1 between 0 and 1") are stale. |
 | Q18 | water T2 in fatty voxels | **Open, proposal.** Water T2 is reliable per voxel up to about 30% lipid, with care up to 50%, not above 60%. Muscle medians mix two errors that happen to cancel: mixed voxels (50–70%) read low, pure fat inside the leg reads at the 60 ms bound. Proposed: leave out voxels above 50% lipid (60% as fallback) before the muscle median, report the fraction kept, flag a muscle below 20% kept. In synthetic muscles this keeps the median within 0.6 ms up to 80% muscle fat (−2 ms at 60–70% without). Open: 50 or 60%, in the BIDS analysis or after it, also mask the T2 maps. |
 | Q19 | calibration on subcutaneous fat only | **Open, proposal.** Fat inside the leg (between muscles, marrow) has a 5–8 ms longer T2 than subcutaneous fat. With the subcutaneous T2fat, pure deep fat fits water T2 at the 60 ms bound, and voxels with 50–70% lipid move 2–3 ms per 10 ms T2fat; low-fat muscle is unaffected. Proposed: calibrate on fat inside the leg as well, or a T2fat per region. Open: check first whether intramuscular fat has the longer T2. Best done together with Q20. |
 | Q21 | mean of water T2 maps | **Open, proposal, analysis only.** Fits at the 60 ms bound give a false rise in the mean. The BIDS analysis already uses the median; downstream scripts must too. |
@@ -296,7 +321,7 @@ mese data {z, echo, y, x}, json (EchoTime s, SliceThickness, MagneticFieldStreng
 | Q24 | one peak per EPG (§3) | **Intentional.** The default fat is one shifted lipid resonance plus water in fat: simple and fast. The J-coupled model is the option (§4). |
 | Q25 | EPG against Dixon fat fraction | **Open.** Highly correlated (muscle r 0.99) but the EPG reads higher, most at 30–50% fat (up to 17 points), with both fat models. Added fat in the mixing test is recovered, so the difference is probably in the signals; magnetization transfer from the other slices is a possible cause, not tested. |
 | Q28 | fat model per protocol | **Open.** With the published J values the J-coupled model over-corrects water T2 on the 13 × 10 ms protocol, even without water in fat (+3 ms at 70% fat; +9 ms with 10% at 30 ms). The single peak with 15% water at 20 ms stays within 3 ms up to 80% fat on both tested protocols (10%: down to −7 ms). BIDS keeps `"EPG"`, now with 15% (user decision). Real subcutaneous fat wants about half of the simulated J loss on both protocols (0.4–0.9 at 7.6 ms, 0.3–0.5 at 10 ms with 8% water in fat). At 7.6 ms the loss is small (4% of echo 1 at echo 4) and the error hardly shows, at 10 ms it is 10%. Ruled out: the CPMG code (equal to an independent density matrix simulation), instant against shaped pulses, the pulses of the protocol, an error shared with muscle water, and the fat composition (the 10 ms data want 0.5–1 double bonds, Dixon measures 2.9 in the same fat), the T2 ratios of the fat groups, and a wrong ratio between the slice gradients (no value improves both protocols and the muscle fit). A fat shift 1.25–1.5 times larger at the same slab thickness fits both protocols better, but needs pulses with a 20–33% lower bandwidth, while the simulated excitation agrees with the protocol within 3%: a tuning factor, do not build it in. No missing scale factor: J, ppm, slice shift, proton weights and crusher phases all match a known answer. J values × 0.71 fit pure fat of both protocols best (the effect goes with J²), × 0.5 or frequencies × 0.5 or 2 do not. In the mixing test J × 0.71 with 10% water at 20 ms stays within 2.5 ms up to 80% fat on both protocols. The lowest published J values (chain end 7.5, allylic 6.5, glycerol 4.4 and 5.6 Hz) explain only a part: 6.5 ms error at 70% fat on the 10 ms protocol instead of 9. So × 0.71 is tuning, chosen on the same stacks, and is built in as `fatJScale`; check it on new data or an oil phantom before making `"Jcoupling"` the default. Reason unknown. One more coupled CH2 (§4) removes part of the difference: J × 0.71 with 10% water at 20 ms then stays within 1 ms up to 80% fat on both protocols (four stacks at 7.6 ms, one at 10 ms). Published J values with that CH2 still fail on the 10 ms protocol (6.5 ms error with 5% water, 15.5 ms with 10%). |
-| Q29 | residual of the B1 simulated profile | **Open.** In real low-fat muscle the residual is 7–19% higher than with the scaled profile, in all tested stacks, although the profile matches a full pulse simulation. The pulses of the scanner may differ from their description. |
+| Q29 | residual of the B1 simulated profile | **Open.** In real low-fat muscle the residual is 7–19% higher than with the scaled profile, in all tested stacks, although the profile matches a full pulse simulation. The pulses of the scanner may differ from their description. Mostly explained by the missing exchange with bound protons (`EPGExchange`, §3) and the relaxation during the pulses (`EPGPulseRelaxation`), which also removes most of the too long water T2 at low B1. |
 
 Ask the user before fixing an open one.
 
@@ -317,6 +342,13 @@ Kept so they are not fixed again.
 | Q15 ✔ | B1 smoothing | **Fixed.** The median filter of voxelwise B1 set the background to 1 and could not remove noise on the B1 > 1 plateau. Replaced by pooled cost (§6). The plateau itself is physics: pooled patches can still sit at the upper bound. |
 | Q20 ✔ | adipose stand-in (§4) | **Fixed.** Fat was only one lipid peak with 10% water, which stands in for J-coupling. Now `EPGFatModel -> "Jcoupling"` as an option. |
 | Q26 ✔ | B1 and the slice profile | **Fixed.** The angle profile was multiplied by B1, up to 30% error in an echo at B1 0.4. Now simulated per B1 (§3). Changes B1 maps, hardly the T2 of low-fat muscle. |
+| Q30 ✔ | magnitude per slice position | **Fixed.** `EPGSignali` averaged the magnitudes of the slice positions instead of the signals. Only changes water T2 below about 25 ms in the late echoes, up to 1% of echo 1. |
+| Q31 ✔ | missing state in the last echo | **Fixed.** `nEcho` levels were kept, one too few for the last echo: 0.2% for muscle water, up to 2.5% for fat at low angles. |
+| Q32 ✔ | refocusing phase with off-resonance | **Fixed.** The complex path moved `F-1` to `F+0` without the conjugate, wrong when both a phase and a frequency were given (19%). CPMG was not affected. |
+| Q11 ✔ | single voxel, `EPGFitFat -> True` | **Fixed.** The refit step assumed a volume. All input is now a list of voxels. |
+| Q9 ✔ | `EPGMethod -> "NLLS"` with `EPGFitFat -> True` | **Fixed.** Crashed without a dictionary. A range of T2fat now always uses the dictionary method. |
+| Q10 ✔ | `EPGMethod -> "dictionaryM"` | **Removed.** `NMinimize` over the dictionary failed on every call, and the refined search does its job. The public `DictionaryMinSearch` is still there. |
+| Q33 ✔ | B1 pooling in a dark spot | **Fixed.** Radius 2 made B1 too high in the middle of a dip and water T2 up to 2.4 ms too long (simulated). Now radius 1 (0.5 ms). |
 | Q27 ✔ | B1 on both sides of 1 | **Fixed.** With the B1 simulated profile, signals at B1 = 1 − x and about 1 + x are nearly equal (0.8 and 1.15 differ 0.9%), so the fit could pick the wrong side: B1 rose to 1.3 around a dark spot and then jumped to 0.5. All ranges now end at 1.0 (up to 1.1 still left a rim). |
 
 ### Validation (synthetic phantom)
@@ -333,8 +365,8 @@ applied in the data, muscle scaled 0.6 (TR saturation, §7). 4 slices with lipid
 - The muscle T2 offset (0.4–1.8 ms) comes from the B1 grid: 0.85 is not on the 0.02 grid, the fit lands on 0.86.
 - `"2comp"` recovers T2water-in-fat 20.0, T2fat 155.0, B1 0.850.
 - A negative shift gives results identical to the positive one.
-- Real data (one stack): coarse (1 ms) vs fine (0.2 ms) T2 grid for the B1 pass gave identical B1 in 99%
-  of voxels at a fifth of the cost.
+- Search between the grid values against brute force (simulated volume, noise 0.5% of echo 1): same T2 mean and spread,
+  B1 error about halved. Real thigh stack: same medians.
 
 ### Validation (B1 profile and J-coupled fat)
 
@@ -343,3 +375,17 @@ applied in the data, muscle scaled 0.6 (TR saturation, §7). 4 slices with lipid
 - J-coupled fat against a separate calculation with the same slice shifts: within 0.2% of echo 1.
 - Real subcutaneous fat (five stacks), systematic misfit with 5 / 10% water: J-coupled 0.20 / 0.32% of echo 1, single peak
   0.83 / 0.43%.
+
+### Validation (exchange with bound protons)
+
+- Against a separate EPG with exchange: within 1.2e-4 for T2 20–45 ms and B1 0.4–1, the same as without exchange.
+- F to 0 gives the signal without exchange; `False` gives the signals of before Q30, except the late echoes of Q30.
+- Mixing test (five thigh stacks, 13 × 10 ms): the water T2 error against the fat amount is the same with and without
+  exchange, also with other amounts of water in fat. The fat model does not have to be tuned again.
+
+### Validation (signal model)
+
+- Separate spins with the same grid: 1e-14 for instant pulses (angles, phase, off-resonance) and for real pulses with
+  relaxation at every slice position (phase and off-resonance).
+- Real pulses with exchange against a separate EPG: 1e-14.
+- Profile signals against the model before Q31: equal except the last echo.

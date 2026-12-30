@@ -55,7 +55,7 @@ t1, t2 and echoSpace are in ms, angel is in degree, b1 is between 0 and 1.
 
 Output is the EPG Signal vector.
 
-EPGSignal[] is based on DOI: 10.1002/jmri.24619 and 10.1016/0022-2364(88)90128-X."
+EPGSignal[] is based on DOI: 10.1002/jmri.24619, 10.1016/0022-2364(88)90128-X and 10.1038/s41598-021-00233-6."
 
 ShiftPulseProfile::usage = 
 "ShiftPulseProfile[angs, shift] shifts the reference pulse profile by shift and makes the.
@@ -113,7 +113,7 @@ DictionaryMinSearch[] is based on DOI: 10.1002/nbm.3459."
 
 
 EPGMethod::usage =
-"EPGMethod is an optionf for EPGT2Fit. Values can be \"NLLS\", \"dictionary\" or \"dictionaryM\"."
+"EPGMethod is an optionf for EPGT2Fit. Values can be \"NLLS\" or \"dictionary\"."
 
 EPGFitFat::usage = 
 "EPGFitFat is an option for EPGT2Fit."
@@ -128,7 +128,8 @@ EPGCalibrate::usage =
 "EPGCalibrate is an option for EPGT2Fit. If set to True it does autmatic callibration of the t2 fat relaxation time."
 
 EPGSmoothB1::usage = 
-"EPGSmoothB1 is an options for EPGT2Fit. If set to True or a radius the b1 is fitted on the dictionary cost pooled over the neighbouring voxels (radius 2 for True), after which the minimization is performed again with this fixed b1."
+"EPGSmoothB1 is an options for EPGT2Fit. If set to True or a radius the b1 of a voxel is the one with the lowest summed fit error of the voxel and its neighbours (radius 1 for True, which is 3x3x3 voxels).
+The t2 is then fitted for each voxel with this b1. With False every voxel gets its own b1."
 
 WaterFatShift::usage = 
 "WaterFatShift is an options for EPGT2Fit. It specifies the amount of water fat shift in voxels."
@@ -173,6 +174,18 @@ EPGMethodCal::usage =
 \"1comp\" assumes pure fat, \"2comp\" assumes 85% fat and 15% water and fits both t2 values, \"2compF\" does the same with a fixed water t2 of 20 ms. For the EPGFatModel \"Jcoupling\" it is 90% fat and 10% water.
 These are method A, B and C of Keene KR et.al. DOI: 10.1002/mrm.28290."
 
+EPGExchange::usage = 
+"EPGExchange is an option for EPGSignal, EPGT2Fit, CalibrateEPGT2Fit and CreateT2Dictionary. If True the longitudinal water magnetization exchanges with bound protons (magnetization transfer), using a bound fraction of 0.08 relative to water and a rate from bound to water of 48 1/s.
+Other values can be given as {fraction, rate}. It only changes the water signals and does not work with the EPGMethod \"NLLS\". 
+EPGExchange is based on DOI: 10.1002/mrm.27040 and 10.1016/j.mri.2015.03.003."
+
+EPGPulseRelaxation::usage = 
+"EPGPulseRelaxation is an option for EPGSignal, EPGT2Fit, CalibrateEPGT2Fit and CreateT2Dictionary. If False the pulses are instant and all relaxation is between the pulses.
+With {excitation, refocus, {range, step}} the relaxation during the pulses is included. The pulses are defined as for GetPulseProfile, {\"name\", flip angle, {G_strength, Dur, BW}}, and range and step are the total range and the distance of the slice positions in mm.
+Use the SliceRange of the profile and SliceRange/SliceRangeSamples/2.
+The pulses are then simulated for each slice position, the angle profiles are not used. It does not work with the EPGMethod \"NLLS\", and J-coupled fat keeps instant pulses.
+EPGPulseRelaxation is based on DOI: 10.1038/s41598-021-00233-6 and 10.1002/mrm.22661."
+
 EPGOutput::usage = 
 "EPGOutput is an option for EPGSignal. It specifies how to format the output, as magnitude or complex."
 
@@ -190,6 +203,10 @@ The water signal fraction of adipose tissue in the fat model is then also reduce
 
 EPGT2Fit::jcoup = "The \"Jcoupling\" fat model needs slice profiles, a shift {excitation, refocusing} and a dictionary method.";
 EPGT2Fit::jcoupb1 = "The \"Jcoupling\" fat model needs a DictB1Range between 0.3 and 1, not `1`.";
+
+EPGT2Fit::grid = "The dictionary needs at least 2 values of T2, change DictT2Range.";
+
+EPGT2Fit::exch = "EPGExchange and EPGPulseRelaxation do not work with the EPGMethod \"NLLS\", use a dictionary method.";
 
 CalibrateEPGT2Fit::data = "Not enough data points for calibration, the default values are returned."
 
@@ -478,7 +495,9 @@ TriExponentialT2Fit[datan_, times_, OptionsPattern[]] := Block[{
 
 
 Options[EPGSignal] = Options[EPGSignali] = {
-	EPGOutput->"Magnitude"
+	EPGOutput->"Magnitude",
+	EPGExchange -> False,
+	EPGPulseRelaxation -> False
 }
 
 SyntaxInformation[EPGSignal] = {"ArgumentsPattern" -> {_, _, _, _, _., OptionsPattern[]}};
@@ -489,62 +508,84 @@ EPGSignal[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_, ref_}, b1_, fp_, opts:Options
 
 EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_, ref_}, b1_, opts:OptionsPattern[]] :=EPGSignali[{nEchoi, echoSpace}, {t1, t2}, {ex, ref}, b1, {0., 0.}, opts] 
 
-EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_?MatrixQ, ref_?MatrixQ}, b1_, fp_, opts:OptionsPattern[]] := 
-	EPGSignali[{nEchoi, echoSpace}, {t1, t2}, {ProfileAtB1[ex, b1], ProfileAtB1[ref, b1]}, 1., fp, opts]
-
-EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_?ListQ, ref_?ListQ}, b1_, fp_, opts:OptionsPattern[]] := Block[{sig},
-	sig = Map[EPGSignali[{nEchoi, echoSpace}, {t1, t2}, #, b1, fp, opts] &, Transpose[{ex, ref}]];
-	sig = Mean@Join[sig, sig[[2 ;;]]]
-]
-
-EPGSignali[{nEcho_, echoSpace_}, {t1_, t2_}, {exi_, refi_}, b1_, fp_, OptionsPattern[]] := Block[{
-		tau, T0, R0, ex, ref, Smat, Tmat, Rmat, Rvec, svec, t1r, t2r1, t2r2, states, w, funRot, funMove,
-		freq, phase, pex, pref, sig
+EPGSignali[{nEchoi_, echoSpace_}, {t1_, t2_}, {ex_, ref_}, b1_, fp_, OptionsPattern[]] := Block[{
+		output, exchange, pulses, tau, freq, phase, bound, rate, turn, rates, equi, angEx, angRef,
+		exPulse, refPulse, range, step, shift, pos, excite, exRecover, gradPhase, afterCentre, back, 
+		time, start, pulse, recover, relax, grow, sig
 	},
 
-	(*define internal paramters*)
-	states = Round[If[nEcho >= 20, Max[{nEcho/2, 20}], nEcho]];
-
-	(*convert to Rad*)
-	ex = N[b1 exi Degree];
-	ref = N[b1 refi Degree];
+	(*define internal parameters*)
+	{output, exchange, pulses} = OptionValue[{EPGOutput, EPGExchange, EPGPulseRelaxation}];
 	tau = echoSpace/2.;
-
-	(*if use off ressonance then use complex matrix*)
 	{freq, phase} = N@If[NumberQ[fp], {fp, 0.}, fp];
-	w = -tau/1000. 2. Pi freq;
-	{pex, pref} = If[NumberQ[phase], {0., phase Degree}, {0., 0.}];
-	{funRot, funMove} = If[pref =!= 0. || w =!= 0., 
-		{RotMatrixTI, MoveStatesI}, {RotMatrixT, MoveStates}
-	];
 
-	(*define relaxation*)
-	t1r = Exp[-tau/t1];
-	If[w =!= 0.,
-		t2r1 = Exp[-tau/t2 - w I];
-		t2r2 = Exp[-tau/t2 + w I];
+	(*bound protons relative to water, and exchange rate from bound to water in 1/s*)
+	{bound, rate} = N@Switch[exchange,
+		False, {0, 0},
+		True, {0.08, 48},
+		_, exchange
+	];
+	rate = rate/1000.;
+
+	(*rates in 1/ms and equilibrium of the states {F+, F-, Zwater, Zbound}*)
+	turn = 2. Pi I freq/1000.;
+	rates = {
+		{-1./t2 + turn, 0., 0., 0.},
+		{0., -1./t2 - turn, 0., 0.},
+		{0., 0., -1./t1 - bound rate, rate},
+		{0., 0., bound rate, -1./t1 - rate}
+	};
+	equi = {0., 0., 1., bound};
+
+	(*for each slice position: state after the excitation, and matrix and recovery of the refocusing pulse*)
+	If[pulses === False,
+
+		(*instant pulses: a rotation by the angle of each slice position, without recovery*)
+		angEx = Flatten[{ProfileAtB1[ex, b1]}];
+		angRef = Flatten[{ProfileAtB1[ref, b1]}];
+		start = RotMatrixT[angEx Degree, Pi/2.].equi;
+		pulse = RotMatrixT[angRef Degree, phase Degree];
+		recover = ConstantArray[0., {Length[angRef], 4}];
+		(*time between a refocusing pulse and an echo*)
+		time = tau;
 		,
-		t2r1 = t2r2 = Exp[-tau/t2];
+
+		(*real pulses: positions through the slice in mm, on both sides of the centre*)
+		{exPulse, refPulse, {range, step}, shift} = PadRight[pulses, 4, 0.];
+		pos = N@Range[-range/2, range/2, step];
+
+		(*play both pulses at each position, the refocusing slice can be shifted (fat)*)
+		{excite, exRecover, gradPhase, afterCentre} = ShapedPulse[exPulse, pos, b1, Pi/2., freq, rates, equi];
+		{pulse, recover} = Take[ShapedPulse[refPulse, pos - step shift, b1, phase Degree, freq, rates, equi], 2];
+
+		(*state at the end of the excitation pulse, starting from equilibrium*)
+		start = excite.equi + exRecover;
+		(*go back to the centre of the excitation pulse: undo the relaxation, exchange and off-resonance after it*)
+		back = MatrixExp[-afterCentre rates];
+		start = (equi + back.(# - equi)) & /@ start;
+		(*undo the phase that the slice gradient gave F+ and F- after the centre*)
+		start[[All, 1]] = start[[All, 1]] Exp[-I gradPhase];
+		start[[All, 2]] = start[[All, 2]] Exp[I gradPhase];
+
+		(*time between the edge of a refocusing pulse and an echo, half the pulse is taken off*)
+		time = tau - refPulse[[3, 2]]/2.;
 	];
 
-	(*Selection matrix to move all traverse states up one coherence Level*)
-	Smat = MixMatrix[states];
-	svec = Rvec = ConstantArray[0., Length[Smat]];
+	(*between a pulse and an echo the states relax (matrix) and recover (vector)*)
+	relax = MatrixExp[time rates];
+	grow = equi - relax.equi;
 
-	(*Relaxation matrix*)
-	Rmat = MakeDiagMat[DiagonalMatrix[{t2r1, t2r2, t1r}], states];
-	Rvec[[3]] = (1. - t1r);
+	(*from echo to echo in one step: relax and recover, refocusing pulse, relax and recover*)
+	recover = pulse.grow + recover;
+	recover = (relax.# + grow) & /@ recover;
+	pulse = (relax.#.relax) & /@ pulse;
 
-	(*RF mixing matrix*)
-	Tmat = MakeDiagMat[funRot[ref, pref], states];
+	(*signal averaged over the slice, instant pulses only have one side*)
+	sig = EPGTrainC[start, pulse, recover, Round[nEchoi]];
+	If[pulses === False, sig = Join[sig, Rest[sig]]];
+	sig = Mean[sig];
 
-	(*Create Initial state*)
-	svec[[1 ;; 3]] = funRot[ex, pex].{0., 0., 1.};
-
-	(*combined relax and gradient and create output*)
-	sig = funMove[Rmat, Rvec, Smat, Tmat, svec, Round@nEcho][[2 ;;, 1]];
-
-	Switch[OptionValue[EPGOutput],
+	Switch[output,
 		"Complex", sig,
 		"Real"|"Re", Re[sig],
 		"Imaginary"|"Im", Im[sig],
@@ -556,10 +597,116 @@ EPGSignali[{nEcho_, echoSpace_}, {t1_, t2_}, {exi_, refi_}, b1_, fp_, OptionsPat
 
 
 (* ::Subsubsection::Closed:: *)
+(*EPGTrainC*)
+
+
+EPGTrainC = Compile[{{start, _Complex, 1}, {pulse, _Complex, 2}, {recover, _Complex, 1}, {nEcho, _Integer, 0}}, Block[{state, plus, minus},
+	(*states {F+, F-, Zwater, Zbound} of each dephasing level, a higher level can not return in time*)
+	state = Transpose[Join[{start}, Table[0. I, {nEcho}, {4}]]];
+	plus = state[[1]];
+	minus = state[[2]];
+	Table[
+		Do[
+			(*relaxation, pulse and relaxation, only the level without dephasing recovers*)
+			If[half == 2,
+				state = pulse.state;
+				Do[state[[row, 1]] = state[[row, 1]] + recover[[row]], {row, 4}]
+			];
+			(*move the transverse states up one level*)
+			plus = RotateRight[state[[1]]];
+			minus = RotateLeft[state[[2]]];
+			minus[[-1]] = 0. I;
+			plus[[1]] = Conjugate[minus[[1]]];
+			state[[1]] = plus;
+			state[[2]] = minus;
+		, {half, 2}];
+		state[[1, 1]]
+	, {echo, nEcho}]
+], RuntimeAttributes -> {Listable}, Parallelization -> True, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+
+
+(* ::Subsubsection::Closed:: *)
+(*ShapedPulse*)
+
+
+ShapedPulse[{name_, angle_, {grad_, duration_, _}}, pos_, b1_, phase_, freq_, rates_, equi_] := Block[{
+		shape, wave, dur, relax, step, turn, after, matrix, turnAxes, toState, fromState, pulse, recover
+	},
+	(*pulse angle in rad of each time step*)
+	shape = N@Pulses[name];
+	wave = MovingAverage[shape, 2];
+	wave = b1 angle Degree wave/Total[wave];
+	dur = N@duration/Length[wave];
+
+	(*relaxation of {Mx, My, Mz, Mbound} in one time step, the fifth column is the recovery*)
+	relax = MatrixExp[dur Re[rates]];
+	step = Append[Join[relax, List /@ (equi - relax.equi), 2], {0., 0., 0., 0., 1.}];
+
+	(*phase per ms by the slice gradient at each position, and the time from the peak to the end of the pulse*)
+	turn = 2. Pi GyromagneticRatio["1H"] grad pos/1000.;
+	after = duration - dur (First[Ordering[shape, -1]] - 1);
+
+	(*matrix of the whole pulse for each position*)
+	matrix = PulseMatrixC[wave, dur (turn + 2. Pi freq/1000.), step];
+
+	(*the epg states are F+ = Mx + I My and F- = Mx - I My, turned by the phase of the pulse*)
+	turnAxes = Exp[I phase];
+	toState = {
+		{turnAxes, I turnAxes, 0., 0.},
+		{1/turnAxes, -I/turnAxes, 0., 0.},
+		{0., 0., 1., 0.},
+		{0., 0., 0., 1.}
+	};
+	fromState = Inverse[toState];
+
+	(*the pulse for the epg states: to {Mx, My, Mz, Mbound}, play the pulse, and back*)
+	pulse = (toState.#[[1 ;; 4, 1 ;; 4]].fromState) & /@ matrix;
+	(*magnetization that recovers during the pulse*)
+	recover = (toState.#[[1 ;; 4, 5]]) & /@ matrix;
+
+	{pulse, recover, after turn, after}
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*PulseMatrixC*)
+
+
+PulseMatrixC = Compile[{{wave, _Real, 1}, {turn, _Real, 0}, {relax, _Real, 2}}, Block[{
+		matrix, angle, axisX, axisZ, cos, sin, rest, rotation
+	},
+	(*start with a matrix that changes nothing*)
+	matrix = Table[If[row == col, 1., 0.], {row, 5}, {col, 5}];
+	Do[
+		(*the pulse turns around x and the gradient around z, together one rotation around a tilted axis*)
+		angle = Sqrt[amp^2 + turn^2] + 10.^-12;
+		axisX = amp/angle;
+		axisZ = turn/angle;
+
+		(*rotation of {Mx, My, Mz} around this axis, the bound protons and the recovery column do not turn*)
+		cos = Cos[angle];
+		sin = Sin[angle];
+		rest = 1. - cos;
+		rotation = {
+			{cos + axisX^2 rest, -axisZ sin, axisX axisZ rest, 0., 0.},
+			{axisZ sin, cos, -axisX sin, 0., 0.},
+			{axisX axisZ rest, axisX sin, cos + axisZ^2 rest, 0., 0.},
+			{0., 0., 0., 1., 0.},
+			{0., 0., 0., 0., 1.}
+		};
+
+		(*add this time step to the pulse so far: first rotate, then relax*)
+		matrix = relax.rotation.matrix;
+	, {amp, wave}];
+	matrix
+], RuntimeAttributes -> {Listable}, Parallelization -> True, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+
+
+(* ::Subsubsection::Closed:: *)
 (*ProfileAtB1*)
 
 
-ProfileAtB1[angs_?VectorQ, b1_] := b1 angs
+ProfileAtB1[angs:(_?NumberQ | _?VectorQ), b1_] := b1 angs
 
 ProfileAtB1[angs_, b1_] := Block[{row, low},
 	(*interpolate the angle profiles, the rows are b1 from 0 to 2*)
@@ -570,71 +717,16 @@ ProfileAtB1[angs_, b1_] := Block[{row, low},
 
 
 (* ::Subsubsection::Closed:: *)
-(*MakeDiagMat*)
-
-
-MakeDiagMat[mat_, nEcho_] := ArrayFlatten[IdentityMatrix[nEcho] ConstantArray[mat, {nEcho, nEcho}]]
-
-
-(* ::Subsubsection::Closed:: *)
-(*MixMatrix*)
-
-
-(*if run once with nEcho definition is stored*)
-MixMatrix[nEcho_] := MixMatrix[nEcho] = Block[{len, Smat},
-	(*mixing matirx*)
-	len = 3*(nEcho);
-	Smat = ConstantArray[0, {len, len}];
-	(*define state transitions*)
-	Smat[[1, 5]] = 1;(*yi-1\[Rule]xi*)
-	Smat[[len, len]] = 1;(*zn*)
-	Table[
-		Smat[[o - 1, o + 2]] = 1;(*yi\[Rule]yi-1*)
-		Smat[[o + 1, o - 2]] = 1;(*xi\[Rule]xi+1*)
-		Smat[[o, o]] = 1;(*zi\[Rule]zi*)
-	,{o, 3, len - 3, 3}];
-	Smat
-]
-
-
-(* ::Subsubsection::Closed:: *)
 (*RotMatrixT*)
 
 
-RotMatrixT[alpha_, ___] := RotMatrixTC[alpha];
-
-(*using CPMG condition*)
-RotMatrixTC = Compile[{{alpha, _Real, 0}}, Chop[{
-	{Cos[alpha/2]^2, Sin[alpha/2]^2, Sin[alpha]},
-	{Sin[alpha/2]^2, Cos[alpha/2]^2, -Sin[alpha]},
-	{-0.5 Sin[alpha], 0.5 Sin[alpha], Cos[alpha]}
-}], RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
-
-RotMatrixTI[alpha_, phi_] := RotMatrixTCI[alpha, phi];
-
-(*Specify angle and phase*)
-RotMatrixTCI = Compile[{{alpha, _Real, 0}, {phi, _Real, 0}}, Chop[{
-	{Cos[alpha/2]^2, Exp [2 phi I] Sin[alpha/2]^2, -I Exp [phi I] Sin[alpha]},
-	{Exp [-2 phi I] Sin[alpha/2]^2, Cos[alpha/2]^2, I Exp [-phi I] Sin[alpha]},
-	{-0.5 I Exp [-phi I] Sin[alpha], 0.5 I Exp [phi I] Sin[alpha], Cos[alpha]}
-}], RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
-
-
-(* ::Subsubsection::Closed:: *)
-(*MoveStates*)
-
-
-MoveStates = Compile[{{Rmat, _Real, 2}, {Rvec, _Real, 1}, {Smat, _Real, 2}, {Tmat, _Real, 2}, {svec, _Real, 1}, {nEcho, _Integer, 0}}, 
-	(*Rmat = relaxation; Rvec = Mz recovery; Tmat = Rf pulse;*)
-	(*1. Relaxation - 2. Mz-rec - 3. Change states - 4. RF pulse - 5. Relaxation - 6. Mz-rec - 7. Change states*)
-	NestList[Chop[Smat.(Rmat.(Tmat.(Smat.((Rmat.#) + Rvec))) + Rvec)] &, svec, nEcho]
-, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
-
-MoveStatesI = Compile[{{Rmat, _Complex, 2}, {Rvec, _Complex, 1}, {Smat, _Integer, 2}, {Tmat, _Complex, 2}, {svec, _Complex, 1}, {nEcho, _Integer, 0}},
-	(*Rmat = relaxation; Rvec = Mz recovery; Tmat = Rf pulse;*)
-	(*1. Relaxation - 2. Mz-rec - 3. Change states - 4. RF pulse - 5. Relaxation - 6. Mz-rec - 7. Change states*)
-	NestList[Chop[Smat.(Rmat.(Tmat.(Smat.((Rmat.#) + Rvec))) + Rvec)] &, svec, nEcho]
-, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+RotMatrixT = Compile[{{alpha, _Real, 0}, {phi, _Real, 0}}, {
+	(*angle and phase of the pulse in rad, the bound protons do not rotate*)
+	{Cos[alpha/2]^2, Exp[2 phi I] Sin[alpha/2]^2, -I Exp[phi I] Sin[alpha], 0.},
+	{Exp[-2 phi I] Sin[alpha/2]^2, Cos[alpha/2]^2, I Exp[-phi I] Sin[alpha], 0.},
+	{-0.5 I Exp[-phi I] Sin[alpha], 0.5 I Exp[phi I] Sin[alpha], Cos[alpha], 0.},
+	{0., 0., 0., 1.}
+}, RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 
 (* ::Subsection:: *)
@@ -704,9 +796,6 @@ FatWaterSignalFraction[{T1m_, T1f_}, trec_, watFr_] := If[trec > 0,
 
 (*calculate the pseudoinverse Ai*)
 PseudoInverseC = Compile[{{A, _Real, 2}}, Block[{T = Transpose[A]}, (Inverse[T.A].T)], 
-	RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
-
-PseudoInverseWC = Compile[{{A, _Real, 2}, {W, _Real, 2}}, Block[{T = Transpose[A]}, (Inverse[T.W.A].T.W)], 
 	RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
 
 LeastSquaresC = Compile[{{A, _Real, 2}, {y, _Real, 1}}, Block[{T = Transpose[A]}, (Inverse[T.A].T).y], 
@@ -798,26 +887,89 @@ DictionaryMinSearchi[{dictf_, dictfMat_, valsf_}, ydat_] := Block[{fwf, residual
 ]
 
 
-(*b1 cost curve, minimal error over t2 for each b1*)
-DictionaryB1Cost[{_, _}, nb1_, {0. ..}] := ConstantArray[0., nb1]
-
-DictionaryB1Cost[{dictf_, dictfMat_}, nb1_, ydat_] := Block[{err},
-	(*error of every dictionary entry, ordered as {t2, b1}*)
-	err = ErrorC[ydat, LeastSquares2C[dictfMat, ydat], dictf];
-	(*minimum over t2 for each b1*)
-	Min /@ Transpose[Partition[err, nb1]]
+DictionaryB1Cost[dict_, data_] := Block[{power, fat, water},
+	(*lowest squared residual over t2 for each voxel and b1, dict is {t2, b1, echo, 2} and data {voxel, echo}*)
+	power = Total[data^2, {2}];
+	Transpose[Table[
+		(*fat signal of unit length*)
+		fat = Normalize[dictB1[[1, All, 2]]];
+		(*water signals of unit length, without the part that looks like fat*)
+		water = dictB1[[All, All, 1]];
+		water = water - Outer[Times, water.fat, fat];
+		water = water/Sqrt[Total[water^2, {2}]];
+		(*signal that is left after fitting fat and the best water*)
+		power - (data.fat)^2 - Max /@ ((data.Transpose[water])^2)
+	, {dictB1, Transpose[dict]}]]
 ]
 
 
-(*sum over a box of radius r in all but the last dimension, as separable 1D sums*)
-BoxSum[dat_, r_] := Block[{dep, kers},
-	dep = ArrayDepth[dat];
-	(*1D kernel of ones along each summed dimension*)
-	kers = Table[
-		ArrayReshape[ConstantArray[1., 2 r + 1], ReplacePart[ConstantArray[1, dep], d -> 2 r + 1]]
-	, {d, dep - 1}];
-	(*centred convolution with each kernel, zero padded*)
-	Fold[ListConvolve[#2, #1, Ceiling[Dimensions[#2]/2], 0.] &, dat, kers]
+CurveMinimum = Function[{curve}, Block[{best, bend},
+	(*position of the lowest point of the curve*)
+	best = 1;
+	Do[If[curve[[point]] < curve[[best]], best = point], {point, Length[curve]}];
+	(*move to the lowest point of the parabola through this point and its neighbours*)
+	If[1 < best < Length[curve],
+		bend = curve[[best - 1]] - 2. curve[[best]] + curve[[best + 1]];
+		If[bend > 0., best + 0.5 (curve[[best - 1]] - curve[[best + 1]])/bend, 1. best],
+		1. best
+	]
+]];
+
+CurveMinimumC = Compile[{{curve, _Real, 1}}, CurveMinimum[curve],
+	RuntimeAttributes -> {Listable}, Parallelization -> True, CompilationOptions -> {"InlineExternalDefinitions" -> True},
+	RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+
+
+DictionaryRefineC = Compile[{{signal, _Real, 1}, {part, _Real, 0}, {dict, _Real, 5}}, Block[{
+		dictB1, fat, size, water, overlap, left, cost, lowest, t2Pos, low, waterT2, over, ampW, ampF, result
+	},
+	(*signals {t2, t2 fat, echo, 2} at the b1 of the voxel, which is between the two b1 values of dict*)
+	dictB1 = (1. - part) dict[[All, All, 1]] + part dict[[All, All, 2]];
+
+	lowest = 10.^30;
+	result = {0., 0., 0., 0., 0.};
+	Do[
+		(*fat signal of unit length, and the water signals of all t2 values*)
+		fat = dictB1[[1, fatRow, All, 2]];
+		size = Sqrt[fat.fat];
+		fat = fat/size;
+		water = dictB1[[All, fatRow, All, 1]];
+
+		(*squared residual for each t2 after fitting fat and water*)
+		overlap = water.fat;
+		left = water.signal - overlap (fat.signal);
+		cost = signal.signal - (fat.signal)^2 - left^2/(Total[Transpose[water^2]] - overlap^2);
+
+		(*keep the fit if it is better than with the previous t2 of fat*)
+		If[Min[cost] < lowest,
+			lowest = Min[cost];
+
+			(*water signal at the best t2, which can be between two t2 values*)
+			t2Pos = CurveMinimum[cost];
+			low = Min[Floor[t2Pos], Length[water] - 1];
+			waterT2 = (low + 1. - t2Pos) water[[low]] + (t2Pos - low) water[[low + 1]];
+
+			(*amplitudes of water and fat, and the squared residual*)
+			over = waterT2.fat;
+			ampW = (waterT2.signal - over (fat.signal))/(waterT2.waterT2 - over^2);
+			ampF = fat.signal - ampW over;
+			result = {t2Pos, 1. fatRow, ampW, ampF/size, Total[(signal - ampW waterT2 - ampF fat)^2]};
+		];
+	, {fatRow, Dimensions[dictB1][[2]]}];
+	result
+], RuntimeAttributes -> {Listable}, Parallelization -> True, CompilationOptions -> {"InlineExternalDefinitions" -> True},
+	RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+
+
+BoxSum[dat_, r_] := Block[{lines},
+	(*lines over the slices, y and x of {slice, volume, y, x}, together they sum a block of voxels in each volume*)
+	lines = ConstantArray[1., #] & /@ {
+		{2 r + 1, 1, 1, 1},
+		{1, 1, 2 r + 1, 1},
+		{1, 1, 1, 2 r + 1}
+	};
+	(*replace every voxel by the sum along each line in turn, outside the data is zero*)
+	Fold[ListConvolve[#2, #1, Ceiling[Dimensions[#2]/2], 0.] &, dat, lines]
 ]
 
 
@@ -924,19 +1076,17 @@ Options[EPGT2Fit]= {
 	EPGRepetitionTime -> 0.,
 
 	EPGFatModel -> "EPG",
-	FatFieldStrength -> 3.
+	FatFieldStrength -> 3.,
+	EPGExchange -> False,
+	EPGPulseRelaxation -> False
 }
 
 SyntaxInformation[EPGT2Fit]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}}
 
 EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
-		mon, echo, T1m, T1f, ad, datal, sol, wat, fat, fatMap, T2map, B1Map, clip, 
-		B1i, T2i, T2s, B1s, error, valsf, T2mc, B1c, cal,
-		dict,vals,cons,b1ran, t2ran,
-		b1rule, B1Int, dataf, b1, b1vals, b1len,
-		dictMat, t2fran, S0c, met, val, out, T2fmap, wMat, t2fval,
-		clipf, t2fdic, t2fpos, dictMatW, inp, consi, vals2, inpf, inp2, smoothing, optDic,
-		cost, rad, mask, rmin, rmed, trec, dictC, valsC, inpC, gS, t2ranC
+		mon, echo, ad, data, mask, coor, T1m, T1f, t2ran, b1ran, t2fran, clip, clipf, t2fval, trec, gS,
+		calOpts, cal, T2mc, B1c, S0c, met, t2fdic, t2fpos, rad, smoothing, t2vals, b1vals, dict,
+		cost, rmin, rmed, b1Pos, b1Low, group, sol, T2map, T2fmap, B1Map, wat, fat, fatMap, error, out
 	},
 
 	mon = OptionValue[MonitorCalc];
@@ -951,10 +1101,29 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 		Return[Message[EPGT2Fit::jcoupb1, OptionValue[DictB1Range]]; $Failed]
 	];
 
+	(*exchange and pulse relaxation are only in the dictionaries*)
+	If[(OptionValue[EPGExchange] =!= False || OptionValue[EPGPulseRelaxation] =!= False) && 
+		OptionValue[EPGMethod] === "NLLS" && !OptionValue[EPGFitFat],
+		Return[Message[EPGT2Fit::exch]; $Failed]
+	];
+
 	(*Get Input*)
 	echo = If[Length[echoi]===2, echoi, {Length[echoi], First[echoi]}];
 	ad = ArrayDepth[datan];
-	datal = N@Switch[ad, 1, datan, 3, RotateDimensionsLeft@datan, 4, RotateDimensionsLeft@Transpose[datan]];
+
+	(*make any input a stack {slice, echo, y, x}, and get the list of voxels with signal*)
+	data = N@Switch[ad, 
+		1, ArrayReshape[datan, {1, Length[datan], 1, 1}], 
+		3, {datan}, 
+		4, datan
+	];
+	mask = Unitize[Total[Transpose[data]]];
+	(*without any signal all maps are zero*)
+	If[Max[mask] == 0,
+		out = If[ad === 4, datan[[All, 1]], First[datan]];
+		Return[{{out, out, out}, {out, out, out}, out}]
+	];
+	{data, coor} = DataToVector[data, mask];
 
 	(*Get Options*)
 	{T1m, T1f} = N@OptionValue[EPGRelaxPars];
@@ -968,20 +1137,18 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 	(*recovery time and water signal fraction of adipose tissue*)
 	trec = OptionValue[EPGRepetitionTime] - Times @@ echo;
 	gS = FatWaterSignalFraction[{T1m, T1f}, trec, fatWatFr[OptionValue[EPGFatModel]]];
-	debugEPG["start EPGT2Fit, data ", Dimensions[datal], ", echo ", echo,
-		", kernels ", $KernelCount, ", water signal fraction fat ", gS];
+	debugEPG["start EPGT2Fit, voxels ", Dimensions[data], ", echo ", echo, ", water signal fraction fat ", gS];
 
 	(*clibrate the fat signal from the real data*)
 	If[OptionValue[EPGCalibrate]&&!VectorQ[datan],
 		If[mon, MonitorFunction[OptionValue[EPGMethodCal], "Callibrating EPG fat t2 using:"]];
+		calOpts = {
+			EPGFitPoints, EPGFatShift, EPGMethodCal, EPGRepetitionTime,
+			EPGFatModel, FatFieldStrength, EPGExchange, EPGPulseRelaxation
+		};
 		cal = CalibrateEPGT2Fit[datan, echo, angle,
 			EPGRelaxPars -> {clip, clipf, {T1m, T1f}},
-			EPGFitPoints -> OptionValue[EPGFitPoints],
-			EPGFatShift -> OptionValue[EPGFatShift],
-			EPGMethodCal -> OptionValue[EPGMethodCal],
-			EPGRepetitionTime -> OptionValue[EPGRepetitionTime],
-			EPGFatModel -> OptionValue[EPGFatModel],
-			FatFieldStrength -> OptionValue[FatFieldStrength]
+			Thread[calOpts -> OptionValue[calOpts]]
 		];
 
 		Switch[OptionValue[EPGMethodCal],
@@ -994,203 +1161,92 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 		If[mon, MonitorFunction[cal, "EPG fat callibration [ms]:"]];
 	];
 
-	(*find the correct method*)
-	If[!OptionValue[EPGFitFat],  
-		(*2D fitting*)
-		val = 2;
-		t2fdic = t2fval;
-		If[mon, PrintTemporary["Fitting using single Fat value: ", t2fdic]]; 
-
-		met = OptionValue[EPGMethod];
-		,
-		(*3D fitting only possible with dictionaryM fitting*)
-		val = 3;
+	(*fit with one fat t2 or a range of values, a range only works with the dictionary method*)
+	met = If[OptionValue[EPGMethod] === "NLLS" && !OptionValue[EPGFitFat], "NLLS", "dictionary"];
+	t2fdic = t2fval;
+	If[OptionValue[EPGFitFat],
 		t2fdic = t2fran;
-
-		(*find the position for the fixe t2fat value*)
-		t2fval = Nearest[Range @@ t2fdic, t2fval, 1][[1]];
-		t2fpos = Position[Range @@ t2fdic, t2fval, 1][[1, 1]]; 
-
-		If[mon, PrintTemporary["Fitting using dictionary of Fat values: ", t2fdic]];
-		If[mon, PrintTemporary["Initial fat value for fit: ", t2fval]]; 
-
-		met = OptionValue[EPGMethod];
-		met = If[met==="NLLS","dictionaryM",met];
+		(*the b1 is fitted with the fat t2 closest to the given or calibrated value*)
+		t2fpos = First[Nearest[Range @@ t2fdic -> "Index", t2fval]];
 	];
+	If[mon, PrintTemporary["Fitting using fat T2: ", t2fdic]];
 
-	(*create the dictionary*)
-	If[OptionValue[EPGMethod]=!="NLLS",
-		optDic = {
-			OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], OptionValue[DictT2IncludeWater],
-			OptionValue[EPGRefocussingPhase], gS
-		};
-		{dict, vals} = CreateT2Dictionaryi[{T1m, T1f}, echo, angle, {t2ran, b1ran, t2fdic}, optDic ,mon];
-		cons = Dimensions[vals][[;; -2]];
-		dictMat = PseudoInverseC[dict];
+	(*b1 smoothing only for dictionary methods and volumes, True is radius 1*)
+	rad = OptionValue[EPGSmoothB1];
+	smoothing = (rad =!= False) && !VectorQ[datan];
+	rad = If[NumberQ[rad], Round[rad], 1];
+
+	(*Perform t2 water and b1 fitting, gives {t2, t2 fat, b1, water, fat, squared residual} for each voxel*)
+	If[mon, PrintTemporary["Fitting t2 water and b1: ", DateString[]]];
+	Switch[met,
+
+		(*search in the dictionary, refined between its values*)
+		"dictionary",
+		{t2vals, b1vals} = N[Range @@ #] & /@ {t2ran, b1ran};
+		If[Length[t2vals] < 2,
+			Return[Message[EPGT2Fit::grid]; $Failed]
+		];
+		dict = First@CreateT2Dictionaryi[{T1m, T1f}, echo, angle, 
+			{t2ran, b1ran, t2fdic}, 
+			OptionValue[{
+				EPGFatModel, FatFieldStrength, EPGFatShift, DictT2IncludeWater, 
+				EPGRefocussingPhase, EPGExchange, EPGPulseRelaxation
+			}], 
+			gS, mon
+		];
 		debugEPG["dictionary ", Dimensions[dict]];
 
-		(*extra weight on first two echos to get correct b1*)
-		wMat = ConstantArray[1., echo[[1]]]; 
-		wMat[[1 ;; 3]] = echo[[1]];
-		wMat = DiagonalMatrix[wMat];
-		(*create the dictionary*)
-		dictMatW = PseudoInverseWC[dict, wMat];
-
-		(*make 3D dictionary 2D if needed*)
-		Switch[val,
-			2, 
-			inp = {dict, dictMat, vals}; 
-			consi = cons;
-			,3, 
-			(*make 2D dic vals*)
-			vals2 = vals;(*t2 muscle and t2 fat*)
-			vals = vals[[All, All, All, {1, 3}]];(*t2 muscle and b1*)
-			consi = cons[[{1,3}]];
-			inp = {dict, dictMat, vals}[[All,All,t2fpos]]; 
+		(*give the dictionary a fat t2 dimension, {t2, t2 fat, b1, echo, 2}*)
+		If[!OptionValue[EPGFitFat],
+			dict = ToPackedArray[List /@ dict];
+			t2fpos = 1;
 		];
-
-		inpf = Flatten[#,1]&/@ inp;
-	];
-
-	(*b1 smoothing only for dictionary methods and volumes, True is radius 2*)
-	rad = OptionValue[EPGSmoothB1];
-	smoothing = (rad =!= False) && (OptionValue[EPGMethod]=!="NLLS") && !VectorQ[datal];
-	rad = If[NumberQ[rad], Round[rad], 2];
-
-	(*Perform t2 water and b1 fitting*)
-	If[mon, PrintTemporary["Fitting t2 water and b1: ", DateString[]]];
-	If[smoothing,
-		If[mon, PrintTemporary["Calculating b1 cost for smooth b1: ", DateString[]]];
-		b1len = cons[[val]];
-
-		(*coarse t2 dictionary for the b1 cost, the fine dictionary is used in the refit*)
-		t2ranC = {t2ran[[1]], t2ran[[2]], Max[1., t2ran[[3]]]};
-		{dictC, valsC} = CreateT2Dictionaryi[{T1m, T1f}, echo, angle, {t2ranC, b1ran, t2fdic}, optDic, mon];
-		If[val == 3, dictC = dictC[[All, t2fpos]]];
-		inpC = Flatten[#, 1] & /@ {dictC, PseudoInverseC[dictC]};
-		debugEPG["coarse dictionary ", Dimensions[dictC]];
 
 		(*b1 cost curve of every voxel, minimum over t2*)
-		DistributeDefinitions[inpC, b1len, LeastSquares2C, ErrorC, DictionaryB1Cost];
-		cost = ParallelMap[DictionaryB1Cost[inpC, b1len, #] &, datal, {ad - 1}];
-		cost = ToPackedArray[N@cost];
-		debugEPG["b1 cost done ", Dimensions[cost], " packed ", Developer`PackedArrayQ[cost]];
+		cost = ToPackedArray@DictionaryB1Cost[dict[[All, t2fpos]], data];
+		debugEPG["b1 cost done ", Dimensions[cost]];
 
-		(*weight the cost by the fit quality, relative to the median best residual*)
-		rmin = Map[Min, cost, {ad - 1}];
-		rmed = Median[Select[Flatten[rmin], # > 0. &]];
-		cost = cost/(1. + (rmin/rmed)^2);
+		If[smoothing,
+			(*weight the cost by the fit quality, relative to the median best residual*)
+			rmin = Min /@ cost;
+			rmed = Max[Median[rmin], 10.^-12];
+			cost = cost/(1. + (rmin/rmed)^2);
+			(*pool the cost over neighbouring voxels*)
+			cost = First@DataToVector[BoxSum[VectorToData[cost, coor], rad], mask];
+			debugEPG["pooled b1 done, radius ", rad];
+		];
 
-		(*pool the cost over neighbouring voxels*)
-		cost = BoxSum[cost, rad];
+		(*b1 with the lowest cost, as position in the dictionary*)
+		b1Pos = CurveMinimumC[cost];
 
-		(*b1 with the lowest pooled cost, zero in the background*)
-		B1Int = Map[First@Ordering[#, 1] &, cost, {ad - 1}];
-		b1vals = N@Range @@ b1ran;
-		mask = Unitize[Total[datal, {ad}]];
-		B1Map = mask Map[b1vals[[#]] &, B1Int, {ad - 1}];
-		debugEPG["pooled b1 done, radius ", rad];
+		(*fit t2 and the amplitudes at this b1, for all voxels between the same two b1 values*)
+		b1Low = Floor[b1Pos];
+		sol = ConstantArray[0., {Length[data], 5}];
+		Do[
+			group = Flatten[Position[b1Low, low]];
+			sol[[group]] = DictionaryRefineC[data[[group]], b1Pos[[group]] - low, 
+				dict[[All, All, {low, Min[low + 1, Length[b1vals]]}]]
+			];
+		, {low, Union[b1Low]}];
+		debugEPG["fit at the b1 done"];
+
+		(*from position in the dictionary to t2 and b1*)
+		{T2map, T2fmap, wat, fat, error} = Transpose[sol];
+		T2map = t2vals[[1]] + t2ran[[3]] (T2map - 1.);
+		T2fmap = If[OptionValue[EPGFitFat], 
+			(N[Range @@ t2fdic])[[Round[T2fmap]]],
+			ConstantArray[N[t2fval], Length[data]]
+		];
+		B1Map = b1vals[[1]] + b1ran[[3]] (b1Pos - 1.);
 		,
-		sol = Switch[met,
 
-			(*non linear least squares not possible with fat fitting. very slow*)
-			"NLLS", 
-			(*define fit values*)
-			valsf = {echo, {T1m, T1f, t2fdic}, angle};
-
-			If[VectorQ[datal],
-				(*single voxel*)
-				NonLinearEPGFiti[{valsf, clip}, datal],
-				(*monitor calculation*)
-				If[mon, PrintTemporary["Starting NLLS fitting: ", DateString[]]];
-				(*perform the fit voxel by voxel*)
-				Map[NonLinearEPGFiti[{valsf, clip}, #] &, datal, {ad - 1}]
-			]
-
-			(*NealderMead  - fast for large dictionarys but unstable*)   
-			,"dictionaryM", 
-
-			If[VectorQ[datal],
-				(*single voxel*)
-				DictionaryMinSearchi[inp, datal, consi],
-				(*monitor calculation*)
-				If[mon, PrintTemporary["Starting dictionary min search (Nmin): ", DateString[]]];
-				DistributeDefinitions[inp, consi, LeastSquaresC, LeastSquaresError2C,
-					DictionaryMinSearchi, dicmet];
-				(*perform the fit using parallel kernels*)
-				ParallelMap[DictionaryMinSearchi[inp, #, consi] &, datal, {ad - 1}]
-			]
-
-			(*Brute force min search becomes slower with large dictionary*)
-			,"dictionary", 
-
-			If[VectorQ[datal],
-				(*single voxel*)
-				DictionaryMinSearchi[inpf, datal],
-				(*monitor calculation*)
-				If[mon, PrintTemporary["Starting dictionary min search (Brute): ", DateString[]]];
-				DistributeDefinitions[inpf, LeastSquaresC, LeastSquaresErrorC, ErrorC,
-					DictionaryMinSearchi, dicmet];
-				(*perform the fit using parallel kernels*)
-				ParallelMap[DictionaryMinSearchi[inpf, #] &, datal, {ad - 1}]
-			]
-		];
-
-		(*restructure fit solution*)
-		sol = ToPackedArray/@If[VectorQ[datal], sol, RotateDimensionsRight[sol]];
-		(*Get the B1map*)
-		B1Map = sol[[2]];
+		(*non linear least squares, very slow*)
+		"NLLS",
+		sol = NonLinearEPGFiti[{{echo, {T1m, T1f, t2fval}, angle}, clip}, #] & /@ data;
+		{T2map, B1Map, wat, fat, error} = Transpose[sol];
+		T2fmap = ConstantArray[N[t2fval], Length[data]];
 	];
 
-	(*refit data with either smoothed b1 and/of T2fat fit*)
-	If[smoothing || val==3,
-		(*b1 values of the dictionary*)
-		b1vals = N@Range @@ b1ran;
-		b1len = Length[b1vals];
-		(*voxelwise b1 to dictionary index, the pooled b1 is already an index*)
-		If[!smoothing,
-			b1rule = Thread[b1vals -> Range[b1len]];
-			B1Int = Clip[Round[B1Map /. b1rule ],{1,cons[[val]]}];
-		];
-
-		(*fit data, signal and b1 index per voxel*)
-		dataf = RotateDimensionsLeft[{datal, B1Int}];
-		(*fit functions for the parallel kernels*)
-		DistributeDefinitions[DictionaryMinSearchi, LeastSquaresC, LeastSquares2C, ErrorC];
-		debugEPG["start refit at fixed b1"];
-
-		(*Recalculate solution*)
-		sol = Switch[val,
-			2,(*perfomr the brute force fit of water only*)
-			If[mon, PrintTemporary["Refitting with smooth b1: ", DateString[]]];
-			DistributeDefinitions[inp];
-			(*only fit t2 water*)
-			ParallelMap[DictionaryMinSearchi[inp[[All, All, #[[2]]]], #[[1]]] &, dataf, {ad - 1}]
-			,
-			3,(*perfomr refit with know b1 also fitting T2fat*)
-			If[mon, If[smoothing,
-				PrintTemporary["Fitting t2 fat with smooth b1: ", DateString[]];,
-				PrintTemporary["Fitting t2 fat with known b1: ", DateString[]];
-			]];
-
-			consi = cons[[{1,2}]];
-			inp2 = {dict, dictMat, vals2};
-			inp2 = (b1=#;(Flatten[#, 1] & /@ inp2[[All,All,All,b1]]))&/@Range[b1len];
-
-			(*only fit t2 fat and water*)
-			DistributeDefinitions[inp2, consi];
-			ParallelMap[DictionaryMinSearchi[inp2[[#[[2]]]], #[[1]]] &, dataf, {ad - 1}]
-		];
-
-		(*update the solution*)
-		sol = RotateDimensionsRight[sol];
-		debugEPG["refit done"];
-	];
-
-	(*get the outputs*)
-	T2map = sol[[1]];
-	T2fmap = If[val==3, sol[[2]], t2fval Unitize[T2map]];
-	{wat, fat} = N@{sol[[val+1]], sol[[val+2]]};
 	(*shift = OptionValue[WaterFatShift];
 	If[shift=!=0., 
 		w = Switch[OptionValue[WaterFatShiftDirection],
@@ -1215,14 +1271,22 @@ EPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]]:=Block[{
 	];
 
 	(*fat fraction and clipped amplitudes*)
-	fatMap = Clip[ToPackedArray@DivideNoZero[fat, (wat + fat)], {-0.1, 1.1}];
-	{wat, fat} = Clip[{wat, fat}, {-0.1, 1.5} Max[datal]];
+	fatMap = Clip[DivideNoZero[fat, wat + fat], {-0.1, 1.1}];
+	{wat, fat} = Clip[{wat, fat}, {-0.1, 1.5} Max[data]];
 
 	(*root mean square residual over the echoes*)
-	error = ToPackedArray@Sqrt[sol[[val+3]] / Last[Dimensions[datal]]];
+	error = Sqrt[error/echo[[1]]];
+
+	(*from the list of voxels to maps, with the dimensions of the input*)
+	out = VectorToData[ToPackedArray[N@#], coor] & /@ {T2map, T2fmap, B1Map, wat, fat, fatMap, error};
+	out = Switch[ad, 
+		1, out[[All, 1, 1, 1]], 
+		3, out[[All, 1]], 
+		4, out
+	];
+	out = {out[[1 ;; 3]], out[[4 ;; 6]], out[[7]]};
 
 	(*if needed also output callibaration*)
-	out = {{T2map, T2fmap, B1Map}, {wat, fat, fatMap}, error};
 	debugEPG["EPGT2Fit done"];
 
 	If[OptionValue[OutputCalibration]&&OptionValue[EPGCalibrate], {out, cal[[1]]}, out]
@@ -1240,7 +1304,9 @@ Options[CalibrateEPGT2Fit] = {
 	EPGFatShift -> 0.,
 	EPGRepetitionTime -> 0.,
 	EPGFatModel -> "EPG",
-	FatFieldStrength -> 3.
+	FatFieldStrength -> 3.,
+	EPGExchange -> False,
+	EPGPulseRelaxation -> False
 };
 
 SyntaxInformation[CalibrateEPGT2Fit]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
@@ -1299,7 +1365,7 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 
 	(*grids of the calibration dictionary, 1comp: pure lipid, 2comp: also fit the water t2, 2compF: fixed water t2*)
 	met = OptionValue[EPGMethodCal];
-	b1vals = N@Range[0.5, 1., 0.02];
+	b1vals = N@Range[0.3, 1., 0.02];
 	t2fvals = N@Range[If[met === "1comp", 20., 100.], 300., 1.];
 	t2wvals = N@If[met === "2comp", Range[10., 50., 1.], {fatWatT2}];
 	g = FatWaterSignalFraction[{T1m, T1f}, OptionValue[EPGRepetitionTime] - Times @@ echo, fatWatFr[OptionValue[EPGFatModel]]];
@@ -1307,13 +1373,13 @@ CalibrateEPGT2Fit[datan_, echoi_, angle_, OptionsPattern[]] := Block[{
 	(*perform the fitting, skip if not enough fat voxels*)
 	If[!err,
 		(*lipid signals, cached per protocol*)
-		lip = FatDictionary[OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], echo, T1f, {angle, angS}, t2fvals, b1vals, 0.];
+		lip = FatDictionary[OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], echo, T1f, {angle, angS}, t2fvals, b1vals, 0., OptionValue[EPGPulseRelaxation]];
 
 		(*fat tissue dictionary {b1, t2f, t2w, echo}, lipid only for 1comp*)
 		dic = If[met === "1comp",
 			Map[List, lip, {2}]
 			,
-			wif = EPGDictionary[echo, T1m, ang, t2wvals, b1vals, 0.];
+			wif = EPGDictionary[echo, T1m, ang, t2wvals, b1vals, 0., OptionValue[EPGExchange], OptionValue[EPGPulseRelaxation]];
 			Table[
 				MixFatWater[lip[[b, f]], wif[[b, w]], g]
 			, {b, Length[b1vals]}, {f, Length[t2fvals]}, {w, Length[t2wvals]}]
@@ -1372,20 +1438,25 @@ Options[CreateT2Dictionary] = {
 	MonitorCalc ->True,
 	EPGRefocussingPhase -> 0.,
 	EPGFatModel -> "EPG",
-	FatFieldStrength -> 3.
+	FatFieldStrength -> 3.,
+	EPGExchange -> False,
+	EPGPulseRelaxation -> False
 };
 
 SyntaxInformation[CreateT2Dictionary]= {"ArgumentsPattern" -> {_, _, _, OptionsPattern[]}};
 
 CreateT2Dictionary[relax_, echo_, ang_, OptionsPattern[]] := CreateT2Dictionaryi[relax, echo, ang, 
-	{OptionValue[DictT2Range], OptionValue[DictB1Range], OptionValue[DictT2fRange]}, 
-	{OptionValue[{EPGFatModel, FatFieldStrength, EPGFatShift}], OptionValue[DictT2IncludeWater], OptionValue[EPGRefocussingPhase], fatWatFr[OptionValue[EPGFatModel]]},
-	OptionValue[MonitorCalc]
+	OptionValue[{DictT2Range, DictB1Range, DictT2fRange}], 
+	OptionValue[{
+		EPGFatModel, FatFieldStrength, EPGFatShift, DictT2IncludeWater, 
+		EPGRefocussingPhase, EPGExchange, EPGPulseRelaxation
+	}], 
+	fatWatFr[OptionValue[EPGFatModel]], OptionValue[MonitorCalc]
 ]
 
-CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fatModel_, incW_, phase_, g_}, mon_] := Block[{
+CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {model_, field_, shift_, incW_, phase_, exch_, pulses_}, g_, mon_] := Block[{
 		T1m, T1f, t2Mvals, t2Mlen, b1vals, b1len, t2val, t2Fvals, t2Flen, time, fatSig, watSig, 
-		dict, vals, fatSigW, shift, ang, angS
+		dict, vals, fatSigW, ang, angS
 	},
 
 	(*set parameters*)
@@ -1405,7 +1476,6 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fat
 	];
 
 	(*shift the slice profile of fat*)
-	shift = Last[fatModel];
 	If[ListQ[shift] || shift != 0,
 		{ang, angS} = ShiftPulseProfile[angle,shift],
 		ang = angS = angle
@@ -1413,11 +1483,11 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fat
 
 	(*water signal of the adipose tissue, cached*)
 	If[incW,
-		fatSigW = EPGDictionary[echo, T1m, ang, {fatWatT2}, b1vals, phase][[All, 1]]
+		fatSigW = EPGDictionary[echo, T1m, ang, {fatWatT2}, b1vals, phase, exch, pulses][[All, 1]]
 	];
 
 	(*water signals of the muscle, cached*)
-	time = First@AbsoluteTiming[watSig = EPGDictionary[echo, T1m, ang, t2Mvals, b1vals, phase]];
+	time = First@AbsoluteTiming[watSig = EPGDictionary[echo, T1m, ang, t2Mvals, b1vals, phase, exch, pulses]];
 
 	(*create the dictionary signals*)
 	If[NumberQ[t2frange],
@@ -1427,7 +1497,7 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fat
 
 		(*fixed t2 value*)
 		time = time + AbsoluteTiming[
-			fatSig = FatDictionary[fatModel, echo, T1f, {angle, angS}, {t2val}, b1vals, phase][[All, 1]];
+			fatSig = FatDictionary[{model, field, shift}, echo, T1f, {angle, angS}, {t2val}, b1vals, phase, pulses][[All, 1]];
 			If[incW, fatSig = MixFatWater[fatSig, fatSigW, g]];
 
 			dict = Table[Transpose@{watSig[[b1i, t2mi]], fatSig[[b1i]]}, {t2mi, 1, t2Mlen}, {b1i, 1, b1len}];
@@ -1442,7 +1512,7 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fat
 		If[mon, PrintTemporary["Creating new dictionary with range of t2 fat values"]];
 		(*range of t2 values*)
 		time = time + AbsoluteTiming[
-			fatSig = FatDictionary[fatModel, echo, T1f, {angle, angS}, t2Fvals, b1vals, phase];
+			fatSig = FatDictionary[{model, field, shift}, echo, T1f, {angle, angS}, t2Fvals, b1vals, phase, pulses];
 			If[incW, fatSig = MixFatWater[fatSig, Transpose@ConstantArray[fatSigW, t2Flen], g]];
 
 			dict = Table[Transpose@{watSig[[b1i, t2mi]], fatSig[[b1i, t2fi]]}, 
@@ -1463,24 +1533,50 @@ CreateT2Dictionaryi[relax_, echo_, angle_, {t2range_, b1range_, t2frange_}, {fat
 (*EPGDictionary*)
 
 
-(*save each unique table of epg signals {b1, t2, echo}*)
-EPGDictionary[echo_, t1_, ang_, t2vals_, b1vals_, phase_] := EPGDictionary[echo, t1, ang, t2vals, b1vals, phase] = (
+EPGDictionary[echo_, t1_, ang_, t2vals_, b1vals_, phase_, exch_, pulses_] := EPGDictionary[echo, t1, ang, t2vals, b1vals, phase, exch, pulses] = Block[{
+		rates, points, nodes, center, width, basis, weights, signals
+	},
+	(*save each unique table of epg signals {b1, t2, echo}*)
 	debugEPG["building epg dictionary ", Length[t2vals], " x ", Length[b1vals], ", T1 ", t1];
-	(*epg functions for the parallel kernels*)
-	DistributeDefinitions[EPGSignali, ProfileAtB1, MixMatrix, MakeDiagMat, RotMatrixT, RotMatrixTI, MoveStates, MoveStatesI];
-	(*signal of every b1 and t2 combination*)
-	ParallelTable[EPGSignali[echo, {t1, t2}, ang, b1, {0, phase}], {b1, b1vals}, {t2, t2vals}]
-)
+
+	(*simulate every t2 of a short list, or 12 points (chebyshev nodes) over the range of 1/t2*)
+	points = 12;
+	rates = 1./t2vals;
+	weights = None;
+	If[Length[rates] > points,
+		nodes = Cos[Pi (Range[points] - 0.5)/points];
+		center = Mean[MinMax[rates]];
+		width = Max[rates] - center;
+		(*weights from the nodes to the t2 values*)
+		basis[at_] := Transpose[Table[ChebyshevT[order, at], {order, 0, points - 1}]];
+		weights = basis[(rates - center)/width].Inverse[basis[nodes]];
+		rates = center + width nodes;
+	];
+
+	(*complex signals, interpolated over 1/t2*)
+	signals = Table[
+		EPGSignali[echo, {t1, 1/rate}, ang, b1, {0, phase}, 
+			EPGOutput -> "Complex", EPGExchange -> exch, EPGPulseRelaxation -> pulses]
+	, {b1, b1vals}, {rate, rates}];
+	If[weights =!= None, signals = weights.# & /@ signals];
+
+	ToPackedArray@N@Abs[signals]
+]
 
 
 (* ::Subsubsection::Closed:: *)
 (*FatDictionary*)
 
 
-FatDictionary[{model_, field_, shift_}, echo_, t1_, {ang_, angS_}, t2vals_, b1vals_, phase_] := If[model === "Jcoupling",
+FatDictionary[{model_, field_, shift_}, echo_, t1_, {ang_, angS_}, t2vals_, b1vals_, phase_, pulses_] := Block[{shiftRef, pulsesF},
 	(*fat signals {b1, t2, echo} of the j-coupled or the epg fat model*)
-	JcouplingDictionary[echo, t1, ang, shift, field, t2vals, b1vals],
-	EPGDictionary[echo, t1, angS, t2vals, b1vals, phase]
+	If[model === "Jcoupling",
+		JcouplingDictionary[echo, t1, ang, shift, field, t2vals, b1vals],
+		(*real pulses need the shift of the refocusing slice relative to the excitation*)
+		shiftRef = If[ListQ[shift], First[shift] - Last[shift], shift];
+		pulsesF = If[pulses === False, False, Append[pulses, shiftRef]];
+		EPGDictionary[echo, t1, angS, t2vals, b1vals, phase, False, pulsesF]
+	]
 ]
 
 
