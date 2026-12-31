@@ -214,12 +214,12 @@ QMRITools includes `pigz` 2.8 (`https://github.com/madler/pigz`, Copyright Mark 
 
 ------------------------------------------------------------------------
 
-Number of Functions: 576
+Number of Functions: 589
 
-- Total lines: 45563
-- Total non-empty lines: 34363
-- Total lines of help text: 3325
-- Total lines of comments: 6449
-- Total lines of code: 24589
-- Total characters: 1554613
-- Average characters per line: 45
+- Total lines: 51967
+- Total non-empty lines: 39567
+- Total lines of help text: 3638
+- Total lines of comments: 7478
+- Total lines of code: 28451
+- Total characters: 1813895
+- Average characters per line: 46

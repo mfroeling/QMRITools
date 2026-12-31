@@ -42,7 +42,7 @@ RegisterData[] is based on DOI: 10.1109/TMI.2009.2035616 and 10.3389/fninf.2013.
 RegisterDataSplit::usage = 
 "RegisterDataSplit[target, moving] is identical to RegisterData data however left and right side of the data are registered separately.
 
-Splitting the data is done using the function CutData and merged wit Stich data.
+Splitting the data is done using the function CutData and merged with StichData.
 Output is the registered data."
 
 
@@ -66,7 +66,7 @@ Output is {registered moving, deformed moving2nd}."
 
 RegisterDataTransformSplit::usage = 
 "RegisterDataTransformSplit[target, moving, {moving2nd, vox}] is identical to RegisterDataTransform with the same functionality as RegisterDataSplit.
-This means the data is split in two using the function CutData and merged wit Stich data.
+This means the data is split in two using the function CutData and merged with StichData.
 With Parallelize -> True left and right are registered at the same time.
 
 Output is {registered moving, deformed moving2nd}."
@@ -87,7 +87,7 @@ RegisterDiffusionDataSplit::usage =
 RegisterDiffusionDataSplit[{dtiData, vox}, {anatData, voxAnat}] is identical to Register diffusion data however left and right side of the data are registered separately.
 RegisterDiffusionDataSplit[{dtiData, dtiMask, vox}, {anatData, anatMast, voxAnat}] is identical to Register diffusion data however left and right side of the data are registered separately.
 
-Splitting the data is done using the function CutData and merged wit Stich data.
+Splitting the data is done using the function CutData and merged with StichData.
 Output is the registered data."
 
 

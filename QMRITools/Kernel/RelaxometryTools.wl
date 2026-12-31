@@ -113,7 +113,7 @@ DictionaryMinSearch[] is based on DOI: 10.1002/nbm.3459."
 
 
 EPGMethod::usage =
-"EPGMethod is an optionf for EPGT2Fit. Values can be \"NLLS\" or \"dictionary\"."
+"EPGMethod is an option for EPGT2Fit. Values can be \"NLLS\" or \"dictionary\"."
 
 EPGFitFat::usage = 
 "EPGFitFat is an option for EPGT2Fit."
@@ -128,7 +128,7 @@ EPGCalibrate::usage =
 "EPGCalibrate is an option for EPGT2Fit. If set to True it does autmatic callibration of the t2 fat relaxation time."
 
 EPGSmoothB1::usage = 
-"EPGSmoothB1 is an options for EPGT2Fit. If set to True or a radius the b1 of a voxel is the one with the lowest summed fit error of the voxel and its neighbours (radius 1 for True, which is 3x3x3 voxels).
+"EPGSmoothB1 is an option for EPGT2Fit. If set to True or a radius the b1 of a voxel is the one with the lowest summed fit error of the voxel and its neighbours (radius 1 for True, which is 3x3x3 voxels).
 The t2 is then fitted for each voxel with this b1. With False every voxel gets its own b1."
 
 WaterFatShift::usage = 
