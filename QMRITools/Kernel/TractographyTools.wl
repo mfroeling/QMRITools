@@ -388,19 +388,29 @@ Options[SegmentTracts] = {
 
 SyntaxInformation[SegmentTracts] = {"ArgumentsPattern" -> {_, _, _, _, OptionsPattern[]}};
 
-SegmentTracts[tracts_, segments_, vox_, dim_, OptionsPattern[]] := Block[{tractsI, tractsOut, ord, rev, sel, out},
+SegmentTracts[tracts_, segments_, vox_, dim_, OptionsPattern[]] := Block[{
+		tractsOut, segs, labs, pairs, groups, tractNr
+	},
 	If[OptionValue[Method]==="Fast",
 		(*fast is intended for large datasets with many tracts and volumes*)
-		ord = Reverse[Ordering[Total[Flatten[#]] & /@ Transpose[segments]]];
-		rev = Ordering[ord];
-		tractsI = tracts;
-		tractsOut = ((
-			sel = SelectTractPartInVol[tractsI, #, vox];
-			out = FilterTractLength[SelectTracts[tractsI, sel], OptionValue[FiberLengthRange]];
-			tractsI = DeleteCases[Pick[tractsI, sel, 0], {}];
-			out
-			) & /@ Transpose[segments][[ord]]
-			)[[rev]]
+		(*make one map with the segment numbers and get the segment number of each tract point*)
+		segs = Transpose[segments];
+		labs = SelectTractPartInVol[tracts, Total[Range[Length[segs]] segs], vox];
+
+		(*list the tracts that pass through each segment*)
+		pairs = Flatten[MapThread[
+			Thread[{DeleteCases[Union[#1], 0], #2}]&
+		, {labs, Range[Length[tracts]]}], 1];
+		groups = GroupBy[pairs, First -> Last];
+
+		(*get the parts of those tracts within each segment and filter on length*)
+		tractsOut = Table[
+			tractNr = Lookup[groups, segNr, {}];
+			FilterTractLength[
+				SelectTracts[tracts[[tractNr]], 1 - Unitize[labs[[tractNr]] - segNr]],
+				OptionValue[FiberLengthRange]
+			]
+		, {segNr, Length[segs]}];
 		,
 		(*normals way is slightly faster for small datasets*)
 		tractsOut = RescaleTractsC[tracts, vox];
