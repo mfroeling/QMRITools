@@ -33,6 +33,7 @@ reporting.
 | [BidsCompliance.md](agents/BidsCompliance.md) | changing BIDS file names, folders or json fields, or writing about BIDS and ORMIR-MIDS |
 | [SegmentationTools.md](agents/SegmentationTools.md) | changing `SegmentationTools.wl`, segmentation inference or network training |
 | [DixonTools.md](agents/DixonTools.md) | changing `DixonTools.wl`, or investigating water-fat swaps or fat fraction bias |
+| [HarmonicDenoise.md](agents/HarmonicDenoise.md) | changing `HarmonicDenoiseTensor` in `DenoiseTools.wl`, or judging denoised fibre directions |
 | [EPGT2.md](agents/EPGT2.md) | changing the EPG code in `RelaxometryTools.wl` or `GetPulseProfile`, or investigating T2 water or EPG fat fraction |
 | [JcouplingTools.md](agents/JcouplingTools.md) | changing `JcouplingTools.wl`, spin systems or spectral basis functions, or simulating J-coupled fat |
 | [FasciculationTools.md](agents/FasciculationTools.md) | changing `FasciculationTools.wl`, or investigating missed or false fasciculations |

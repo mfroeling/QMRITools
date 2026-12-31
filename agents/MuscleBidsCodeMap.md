@@ -257,8 +257,8 @@ flowchart LR
     S --> SI["SegmentationInfo<br/>network names for the json"]
     S --> SR["Method Registration:<br/>RegisterDataTransform"]
 
-    T[MuscleBidsTractographyI] --> FT["FiberTractography<br/>→ _trk.trk"]
-    T --> HD["HarmonicDenoiseTensor<br/>(needs the segmentation)"]
+    T[MuscleBidsTractographyI] --> HD["HarmonicDenoiseTensor<br/>only with HarmonicDenoise<br/>(needs the segmentation)"]
+    T --> FT["FiberTractography, once<br/>→ _trk.trk or _trk_har.trk"]
     T --> ST["SegmentTracts<br/>→ _seg.trk"]
     ST --> MAPS["TractDensityMap, TractLengthMap,<br/>TractAngleMap, TractCurvatureMap,<br/>SeedDensityMap"]
     ST --> PL["PlotSegmentedTracts<br/>→ _plot.wxf, used by Analysis"]

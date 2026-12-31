@@ -1792,7 +1792,7 @@ Change these only when the defaults do not fit your data.
 | `TractInterpolation` | How the tensor is read between voxels during tracking. `0` uses the nearest voxel, `1` interpolates linearly (smoother tracts, slower). | `0`; `0` or `1` |
 | `SegmentLength` | Shortest and longest tract (mm) that is kept when the tracts are split per muscle. | `[15, 500]` |
 | `BoneLabel` | Highest muscle label of the segmentation, written the same way as the analysis `Segmentation.Labels`: a number, a word, or both (the numbers per word are in the table under [Segmentation](#segmentation)). Labels `1` up to this number are muscles; the next 33 labels are bones (only used to draw the 3D picture of the tracts). Use `"Legs"` with the older leg models (`"Legs"`, `"LegsHip"`, `"LowerLegs"`). | `"Body"` |
-| `HarmonicDenoise` | Set to `true` to denoise the tensor with a harmonic filter before the tracts are split per muscle. Needs `Segmentation`. It creates extra files. | `false` |
+| `HarmonicDenoise` | Set to `true` to denoise the fibre directions inside each muscle before the tracts are made. FA and MD do not change. Needs `Segmentation`: without the segmentation file no tracts are made, and the log tells you so. The tracts then stop at the edge of the muscles, and `Stopping` is not used. The denoised tensor is saved as an extra file. | `false` |
 | `FlipPermute` | Flips or swaps the axes of the tensor when the orientation of your scanner differs from the standard. Format `[[flipX, flipY, flipZ], [axis1, axis2, axis3]]`. It is a separate setting from `FlipPermute` in `Process`, which corrects the gradient directions before the tensor is fitted. | `[[1,1,1],["x","y","z"]]` |
 
 ### Analysis options

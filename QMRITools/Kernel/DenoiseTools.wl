@@ -105,7 +105,9 @@ Values for which the tensor is not defined but are within the mask will be fille
 HarmonicDenoiseTensor[tens, seg, vox] will do the same for each segmentation label in seg.
 HarmonicDenoiseTensor[tens, seg, vox, labs] will do the same for each segmentation label in seg that is specified in labs.
 
-HarmonicDenoiseTensor[] is based on 10.1016/j.media.2011.01.005."
+The option MaxIterations is {harmonic, sources}, the number of steps for the harmonic field and for the sources and sinks.
+
+HarmonicDenoiseTensor[] is based on DOI: 10.1016/j.media.2011.01.005."
 
 
 
@@ -170,9 +172,6 @@ AnisoKernel::usage =
 
 RadialBasisKernel::usage =
 "RadialBasisKernel is an option for HarmonicDenoiseTensor. It defines the kernel size of the radial basis functions in mm."
-
-GradientStepSize::usage =
-"GradientStepSize is an option for HarmonicDenoiseTensor. It defines the step size of the gradient descent for the harmonic and radial parts."
 
 RangeFA::usage =
 "RangeFA is an option for HarmonicDenoiseTensor. It defines the range of the FA values of voxels to include in the minimization."
@@ -1190,9 +1189,7 @@ Options[HarmonicDenoiseTensor] = {
 	RadialBasisKernel -> 12,
 	TensorFlips -> {1, 1, 1},
 	TensorPermutations -> {"x", "y", "z"},
-	MaxIterations -> 150,
-	GradientStepSize -> {0.5,0.5},
-	Tolerance -> 10.^-5,
+	MaxIterations -> {10, 30},
 	RangeFA -> {0.05, 0.4},
 	RangeMD -> {1., 2.5},
 	Monitor -> False,
@@ -1209,14 +1206,14 @@ HarmonicDenoiseTensor[tensI__?ArrayQ, seg_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?
 	HarmonicDenoiseTensor[tensI, seg, vox, 0, opts]
 
 HarmonicDenoiseTensor[tensI__?ArrayQ, segI_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _?NumberQ}, labs_, OptionsPattern[]]:=Block[{
-		sigma, flip, per, itt, step, tol, rFA, rMD, seg, mon, tensC, denoise,
+		sigma, flip, per, itt, rFA, rMD, seg, mon, tensC, denoise,
 		tensO, dimT, conO, dimC, ampO, dimA, crop, tens, con, amp, 
-		mask, vecN, sel, coor, val, vec, tm, n, or, tensF
+		mask, vecN, sel, coor, val, vec, tm, or, tensF
 	},
 
 	(*get options*)
-	{sigma, flip, per, itt, step, tol, rFA, rMD, mon}=OptionValue[{RadialBasisKernel, TensorFlips, 
-		TensorPermutations,	MaxIterations, GradientStepSize, Tolerance, RangeFA, RangeMD, Monitor}];
+	{sigma, flip, per, itt, rFA, rMD, mon}=OptionValue[{RadialBasisKernel, TensorFlips, 
+		TensorPermutations,	MaxIterations, RangeFA, RangeMD, Monitor}];
 
 	(*figure out how to loop over the masks, seg is 4D with first index the segmentations*)
 	seg = Which[
@@ -1259,20 +1256,19 @@ HarmonicDenoiseTensor[tensI__?ArrayQ, segI_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _
 		(*no debug output from subkernels*)
 		debugDenoise[x___] := 1;
 		DistributeDefinitions[HarmonicDenoiseTensorI, MakeGradientLaplacian, debugDenoise,
-			MakeRBF, IndexSwitch, gaussianRBFGradientC, ToPackedArray,
-			FitHarmonicBasis, SelectVector, MakeSolver, NullSpaceProjection, 
+			MakeRBF, RBFToVectors, VectorsToRBF, SmoothRBF, ToPackedArray,
+			FitHarmonicBasis, HarmonicStart, FitLoop, SelectVector, MakeSolver, NullSpaceProjection, 
 			GetDiffusionValues, GetDiffC, GetObjectiveGradient, GetGradC,  MakeSolutionMaps,
-			sigma, itt, step, tol, vox];
-		(*distribute the sizes of the masks to prevent memory problems*)
-		n = $KernelCount;
-		or = DeleteCases[Flatten[Transpose[Partition[Ordering[Total[Flatten[#]] & /@ mask], n, n, 1, ""]]], ""];
+			sigma, itt, vox];
+		(*largest muscles first, the small ones fill the gaps at the end*)
+		or = Reverse[Ordering[Total[Flatten[#]]& /@ mask]];
 		(*perform the parallel denoise*)
-		ParallelMap[HarmonicDenoiseTensorI[{#[[1]], #[[2]]}, #[[3]], vox, {sigma, itt, step, tol}]&
+		ParallelMap[HarmonicDenoiseTensorI[{#[[1]], #[[2]]}, #[[3]], vox, {sigma, itt}]&
 			, Thread[{tensC, vec[[All, All, All, All, 1]], mask}][[or]]
 			, ProgressReporting -> True, Method -> "FinestGrained"][[Ordering[or]]]
 		,
 		debugDenoise[x___] := DebugPrint["Denoise", x];
-		Map[HarmonicDenoiseTensorI[{#[[1]], #[[2]]}, #[[3]], vox, {sigma, itt, step, tol}]&
+		Map[HarmonicDenoiseTensorI[{#[[1]], #[[2]]}, #[[3]], vox, {sigma, itt}]&
 			, Thread[{tensC, vec[[All, All, All, All, 1]], mask}]]
 	]];
 	If[mon, MonitorFunction[tm, "Denoise time:"]];
@@ -1304,21 +1300,23 @@ HarmonicDenoiseTensor[tensI__?ArrayQ, segI_?ArrayQ, vox:{_?NumberQ, _?NumberQ, _
 ]
 
 
-HarmonicDenoiseTensorI[{tens_, vec_}, mask_, vox_, {sigma_, itt_, step_, tol_}]:=Block[{
-		G, L, R, coor, sel, map, vecN, 
+HarmonicDenoiseTensorI[{tens_, vec_}, mask_, vox_, {sigma_, itt_}]:=Block[{
+		G, L, R, coor, sel, map, walls, vecN, 
 		vecH, maps, tgl, tr, tt
 	},
 
-	(*make gradien,laplace and RBF matrix functions*)
-	debugDenoise[{sigma, itt, step, tol}, "Settings"];
+	(*make gradient and laplace matrixes and the RBF kernels*)
+	debugDenoise[{sigma, itt}, "Settings"];
 	tt = First@AbsoluteTiming[
 		tgl = First@AbsoluteTiming[{{G, L}, coor, sel, map} = MakeGradientLaplacian[mask, vox, sigma]];
 		debugDenoise[tgl, "Making G, L matrix"];
 		tr = First@AbsoluteTiming[R = MakeRBF[coor, sigma, vox]];
-		debugDenoise[tr, "Making R matrix"];
+		debugDenoise[tr, "Making R kernels"];
+		(*coordinates of the walls in the same units as the gradient*)
+		walls = # . DiagonalMatrix[vox / GeometricMean[vox]]& /@ map[[2]];
 		(*perform the recon*)
 		debugDenoise["starting fitting"];
-		{vecN, vecH, maps} = FitHarmonicBasis[{tens, vec}, sel, {G, L, R}, {itt, step, tol}];
+		{vecN, vecH, maps} = FitHarmonicBasis[{tens, vec}, sel, {G, L, R}, walls, itt];
 		maps = MakeSolutionMaps[maps, map];
 	];
 	debugDenoise[tt, "Total denoise time"];
@@ -1338,7 +1336,7 @@ MakeGradientLaplacian[maski_, vox_?VectorQ]:=MakeGradientLaplacian[maski, vox, 0
 MakeGradientLaplacian[maski_, sig_?NumberQ]:=MakeGradientLaplacian[maski, {1, 1, 1}, sig]
 
 MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
-		aDepth, dim, const, matI, maskDilated, maskPadded, di, z, y, x, coors, cx, cy, cz, 
+		aDepth, dim, size, const, matI, maskDilated, maskPadded, di, z, y, x, coors, cx, cy, cz, 
 		coorsPad, selMask, selMaskC, selCent, selGrad, selLap, coorMask, coorCent, coorGrad, coorLap,
 		ix0, ix1, iy0, iy1, iz0, iz1, gx, gy, gz, lx1, lx0, ly1, ly0, lz1, lz0, xx, xy, yx, yy, zx, zy, 
 		g, l, lx, ly, lz, ix, iy, iz, G, L
@@ -1347,6 +1345,7 @@ MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
 	(*get mask properties*)
 	aDepth = ArrayDepth@mask;
 	dim = Dimensions@mask;
+	size = N[vox] / GeometricMean[N[vox]];
 	const = ConstantArray[0, aDepth];
 	matI = IdentityMatrix[aDepth];
 
@@ -1385,7 +1384,7 @@ MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
 	coorGrad = Pick[#[[1]], #[[2]], 1]&/@Transpose[{coorsPad, selGrad}];
 	coorLap = Pick[#[[1]], #[[2]], 1]&/@Transpose[{coorsPad, selLap}];
 
-	(*make the Gradient and Laplacien matrix for 2D and 3D*)
+	(*make the Gradient and Laplacien matrix for 2D and 3D, eq. 8 and 9 of 10.1016/j.media.2011.01.005, staggered grid 10.1063/1.1761178*)
 	Switch[aDepth
 
 		(*----2D case----*)
@@ -1393,9 +1392,9 @@ MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
 		(*band and identiy matrixes for gradient and laplacian matrixes*)
 		{ix0, iy0} = SparseArray[IdentityMatrix[#]]&/@{x, y};
 		{ix1, iy1} = SparseArray[IdentityMatrix[#+1]]&/@{x, y};
-		{gx, gy} = SparseArray[{Band[{1, 1}]->-1., Band[{1, 2}]->1.}, {#, #+1}]&/@{x, y};
-		{lx1, ly1} = SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#+1, #+1}]&/@{x, y};
-		{lx0, ly0} = SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#, #}]&/@{x, y};
+		{gx, gy} = (SparseArray[{Band[{1, 1}]->-1., Band[{1, 2}]->1.}, {#, #+1}]&/@{x, y}) / Reverse[size];
+		{lx1, ly1} = (SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#+1, #+1}]&/@{x, y}) / Reverse[size]^2;
+		{lx0, ly0} = (SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#, #}]&/@{x, y}) / Reverse[size]^2;
 
 		(*make the matrix for calculating gradient of concentrations for x, y, and z shifted cells*)
 		g = Table[
@@ -1423,9 +1422,9 @@ MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
 		(*band and identiy matrixes for gradient and laplacian matrixes*)
 		{ix0, iy0, iz0} = SparseArray[IdentityMatrix[#]]&/@{x, y, z};
 		{ix1, iy1, iz1} = SparseArray[IdentityMatrix[#+1]]&/@{x, y, z};
-		{gx, gy, gz} = SparseArray[{Band[{1, 1}]->-1., Band[{1, 2}]->1.}, {#, #+1}]&/@{x, y, z};
-		{lx1, ly1, lz1} = SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#+1, #+1}]&/@{x, y, z};
-		{lx0, ly0, lz0} = SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#, #}]&/@{x, y, z};
+		{gx, gy, gz} = (SparseArray[{Band[{1, 1}]->-1., Band[{1, 2}]->1.}, {#, #+1}]&/@{x, y, z}) / Reverse[size];
+		{lx1, ly1, lz1} = (SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#+1, #+1}]&/@{x, y, z}) / Reverse[size]^2;
+		{lx0, ly0, lz0} = (SparseArray[{Band[{1, 1}]->-2., Band[{1, 2}]->1., Band[{2, 1}]->1.}, {#, #}]&/@{x, y, z}) / Reverse[size]^2;
 
 		(*make the matrix for calculating gradient of concentrations for x, y, and z shifted cells*)
 		g = Table[
@@ -1457,138 +1456,189 @@ MakeGradientLaplacian[mask_, vox_?VectorQ, sig_?NumberQ]:=Block[{
 (*MakeRBF*)
 
 
-MakeRBF[{coor_, sel_}, rad_]:=MakeRBF[{coor, sel}, rad, 1]
+MakeRBF[{coor_, sel_}, rad_]:=MakeRBF[{coor, sel}, rad, ConstantArray[1, Length@First@coor]]
 
-MakeRBF[{coor_, sel_}, rad_, vox_]:=Block[{seed, target, n, m, nr, index, indexFinal, rbf, rows, cols, vals},
-	seed = Transpose[Reverse[vox Transpose[ToPackedArray@N@coor]]];
-	target = Pick[seed, sel, 1];
+MakeRBF[{coor_, sel_}, rad_, vox_]:=Block[{
+		first, dim, centers, targets, dist, gauss, deriv, kernels, axis
+	},
+	(*position of the centers and the voxels in the box around the centers*)
+	first = Min /@ Transpose[coor];
+	dim = Max /@ Transpose[coor] - first + 1;
+	centers = 1 + Reverse[FoldList[Times, 1, Reverse[Rest[dim]]]] . (Transpose[coor] - first);
+	targets = Pick[centers, sel, 1];
 
-	n = Length[First@target];
-	m = Length@seed;
-	nr = n Total@sel;
+	(*gaussian and its derivative in mm, eq. 7 of 10.1016/j.media.2011.01.005, per direction 10.5201/ipol.2013.87*)
+	{gauss, deriv} = Transpose@Table[
+		dist = N[vox[[axis]]] Outer[Subtract, Range[dim[[axis]]], Range[dim[[axis]]]];
+		gauss = Exp[-Clip[dist^2 / rad^2, {0., 700.}]];
+		{gauss, 2. dist gauss / rad^2}
+	, {axis, Length[dim]}];
 
-	index = Nearest[target -> "Index", seed, {All, 2.5 rad}, 
-	DistanceFunction -> EuclideanDistance];
-	indexFinal = IndexSwitch[index, n];
-	rbf = GaussianRBFGradientC[seed, target, index, 1./rad^2];
+	(*per vector component x, y, z the derivative in that direction and the gaussian in the others*)
+	kernels = Table[ReplacePart[gauss, axis -> deriv[[axis]]], {axis, Length[dim], 1, -1}];
 
-	rows = ToPackedArray[Join @@ MapThread[ConstantArray, {Range[Length@indexFinal], Length /@ indexFinal}]];
-	cols = ToPackedArray[Join @@ indexFinal];
-	vals = ToPackedArray[Join @@ rbf];
-
-	SparseArray[Transpose[{rows, cols}] -> vals, {m, nr}, 0.]
+	{centers, targets, kernels, Times @@ dim}
 ]
 
 
 (* ::Subsubsection::Closed:: *)
-(*GaussianRBFGradientC*)
+(*RBFToVectors*)
 
 
-GaussianRBFGradientC = Compile[{{center, _Real, 1}, {points, _Real, 2}, {ind, _Integer, 1}, {r2, _Real, 0}}, Block[{c},
-    c = Transpose[points[[ind]]] - center;
-    Flatten[2 r2 Exp[-Total[c^2] r2] Transpose[c], 1]
-], RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+RBFToVectors[amp_, {centers_, targets_, kernels_, size_}]:=Block[{vol, kernel},
+	(*place the amplitudes in the box and smooth for each vector component*)
+	vol = ConstantArray[0., size];
+	vol[[centers]] = amp;
+	Transpose[Table[SmoothRBF[vol, Transpose /@ kernel][[targets]], {kernel, kernels}]]
+]
 
 
 (* ::Subsubsection::Closed:: *)
-(*IndexSwitch*)
+(*VectorsToRBF*)
 
 
-IndexSwitch = Compile[{{i, _Integer, 1}, {dm, _Integer, 0}}, 
-	Flatten[If[dm === 2, Transpose[{2 i - 1, 2 i}], Transpose[{3 i - 2, 3 i - 1, 3 i}]], 1]
-, RuntimeAttributes -> {Listable}, RuntimeOptions -> {"Speed", "WarningMessages" -> False}];
+VectorsToRBF[vec_, {centers_, targets_, kernels_, size_}]:=Block[{vol, comp},
+	(*transpose of RBFToVectors, place each component in the box, smooth and sum*)
+	Total[Table[
+		vol = ConstantArray[0., size];
+		vol[[targets]] = vec[[All, comp]];
+		SmoothRBF[vol, kernels[[comp]]][[centers]]
+	, {comp, Length[kernels]}]]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*SmoothRBF*)
+
+
+SmoothRBF[vol_, kernel_]:=Fold[Flatten[Transpose[ArrayReshape[#1, {Length[#2], Length[#1] / Length[#2]}]] . #2]&, vol, kernel]
 
 
 (* ::Subsubsection::Closed:: *)
 (*FitHarmonicBasis*)
 
 
-FitHarmonicBasis[tv_, sel_, {matG_ ,matL_, matR_}, {itt_, step_, tolI_}]:=Block[{
-		tol, matGt, h0, vec0, v0, solver, dvh, dvg, i, j, thp, th, tgp, tg, vsh, vsg,
-		h1, vec1, v1, vh, a0, a1, d, dim, tens, vec, sth, stg, diff
+FitHarmonicBasis[tv_, sel_, {matG_ ,matL_, rbf_}, walls_, {ittH_, ittG_}]:=Block[{
+		tens, vec, d, matGt, solver, start, vecH, vecN, har, amp, 
+		tp, th, tg, hisH, hisG
 	},
 
 	(*vectorize the data*)
 	{tens, vec} = tv;
-	dim = Drop[Dimensions@vec, -1];
-	d = Length@dim;
+	d = ArrayDepth[vec] - 1;
 	tens = SelectVector[tens, sel, d];
 	vec = SelectVector[vec, sel, d];
 
 	If[Total[Flatten@Unitize@tens] === 0,
 		(*If tensor only contains 0. retrun original vectors*)
-		{vec, vec, {ConstantArray[0., Length@First@matG], ConstantArray[0., Length@matR]}}
+		{vec, vec, {ConstantArray[0., Length@First@matG], ConstantArray[0., Length@First@rbf]}}
 		,
-		diff = Max@Abs[tens];
-		tol = diff tolI;	
-
-		thp = First@AbsoluteTiming[
-		(*initialize the h phase*)
+		(*harmonic field that best fits the vectors*)
+		tp = First@AbsoluteTiming[
 			matGt = Transpose[matG];
 			solver = MakeSolver[matL];
-			h0 = LinearSolve[matGt . matG, matGt . Flatten[vec]];
-			h0 = NullSpaceProjection[matL, h0, solver];
-			vec0 = Partition[matG . h0, d];
-			v0 = GetDiffusionValues[tens, vec0];
-			sth = Norm[GetObjectiveGradient[tens, vec0, matGt]]
+			start = HarmonicStart[tens, vec, {matG, matGt, matL}, solver, walls];
 		];
-		debugDenoise[thp, "Prep time h-phase: "];
+		debugDenoise[tp, "Prep time h-phase: "];
 
-		(*h phase loop*)
-		dvh = v0; i = 0;
-		debugDenoise[Dynamic[{i, dvh/tol, sth}], "Start h-phase: "];
+		(*h phase, fit the harmonic field to the tensors, eq. 13 and 17 of 10.1016/j.media.2011.01.005*)
 		th = First@AbsoluteTiming[
-			vsh = Reap[While[dvh>tol && i<itt,
-				i++; Sow[{v0, dvh}];
-				h1 = h0 + (100 step[[1]] / sth) GetObjectiveGradient[tens, vec0, matGt];
-				h1 = NullSpaceProjection[matL, h1, solver];
-				vec1 = Partition[matG . h1, d];
-				v1 = GetDiffusionValues[tens, vec1];
-				dvh = Abs[v0 - v1];
-				h0 = h1; v0 = v1;
-				vec0 = vec1;
-			]]
+			{har, vecH, hisH} = FitLoop[tens, 0. vec, start, {Partition[# . matGt, d]&, matGt . Flatten[#]&}, 
+				NullSpaceProjection[matL, #, solver]&, ittH];
 		];
 		debugDenoise[th, "Fit time h-phase: "];
 
-		(*normalize h0 to max h0 for g phase*)
-		vh = vec1 / Median[(Norm /@ vec1)];
-		tgp = First@AbsoluteTiming[
-			(*initialize the g phase*)
-			a0 = ConstantArray[0., Length@matR];
-			vec0 = vh + Partition[a0 . matR, d];
-			v0 = GetDiffusionValues[tens, vh];
-			stg = Norm[GetObjectiveGradient[tens, vec0, matR]];
-		];
-		debugDenoise[tgp, "Prep time g-phase: "];
-
-		(*g phase loop*)
-		dvg = v0; j = 0;
-		debugDenoise[Dynamic[{j, dvg/tol, stg}], "Start g-phase: "];
+		(*g phase, add the sources and sinks to the normalized harmonic field, eq. 16 of 10.1016/j.media.2011.01.005*)
+		vecH = vecH / Median[Norm /@ vecH];
 		tg = First@AbsoluteTiming[
-			vsg = Reap[While[dvg>tol && j<Round[itt],
-				j++; Sow[{v0, dvg}];
-				a1 = a0 + (0.05 step[[2]]/stg) GetObjectiveGradient[tens, vec0, matR];
-				vec1 = vh + Partition[a1 . matR, d];
-				v1 = GetDiffusionValues[tens, vec1];
-				dvg = Abs[v1 - v0];
-				a0 = a1; v0 = v1;
-				vec0 = vec1;
-			]];
+			{amp, vecN, hisG} = FitLoop[tens, vecH, ConstantArray[0., Length@First@rbf], {RBFToVectors[#, rbf]&, VectorsToRBF[#, rbf]&}, 
+				Identity, ittG];
 		];
 		debugDenoise[tg, "Fit time g-phase: "];
 
-		debugDenoise[thp + th + tgp + tg, "Total fit time: "];
+		debugDenoise[tp + th + tg, "Total fit time: "];
 
-		debugDenoise[Grid[{{
-			ListLinePlot[{vsh[[2, 1, All, 1]], vsg[[2, 1, All, 1]]} / diff, 
-				ImageSize -> 200, PlotRange -> Full, PlotLabel -> "Difference"],
-			ListLinePlot[{vsh[[2, 1, All, 2]], vsg[[2, 1, All, 2]]} / tol, 
-				ImageSize -> 200, PlotLabel -> "Tollerance"]
-		}}], "Gradient functions: "];
+		debugDenoise[ListLinePlot[{hisH, hisG} / Max[Abs[tens]], 
+			ImageSize -> 200, PlotRange -> Full, PlotLabel -> "Diffusion along the vectors"], "Fit per step: "];
 
-		{Normalize/@vec1, Normalize/@vh, {h1, a1}}
+		{Normalize/@vecN, Normalize/@vecH, {har, amp}}
 	]
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*HarmonicStart*)
+
+
+HarmonicStart[tens_, vec_, {matG_, matGt_, matL_}, solver_, walls_]:=Block[{
+		trust, weight, main, uniform, dif, sol, res, dir, prod, size, old, new, nr
+	},
+	(*only voxels with a tensor count*)
+	trust = N@Unitize[Total[Abs[tens], {2, 3}]];
+	weight = Flatten[Transpose[ConstantArray[trust, Length@First@vec]]];
+
+	(*uniform field along the main direction of the muscle*)
+	main = trust vec;
+	main = First@Eigenvectors[Transpose[main] . main, 1];
+	uniform = Join @@ Table[main[[axis]] N[walls[[axis, All, -axis]]], {axis, Length@main}];
+
+	(*difference between the aligned vectors and the uniform field*)
+	dif = Flatten[(2. UnitStep[vec . main] - 1.) vec] - matG . uniform;
+
+	(*fit the difference with harmonic fields, conjugate gradients 10.6028/jres.049.044 within a constraint 10.1137/S1064827598345667*)
+	res = dir = NullSpaceProjection[matL, matGt . (weight dif), solver];
+	sol = 0. res;
+	old = res . res;
+	nr = 0;
+	While[old > 10.^-20 && nr < 10,
+		nr++;
+		prod = NullSpaceProjection[matL, matGt . (weight (matG . dir)), solver];
+		size = old / (dir . prod);
+		sol += size dir;
+		res -= size prod;
+		new = res . res;
+		dir = res + (new / old) dir;
+		old = new;
+	];
+
+	uniform + sol
+]
+
+
+(* ::Subsubsection::Closed:: *)
+(*FitLoop*)
+
+
+FitLoop[tens_, base_, start_, {toVec_, toSol_}, project_, itt_]:=Block[{
+		sol, old, point, vec, test, gain, step, mom, momN, his
+	},
+	(*start values*)
+	point = sol = start;
+	vec = base + toVec[start];
+
+	(*largest gain of the matrices, power iteration from a fixed random vector*)
+	test = project[toSol[BlockRandom[RandomReal[{-1, 1}, Dimensions[vec]], RandomSeeding -> 1]]];
+	Do[
+		test = project[toSol[toVec[Normalize[test]]]];
+		gain = Norm[test];
+	, 10];
+
+	(*step size from the gain and the largest curvature of the tensors, 10.1137/080716542*)
+	step = Median[Norm /@ vec]^2 / (gain Max[(Max[#] - Min[#])& /@ (Eigenvalues /@ tens)]);
+
+	(*fixed number of gradient ascent steps, eq. 3, 18 and 19 of 10.1016/j.media.2011.01.005, with momentum 10.1137/080716542*)
+	mom = 1.;
+	his = Table[
+		old = sol;
+		vec = base + toVec[point];
+		sol = project[point + step GetObjectiveGradient[tens, vec, toSol]];
+		momN = (1. + Sqrt[1. + 4. mom^2]) / 2.;
+		point = sol + (mom - 1.) / momN (sol - old);
+		mom = momN;
+		GetDiffusionValues[tens, vec]
+	, itt];
+
+	{sol, base + toVec[sol], his}
 ]
 
 
@@ -1634,7 +1684,7 @@ GetDiffC = Compile[{{t,_Real,2}, {v,_Real,1}}, Block[{vv},
 (*GetObjectiveGradient*)
 
 
-GetObjectiveGradient[tens_, vec_, obj_] := -obj . Flatten[GetGradC[tens, vec]]
+GetObjectiveGradient[tens_, vec_, toSol_] := -toSol[GetGradC[tens, vec]]
 
 
 GetGradC = Compile[{{t, _Real, 2}, {v, _Real, 1}}, Block[{vv, tv},

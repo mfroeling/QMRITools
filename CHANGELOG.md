@@ -16,6 +16,14 @@ This page summarises what each major version of QMRITools brought, with a short 
 
 ## QMRITools 5.x updates
 
+- **5.8.5** (December 2026): a new fit for `HarmonicDenoiseTensor`, which denoises the fibre directions of a muscle before
+  the tractography. It takes the real voxel size into account, chooses its own step size and does a fixed number of steps. A
+  complete leg scan with 76 muscles takes 2.6 times less time and about 8 times less memory per kernel. MD and FA do not
+  change, but the denoised directions do, and with them the length, angle and density of the tracts. Use one version for a whole
+  study. `MaxIterations` is now a list of two numbers, for the harmonic field and for the sources and sinks, by default
+  `{10, 30}`. The options `GradientStepSize` and `Tolerance` of this function are gone.
+  `MuscleBidsTractography` with `HarmonicDenoise` makes only the denoised tracts (`_trk_har.trk`), no longer also the tracts of
+  the measured tensor (`_trk.trk`). Without the segmentation file it makes no tracts and says so in the log.
 - **5.8.4** (December 2026): a more complete and much faster EPG T2 fit. `EPGExchange` adds the exchange of muscle water with
   the protons of proteins (magnetization transfer), with published values for muscle. `EPGPulseRelaxation` adds the
   relaxation during the pulses. The fit then follows the measured echoes better, and in the first tests on the thigh the

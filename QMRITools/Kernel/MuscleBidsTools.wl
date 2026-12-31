@@ -6295,7 +6295,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 		datfile, stopFile, tens, vox, dim, stop, ang, step, tracts, seeds, len, seg, curv,
 		segFile, muscles, muscLabs, bones, context, leng, dens, flip, per, 
 		voxSeg, dims, harm, tensH, con, amp, trkFileF, tensAff, segAff,
-		procInfo, trackOpts, harmOpts, tsegOpts, trackInfo, harmInfo, tsegInfo, inputs
+		procInfo, trackOpts, harmOpts, tsegOpts, trackInfo, tsegInfo, inputs
 	},
 
 	debugBids["Starting MuscleBidsTractographyI"];
@@ -6337,6 +6337,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 	checkFile = outFile = ConvertExtension@BuildBidsNameFromConfig[{folOut, parts}, 
 		{datType, allType},	Join[tractType[[;;-2]], {"trk"}]];
 	datfile = BuildBidsNameFromConfig[{folOut, parts}, {datType, allType}, tractType];
+	trkFileF = outFile <> If[harm, "_har", ""];
 
 	(* stopping, ensure tractStopLab and tractStopVal are lists *)
 	{tractStopLab, tractStopVal} = Transpose@tracto["Stopping"];
@@ -6375,13 +6376,16 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 		(*-----*)AddToLog[{"Starting the whole volume tractography"}, 3, True];
 		(*-----*)AddToLog[{"The type that will be tracted is: ", tractTypeLab}, 4];
 
-		(* Check if the tensor file and stop files exist *)
+		(* Check if the needed files exist *)
 		Which[
 			!NiiFileExistQ[datfile],
 			(*-----*)AddToLog[{"The tensor file does not exist", datfile}, 4];
 			,
-			!And@@(NiiFileExistQ/@stopFile),
-			(*-----*)AddToLog[{"Not all stop files exist not exist", stopFile}, 4];
+			harm && !NiiFileExistQ[segFile],
+			(*-----*)AddToLog[{"No tracts made, harmonic denoising needs the segmentation file which does not exist: ", segFile}, 4];
+			,
+			!harm && !And@@(NiiFileExistQ/@stopFile),
+			(*-----*)AddToLog[{"Not all stop files exist", stopFile}, 4];
 			,
 			True,
 			(* If all files exist, proceed with the tractography processing*)
@@ -6390,71 +6394,61 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 			tens = Transpose@ToPackedArray@N@tens;
 			dim = Rest@Dimensions@tens;
 
-			(* Import stop files *)
-			stop = (
-				{stop, voxSeg} = ImportNii[#];
-				debugBids["Voxel sizes: ", {voxSeg, vox , Dimensions@stop}];
-				If[voxSeg===vox, stop, PadToDimensions[RescaleData[stop, {voxSeg, vox}], dim]]
-			)& /@ stopFile;
-			debugBids["Data dimensions: ", Dimensions/@Join[stop, {tens}]];
-			stop = Transpose[{stop, tractStopVal}];
-			
-
-			(* Perform tractography, the settings are exported with the tracts *)
-			(*-----*)AddToLog[{"Starting the whole volume tractography"}, 4];
+			(*the settings are exported with the tracts*)
 			trackOpts = {
 				InterpolationOrder -> ConfigLookup[datType, "Tractography", "TractInterpolation"], StepSize -> step,
 				TractMethod -> ConfigLookup[datType, "Tractography", "TractMethod"],
 				MaxSeedPoints -> If[seed<1, Scaled[seed], seed], FiberLengthRange -> len, FiberAngle -> ang
 			};
-			{tracts, seeds} = FiberTractography[tens, vox, stop, Sequence @@ trackOpts,
-				TensorFlips -> flip, TensorPermutations -> per, TractMonitor -> False, Parallelization -> True
+			trackInfo = <|"TractSource" -> FileNameTake[ConvertExtension[datfile, ".nii"]]|>;
+
+			(*get the tensor and stop criteria, with or without harmonic denoising*)
+			If[harm,
+				(*-----*)AddToLog[{"Performing harmonic tensor denoising"}, 4];
+				(* get the segmentation data *)
+				{seg, voxSeg} = ImportNii[segFile];
+				seg = RescaleSegmentation[seg, {voxSeg, vox}];
+				{muscles, muscLabs} = SelectSegmentations[seg, Range[segBone], False];
+
+				(*denoise the tensor per muscle*)
+				harmOpts = {MaxIterations -> {10, 30}, RadialBasisKernel -> 12, TensorFlips -> flip, TensorPermutations -> per};
+				{tens, con, amp} = HarmonicDenoiseTensor[tens, seg, vox, muscLabs, Sequence @@ harmOpts, Monitor -> False, Parallelize -> True];
+				stop = {{Dilation[Normal@Total@Transpose@muscles, 1], {0.9, 1.1}}};
+				trackInfo = Join[trackInfo, <|
+					"SegmentationSource" -> FileNameTake[ConvertExtension[segFile, ".nii"]],
+					"HarmonicDenoise" -> OptionsToJSON[harmOpts], "StopMask" -> "muscle segmentation dilated by 1 voxel, range {0.9, 1.1}"
+				|>];
+
+				(* Export the denoised tensor and the fields *)
+				tensH = Transpose@tens;
+				context = Context[context];
+				BidsExportNii@Table[
+					{outFile<>"_"<>outName, ToExpression[context<>outName], vox, tensAff, MergeJSON[{SourceJSON[datfile], procInfo, trackInfo}]}
+				, {outName, {"con", "amp", "tensH"}}];
+				,
+				(* Import stop files *)
+				stop = (
+					{stop, voxSeg} = ImportNii[#];
+					debugBids["Voxel sizes: ", {voxSeg, vox , Dimensions@stop}];
+					If[voxSeg===vox, stop, PadToDimensions[RescaleData[stop, {voxSeg, vox}], dim]]
+				)& /@ stopFile;
+				debugBids["Data dimensions: ", Dimensions/@Join[stop, {tens}]];
+				stop = Transpose[{stop, tractStopVal}];
+				trackOpts = Join[trackOpts, {TensorFlips -> flip, TensorPermutations -> per}];
+				trackInfo = Join[trackInfo, <|
+					"StopFiles" -> (FileNameTake[ConvertExtension[#, ".nii"]]& /@ stopFile), "StopValues" -> tractStopVal
+				|>];
 			];
-			trackInfo = <|
-				"TractSource" -> FileNameTake[ConvertExtension[datfile, ".nii"]],
-				"StopFiles" -> (FileNameTake[ConvertExtension[#, ".nii"]]& /@ stopFile), "StopValues" -> tractStopVal,
-				"Tractography" -> OptionsToJSON[Join[trackOpts, {TensorFlips -> flip, TensorPermutations -> per}]]
-			|>;
+
+			(* Perform tractography *)
+			(*-----*)AddToLog[{"Starting the whole volume tractography", If[harm, "on harmonic de-noised data", ""]}, 4];
+			{tracts, seeds} = FiberTractography[tens, vox, stop, Sequence @@ trackOpts, TractMonitor -> False, Parallelization -> True];
 
 			(* Export the tractography results *)
 			(*-----*)AddToLog[{"Exporting the whole volume tractography"}, 4];
-			ExportTracts[outFile<>".trk", tracts, vox, dim, seeds];
-			Export[outFile<>".json", MergeJSON[{SourceJSON[datfile], procInfo, trackInfo}]];
-
-			(*perform harmonic denoising if needed*)
-			Which[
-				!NiiFileExistQ[segFile] && harm,
-				(*-----*)AddToLog[{"The segmentation file does not exist which is needed for harmonic denoise: ", segFile}, 4];
-				,
-				harm,
-				(*-----*)AddToLog[{"Performing harmonic tensor denoising"}, 4];
-				(* get the segmentation data *)			
-				{seg, voxSeg} = ImportNii[segFile];
-				seg = RescaleSegmentation[seg, {voxSeg, vox}];
-
-				{muscles, muscLabs} = SelectSegmentations[seg, Range[segBone], False];
-				harmOpts = {MaxIterations -> 250, GradientStepSize -> {2, 1}, RadialBasisKernel -> 12, TensorFlips -> flip, TensorPermutations -> per};
-				{tensH, con, amp} = HarmonicDenoiseTensor[tens, seg, vox, muscLabs, Sequence @@ harmOpts, Monitor -> False, Parallelize -> True];
-
-				(*-----*)AddToLog[{"Starting the whole volume tractography on harmonic de-noised data"}, 4];
-				stop = {{Dilation[Normal@Total@Transpose@muscles, 1], {0.9, 1.1}}};
-				{tracts, seeds} = FiberTractography[tensH, vox, stop, Sequence @@ trackOpts, TractMonitor -> False, Parallelization -> True];
-				harmInfo = <|
-					"TractSource" -> FileNameTake[ConvertExtension[datfile, ".nii"]], "SegmentationSource" -> FileNameTake[ConvertExtension[segFile, ".nii"]],
-					"HarmonicDenoise" -> OptionsToJSON[harmOpts], "StopMask" -> "muscle segmentation dilated by 1 voxel, range {0.9, 1.1}",
-					"Tractography" -> OptionsToJSON[trackOpts]
-				|>;
-
-				(* Export the tractography results with their settings *)
-				(*-----*)AddToLog[{"Exporting the whole volume tractography"}, 4];
-				context = Context[context];
-				tensH = Transpose@tensH;
-				BidsExportNii@Table[
-					{outFile<>"_"<>outName, ToExpression[context<>outName], vox, tensAff, MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]}
-				, {outName, {"con", "amp", "tensH"}}];
-				ExportTracts[outFile<>"_har.trk", tracts, vox, dim, seeds];
-				Export[outFile<>"_har.json", MergeJSON[{SourceJSON[datfile], procInfo, harmInfo}]];
-			];
+			trackInfo = Join[trackInfo, <|"Tractography" -> OptionsToJSON[trackOpts]|>];
+			ExportTracts[trkFileF<>".trk", tracts, vox, dim, seeds];
+			Export[trkFileF<>".json", MergeJSON[{SourceJSON[datfile], procInfo, trackInfo}]];
 
 			MakeCheckFile[checkFile, Sort@Join[{"Check" -> "track", "Inputs" -> BidsCheckInputs[inputs]}, Normal@datType]];
 
@@ -6466,7 +6460,7 @@ MuscleBidsTractographyI[{folIn_, folOut_}, {datType_, allType_}, verCheck_, met_
 	];
 
 	(* Check if segmentation needs to be performed *)
-	trkFileF = If[harm, outFile<>"_har.trk", outFile<>".trk"];
+	trkFileF = trkFileF<>".trk";
 	Which[
 		BidsDoneQ[checkFile, "seg", verCheck, inputs],
 		(* If segmentation or tractography is already done, log the event *)

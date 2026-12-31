@@ -415,8 +415,8 @@ resolved against `defaultConfig` (`"ProcessSettings"`, likewise `"SegmentSetting
 - Segment: `SegmentationMethod`; Automatic: source json, `SegmentationSource`, `SegmentData` (`segOpts`),
   `SegmentationNetworks` (from `SegmentationInfo`); MuscleMap: source json, `RunMuscleMap` (device, env) and MuscleMap's
   own json keys prefixed `MuscleMap…` (without `input_image`/`output_image`); Registration: file names + `regOpts`.
-- Tractography (json per `.nii`/`.trk`): tracking `TractSource`, `StopFiles`/`StopValues`, `Tractography`; harmonic
-  `SegmentationSource`, `HarmonicDenoise`, `StopMask`; tract segmentation `TractSource`, `SegmentationSource`,
+- Tractography (json per `.nii`/`.trk`): tracking `TractSource`, `StopFiles`/`StopValues`, `Tractography`; with
+  `HarmonicDenoise` instead of the stop files `SegmentationSource`, `HarmonicDenoise`, `StopMask`; tract segmentation `TractSource`, `SegmentationSource`,
   `BoneLabel`, `SegmentTracts`.
 
 **Hard-coded fit options live in one list** (`denOpts`, `dixOpts`, `epgOpts`, `regOpts`, `ivimOpts`, `tensOpts`,
@@ -489,8 +489,13 @@ them back on the full target grid (zero outside coverage). json `Merge Pieces`.
 Check file state machine on `..._<target minus last>_trk`: `(none) → "track" → "seg" → "done"`.
 
 - `BidsTractographyMethod`: `"Full"`, `"Tractography"` (tracking only), `"Segmentation"` (needs a `.trk`).
-- Tracking writes `_trk.trk`; with `HarmonicDenoise` also `_trk_con/amp/tensH.nii.gz` and `_trk_har.trk`, which the
-  segmentation step then uses.
+- Tracking runs once, on the measured or on the denoised tensor. Without `HarmonicDenoise` it writes `_trk.trk`, with it
+  `_trk_har.trk` and `_trk_con/amp/tensH.nii.gz`, and no `_trk.trk`. The segmentation step uses whichever belongs to the
+  config.
+- With `HarmonicDenoise` the tracts stop at the muscle segmentation dilated by one voxel; `Stopping` is not used. Without
+  the segmentation file no tracts are made, only a log line: never fall back to tracts of the measured tensor.
+- `_trk_con` holds the three background fields, `_trk_amp` the source strengths of the source phase (scaled per muscle,
+  neighbouring muscles summed), `_trk_tensH` the tensor with new directions and unchanged eigenvalues.
 - Segmenting writes `_trk_seg.trk`, maps `_trk_{dens,leng,ang,seed,curv}.nii.gz` and `_trk_plot.wxf` (Analysis
   `TractImages`).
 - `PlotTracts` draws tracts that have one colour each (`TractColoring` a colour or `"Length"`, so every
